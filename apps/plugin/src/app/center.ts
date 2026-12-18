@@ -166,6 +166,9 @@ import { busyNoteOfError, starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
+import type { DeviceStorage } from './rename-journal.ts'
+import { LogHistory } from './log-history.ts'
+import type { ActionGroup, GroupKind, LogGroup, StartedBy } from './log-history.ts'
 import { FactIndex } from './fact-index.ts'
 import { queueAfterExclusion, queueAfterRefresh, queueAfterRun } from './lists-after-run.ts'
 import type { PushResult } from './lists-after-run.ts'
@@ -307,6 +310,16 @@ export interface CenterHost {
         source(): StatsSource
         write(text: string): Promise<void>
         read(): Promise<string | undefined>
+    }
+    /**
+     * Where the history of the Log tab is kept (issue 245, R181): the local
+     * storage of Obsidian on this device, and the number of groups that it
+     * keeps (the setting "Actions kept in the log"). Without a storage, the
+     * history lives in memory.
+     */
+    readonly history?: {
+        readonly storage?: DeviceStorage
+        readonly limit?: () => number
     }
 }
 
@@ -593,6 +606,43 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     unthirdparty: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
+}
+
+/** The title of the group of a change of a setting of the content store in the log (issue 245). */
+const SETTING_TITLE = 'Change of a setting'
+
+/** The titles of the groups of a decision on a proposal of an edit of the guards (issue 245). */
+const CONFIRM_TITLES = {
+    Confirm: 'Confirmation of an edit of the guards',
+    Reject: 'Rejection of an edit of the guards'
+} as const
+
+/** The kind and the title of the group of each tool of the MCP server in the log (issue 245). */
+const TOOL_GROUPS: Record<ToolCall['tool'], readonly [GroupKind, string]> = {
+    status: ['check', 'Check'],
+    plan: ['other', 'Plan'],
+    publish: ['publication', 'Publication'],
+    unpublish: ['publication', 'Unpublish'],
+    takedown: ['takedown', 'Removal from the site'],
+    guards: ['other', 'Read of the guards'],
+    deny: ['setting', 'Change of a setting'],
+    allow: ['setting', 'Change of a setting'],
+    ignore: ['setting', 'Change of a setting'],
+    unignore: ['setting', 'Change of a setting'],
+    noindex: ['setting', 'Change of a setting'],
+    index: ['setting', 'Change of a setting'],
+    topic: ['setting', 'Change of a setting'],
+    untopic: ['setting', 'Change of a setting'],
+    raise: ['setting', 'Change of a setting'],
+    pattern: ['setting', 'Change of a setting'],
+    unpattern: ['setting', 'Change of a setting'],
+    type: ['setting', 'Change of a setting'],
+    untype: ['setting', 'Change of a setting'],
+    thirdparty: ['setting', 'Change of a setting'],
+    unthirdparty: ['setting', 'Change of a setting'],
+    unlock: ['other', 'Removal of the lock'],
+    confirm_store_state: ['setting', 'Confirmation of the state of the content store'],
+    deploy: ['deploy', 'Deploy of the site']
 }
 
 export interface LogLine {
@@ -948,6 +998,11 @@ export interface CenterState {
     readonly step?: RunStep
     readonly log: readonly LogLine[]
     /**
+     * The history of the Log tab (issue 245, R181), oldest first: one group per
+     * action that the author or an agent started, with its report and its lines.
+     */
+    readonly history: readonly LogGroup[]
+    /**
      * The last line of the log of the last activity, before the check that
      * ends it: the result that the notice at the end of a run shows.
      */
@@ -996,6 +1051,8 @@ export function onlyDeployProgressChanged(
 /** A deploy that waits for the end of the current one. */
 interface PendingDeploy {
     kind: DeployKind
+    /** The groups of the actions that asked it (issue 245). */
+    groups: ActionGroup[]
     done: Promise<Deployment>
     /** True when the author stopped the deploys before this one started: it starts none. */
     dropped: boolean
@@ -1358,8 +1415,7 @@ export const RUN_WORDS = {
     noneRemoved: 'No note was taken down.',
     deployRuns: 'The deploy runs: the site is not updated yet.',
     offline: (count: number) =>
-        `${notes(count)} ${count === 1 ? 'stays' : 'stay'} offline: their properties cannot be read. See the report.`,
-    older: 'This is the report of the run before. A new run goes on.'
+        `${notes(count)} ${count === 1 ? 'stays' : 'stay'} offline: their properties cannot be read. See the report.`
 } as const
 
 /**
@@ -1862,7 +1918,26 @@ function withMovedChoices(choices: Choices, moved: ReadonlyMap<string, MovedTick
 }
 
 export class PublicationCenter {
-    #state: CenterState = { activity: 'idle', log: [], choices: NO_CHOICES }
+    #state: CenterState = { activity: 'idle', log: [], history: [], choices: NO_CHOICES }
+    /** The history of the Log tab (issue 245, R181). */
+    readonly #history: LogHistory
+    /** Above 0 while a change of the history must not call the listeners: the change of the state that follows does. */
+    #historyQuiet = 0
+    /**
+     * The group of the action whose run works now (issue 245): `#run` sets it
+     * for its work, one activity at a time. A takedown during a refresh of the
+     * lists takes it for its own work (`#sideGroup`).
+     */
+    #runGroup: ActionGroup | undefined
+    #sideGroup: ActionGroup | undefined
+    /** The group of the refresh of the lists after a run: the group of its run. */
+    #refreshGroup: ActionGroup | undefined
+    /** The group whose report is the report of the state: a later change of the report goes there too. */
+    #reportGroup: ActionGroup | undefined
+    /** The groups of the deploy that runs: its lines and its report go there. */
+    #deployGroups: readonly ActionGroup[] = []
+    /** The group of the deploy that the removals of a click hold. */
+    #heldGroup: ActionGroup | undefined
     readonly #listeners = new Set<() => void>()
     /** The listeners of the events of the notes (issue 213). */
     readonly #noteListeners = new Set<(path: string) => void>()
@@ -2055,7 +2130,112 @@ export class PublicationCenter {
     /** The last change of the index from an event: the next one waits for it. */
     #indexEvents: Promise<void> = Promise.resolve()
 
-    constructor(private readonly host: CenterHost) {}
+    constructor(private readonly host: CenterHost) {
+        const kept = host.history
+        this.#history = new LogHistory({
+            ...(kept?.storage === undefined ? {} : { storage: kept.storage }),
+            ...(kept?.limit === undefined ? {} : { limit: kept.limit }),
+            changed: () => {
+                if (this.#historyQuiet === 0) {
+                    this.#set({})
+                }
+            }
+        })
+        this.#state = { ...this.#state, history: this.#history.groups }
+    }
+
+    /** A change of the history whose listeners the next change of the state calls. */
+    #quietly(change: () => void): void {
+        this.#historyQuiet += 1
+        try {
+            change()
+        } finally {
+            this.#historyQuiet -= 1
+        }
+    }
+
+    /** The group of the work that runs now, if an action started it. */
+    #currentGroup(): ActionGroup | undefined {
+        return this.#sideGroup ?? this.#runGroup
+    }
+
+    /**
+     * The group of an action that the author or an agent starts (issue 245),
+     * held once: the caller releases it. It comes into the history with its
+     * first line or report: an action that says nothing adds none.
+     */
+    #start(kind: GroupKind, title: string, by: StartedBy): ActionGroup {
+        return this.#history.start(
+            { kind, by, title: by === 'agent' ? `${title}, started by an agent` : title },
+            () => canonicalTime(this.host.now())
+        )
+    }
+
+    /**
+     * The one place that opens and closes the group of a started action
+     * (issue 245): what runs inside it (its check, its deploy, its refresh of
+     * the lists, a follow-up) writes into this group, and an action inside
+     * another adds none. The group ends when the last of them ends.
+     */
+    async #action<T>(
+        kind: GroupKind,
+        title: string,
+        by: StartedBy,
+        body: (group: ActionGroup) => Promise<T>
+    ): Promise<T> {
+        const group = this.#start(kind, title, by)
+        try {
+            return await body(group)
+        } finally {
+            group.release()
+        }
+    }
+
+    /**
+     * Removes one group of the log (issue 245). False when its action still
+     * runs. The group of the last run takes its line in Publish with it, as
+     * the close of its report did (issue 265).
+     */
+    removeLogGroup(id: number): boolean {
+        const group = this.#state.history.find((one) => one.id === id)
+        if (!this.#history.remove(id)) {
+            return false
+        }
+        this.#closeShown(group)
+        return true
+    }
+
+    /** Removes every group of the log, but the groups of the actions that still run (issue 245). */
+    clearLog(): void {
+        const before = this.#state.history
+        this.#history.clear()
+        const kept = new Set(this.#history.groups.map((group) => group.id))
+        for (const group of before) {
+            if (!kept.has(group.id)) {
+                this.#closeShown(group)
+            }
+        }
+    }
+
+    /** Closes the report and the deploy of the state that a removed group showed. */
+    #closeShown(group: LogGroup | undefined): void {
+        const { report, deployment } = this.#state
+        if (group?.report !== undefined && group.report === report) {
+            this.closeReport()
+        }
+        if (
+            group?.deploy !== undefined &&
+            deployment?.running === false &&
+            group.deploy === deployment.report
+        ) {
+            this.closeDeployment()
+        }
+    }
+
+    /** The setting "Actions kept in the log" changed: a lower limit removes the oldest groups at once. */
+    logLimitChanged(): void {
+        this.#history.trim()
+    }
 
     get state(): CenterState {
         return this.#state
@@ -2093,8 +2273,16 @@ export class PublicationCenter {
                 this.#runDeployed
             )
             change = { ...change, ...(lastRun === undefined ? {} : { lastRun }) }
+            // The group of the run that made it keeps it (issue 245).
+            this.#reportGroup = this.#currentGroup()
         }
-        this.#state = { ...this.#state, ...change }
+        const report = change.report
+        if (report !== undefined) {
+            this.#quietly(() => {
+                this.#reportGroup?.report(report)
+            })
+        }
+        this.#state = { ...this.#state, ...change, history: this.#history.groups }
         for (const listener of this.#listeners) {
             listener()
         }
@@ -2122,8 +2310,26 @@ export class PublicationCenter {
         }
     }
 
+    /** A line of the log, into the group of the work that runs now (issue 245). */
     #log(text: string, time: Date = this.host.now()): void {
+        this.#logTo(this.#currentGroup(), text, time)
+    }
+
+    /**
+     * A line of the log into these groups. A line of no group (what the
+     * center does by itself) stays out of the history.
+     */
+    #logTo(
+        groups: ActionGroup | readonly ActionGroup[] | undefined,
+        text: string,
+        time: Date = this.host.now()
+    ): void {
         const line = { time: canonicalTime(time), text }
+        this.#quietly(() => {
+            for (const group of groups === undefined ? [] : 'line' in groups ? [groups] : groups) {
+                group.line(line)
+            }
+        })
         this.#set({ log: [...this.#state.log, line].slice(-LOG_LINES) })
     }
 
@@ -2541,7 +2747,10 @@ export class PublicationCenter {
         if (this.#busy() === undefined) {
             return
         }
-        void this.#deploy({ push: 'ok', takedown: this.#state.takedownWaits === true })
+        void this.#deploy(
+            { push: 'ok', takedown: this.#state.takedownWaits === true },
+            this.#currentGroup()
+        )
     }
 
     #plainDevice(): Device {
@@ -2719,7 +2928,7 @@ export class PublicationCenter {
         if (stop === undefined || stop.signal.aborted) {
             return false
         }
-        this.#log('Update of the lists stopped by the author')
+        this.#logTo(this.#refreshGroup, 'Update of the lists stopped by the author')
         stop.abort()
         return true
     }
@@ -2770,7 +2979,7 @@ export class PublicationCenter {
             // Nothing of the refresh fails the run, which is done.
             console.warn(`Vault Publish: the refresh after the run failed: ${messageOf(error)}`)
             const message = 'the update of the lists stopped on an error: they stay as they are'
-            this.#log(`Lists not refreshed after the run: ${message}`)
+            this.#logTo(this.#refreshGroup, `Lists not refreshed after the run: ${message}`)
             lists = { listsRefreshed: [], refreshProblems: [{ path: '', message }] }
         } finally {
             this.#stopRefresh = undefined
@@ -2810,7 +3019,7 @@ export class PublicationCenter {
                 `Vault Publish: the refresh after the run could not start: ${error instanceof Error ? error.message : String(error)}`
             )
             const message = 'the update of the lists could not start: they stay as they are'
-            this.#log(`Lists not refreshed after the run: ${message}`)
+            this.#logTo(this.#refreshGroup, `Lists not refreshed after the run: ${message}`)
             return { listsRefreshed: [], refreshProblems: [{ path: '', message }] }
         }
         if (device.lists === undefined) {
@@ -2824,7 +3033,7 @@ export class PublicationCenter {
                 : []
         if (late === 'stopped') {
             // Nothing was asked: the mark stays as it is.
-            this.#log(`Lists not refreshed after the run: ${REFRESH_STOPPED}`)
+            this.#logTo(this.#refreshGroup, `Lists not refreshed after the run: ${REFRESH_STOPPED}`)
             return { listsRefreshed: [], refreshProblems: [{ path: '', message: REFRESH_STOPPED }] }
         }
         // The notes that are older than the published version, of the same
@@ -2885,7 +3094,8 @@ export class PublicationCenter {
                         : found.linksUnknown === undefined
                           ? ' (no note whose publication state the run changed links to the note that their list names)'
                           : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose publication state the run changed, so every note was asked`
-            this.#log(
+            this.#logTo(
+                this.#refreshGroup,
                 `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out${why}`
             )
         }
@@ -2919,7 +3129,8 @@ export class PublicationCenter {
             this.#keepOwed(true)
         }
         if (lists.refreshProblems.length > 0) {
-            this.#log(
+            this.#logTo(
+                this.#refreshGroup,
                 `Lists not refreshed after the run, they stay as they are in the note: ${lists.refreshProblems.map((one) => (one.path === '' ? one.message : `"${one.path}": ${one.message}`)).join('; ')}`
             )
         }
@@ -2991,8 +3202,18 @@ export class PublicationCenter {
      * Runs the deploy again, with no publication (for example after a
      * failure). It waits for the end of the deploy that runs.
      */
-    async deploy(takedown = false): Promise<DeployReport | undefined> {
-        return (await this.#deploy({ push: 'skipped', takedown }))?.report
+    async deploy(takedown = false, automatic = false): Promise<DeployReport | undefined> {
+        const kind: DeployKind = { push: 'skipped', takedown }
+        // A deploy that the plugin starts by itself (a takedown that waits) gets no group (issue 245).
+        if (automatic) {
+            return (await this.#deploy(kind, undefined))?.report
+        }
+        return await this.#action(
+            'deploy',
+            RUN_WORDS.titles.deploy,
+            'author',
+            async (group) => (await this.#deploy(kind, group))?.report
+        )
     }
 
     /**
@@ -3019,7 +3240,10 @@ export class PublicationCenter {
         }
         const progress = this.#state.deployProgress
         this.#stopRequested = true
-        this.#log('Deploy stopped by the author')
+        this.#logTo(
+            [...this.#deployGroups, ...(this.#pendingDeploy?.groups ?? [])],
+            'Deploy stopped by the author'
+        )
         // The deploy that waits goes too: the next publication deploys the
         // notes, and the marker of a removal makes it remove them again.
         const pending = this.#pendingDeploy
@@ -3106,7 +3330,8 @@ export class PublicationCenter {
             this.#endFollowed = resolve
         })
         this.#set({ deployment: { running: true } })
-        this.#log('A deploy of an earlier load of the plugin still runs')
+        // The action of an earlier load is over: these lines have no group (issue 245).
+        this.#logTo(undefined, 'A deploy of an earlier load of the plugin still runs')
         await this.#poll()
         this.#schedule()
     }
@@ -3157,9 +3382,15 @@ export class PublicationCenter {
         // A Stop of the earlier load counts too: the deploy saw its request.
         const asked = this.#stopRequested || state?.stopping === true
         this.#following = false
-        this.#log('The deploy of an earlier load of the plugin ended')
+        this.#logTo(undefined, 'The deploy of an earlier load of the plugin ended')
         try {
-            await this.#deployEnded({ report: followedReport(state), output: '' }, asked, 0)
+            await this.#deployEnded(
+                { report: followedReport(state), output: '' },
+                asked,
+                0,
+                false,
+                []
+            )
         } finally {
             const end = this.#endFollowed
             this.#followed = undefined
@@ -3208,11 +3439,11 @@ export class PublicationCenter {
      * Starts the deploy of a run at its end, only when the push did not start
      * it already (a run whose push the journal found, issue 231).
      */
-    #deployAfterRun(kind: DeployKind): void {
+    #deployAfterRun(kind: DeployKind, group: ActionGroup | undefined): void {
         const started = this.#pushDeployed
         this.#pushDeployed = false
         if (!started) {
-            void this.#deploy(kind)
+            void this.#deploy(kind, group)
         }
     }
 
@@ -3348,19 +3579,22 @@ export class PublicationCenter {
             held === undefined ? kind : { push: 'ok', takedown: held.takedown || kind.takedown }
         if (this.#holdingDeploys) {
             this.#heldDeploy = merged
+            this.#heldGroup = this.#currentGroup()
             return
         }
         this.#heldDeploy = undefined
-        void this.#deploy(merged)
+        void this.#deploy(merged, this.#currentGroup())
     }
 
     /** Starts the deploy that the removals of a click held, when no push of the click started it. */
     #flushHeldDeploy(): void {
         const held = this.#heldDeploy
+        const group = this.#heldGroup
         this.#heldDeploy = undefined
+        this.#heldGroup = undefined
         this.#holdingDeploys = false
         if (held !== undefined) {
-            void this.#deploy(held)
+            void this.#deploy(held, group)
         }
     }
 
@@ -3503,10 +3737,21 @@ export class PublicationCenter {
      * marker of the takedown keeps it until a deploy with `--takedown`
      * succeeds. `undefined` when the host deploys nothing.
      */
-    #deploy(asked: DeployKind): Promise<Deployment> | undefined {
+    #deploy(asked: DeployKind, group: ActionGroup | undefined): Promise<Deployment> | undefined {
         const run = this.host.deploy?.bind(this.host)
         if (run === undefined) {
             return undefined
+        }
+        // The deploy is part of the action that asked it (issue 245): it holds its group until it ends.
+        const held = (done: Promise<Deployment>): Promise<Deployment> => {
+            if (group !== undefined) {
+                group.hold()
+                const release = (): void => {
+                    group.release()
+                }
+                void done.then(release, release)
+            }
+            return done
         }
         const pending = this.#pendingDeploy
         if (pending !== undefined) {
@@ -3514,12 +3759,20 @@ export class PublicationCenter {
                 push: pending.kind.push === 'ok' || asked.push === 'ok' ? 'ok' : 'skipped',
                 takedown: pending.kind.takedown || asked.takedown
             }
+            if (group !== undefined && !pending.groups.includes(group)) {
+                pending.groups.push(group)
+                return held(pending.done)
+            }
             return pending.done
         }
         if (this.#busy() === undefined) {
-            return this.#startDeploy(run, asked)
+            return held(this.#startDeploy(run, asked, group === undefined ? [] : [group]))
         }
-        const waiting = { kind: asked, dropped: false }
+        const waiting = {
+            kind: asked,
+            dropped: false,
+            groups: group === undefined ? [] : [group]
+        }
         const next: PendingDeploy = Object.assign(waiting, {
             done: (async (): Promise<Deployment> => {
                 await this.#idle()
@@ -3527,11 +3780,11 @@ export class PublicationCenter {
                     return droppedDeployment(waiting.kind)
                 }
                 this.#pendingDeploy = undefined
-                return await this.#startDeploy(run, waiting.kind)
+                return await this.#startDeploy(run, waiting.kind, waiting.groups)
             })()
         })
         this.#pendingDeploy = next
-        return next.done
+        return held(next.done)
     }
 
     /**
@@ -3554,10 +3807,20 @@ export class PublicationCenter {
         }
     }
 
-    #startDeploy(run: NonNullable<CenterHost['deploy']>, kind: DeployKind): Promise<Deployment> {
+    #startDeploy(
+        run: NonNullable<CenterHost['deploy']>,
+        kind: DeployKind,
+        groups: readonly ActionGroup[]
+    ): Promise<Deployment> {
         // Every deploy stops the vault statistics, also one that no activity starts (issue 58).
         this.#stopStats()
-        this.#log(kind.takedown ? 'Deploy started, after a takedown' : 'Deploy started')
+        this.#deployGroups = groups
+        this.#logTo(groups, kind.takedown ? 'Deploy started, after a takedown' : 'Deploy started')
+        this.#quietly(() => {
+            for (const group of groups) {
+                group.deploying(true)
+            }
+        })
         this.#drop('stopNote', 'deployProgress')
         // A deploy with no publication is a run of its own: the report of the run before goes (issue 265).
         this.#runDeployed = true
@@ -3583,7 +3846,7 @@ export class PublicationCenter {
                 deployment = { report: reportOfStartError(messageOf(error), kind), output: '' }
             }
             const asked = this.#stopRequested
-            await this.#deployEnded(deployment, asked, holds, kind.push === 'skipped')
+            await this.#deployEnded(deployment, asked, holds, kind.push === 'skipped', groups)
             return deployment
         })()
         this.#deploying = running
@@ -3591,6 +3854,7 @@ export class PublicationCenter {
             if (this.#deploying === running) {
                 this.#deploying = undefined
                 this.#stopDeploy = undefined
+                this.#deployGroups = []
             }
             // The quiet check after the deploy (issue 232, S4), then the stats (issue 58).
             this.#startOwedCheck()
@@ -3863,18 +4127,27 @@ export class PublicationCenter {
         deployment: Deployment,
         asked: boolean,
         holds: number,
-        deployOnly = false
+        deployOnly: boolean,
+        groups: readonly ActionGroup[]
     ): Promise<void> {
         const { report, output } = deployment
         this.#stopRequested = false
         this.#pollCancel?.()
         this.#pollCancel = undefined
+        this.#quietly(() => {
+            for (const group of groups) {
+                group.deploying(false)
+            }
+        })
         this.#drop('deployProgress')
         // A push came during this deploy, so a newer one follows it: a
         // failure of this one (the copy moved under it) is no news for
         // the author, and the deploy after it says the result.
         if (this.#pendingDeploy !== undefined && !asked && !succeeded(report)) {
-            this.#log('A newer version was pushed during this deploy, so a new deploy follows')
+            this.#logTo(
+                groups,
+                'A newer version was pushed during this deploy, so a new deploy follows'
+            )
             await this.refreshTakedowns()
             return
         }
@@ -3898,7 +4171,13 @@ export class PublicationCenter {
         if (detail !== undefined) {
             console.warn(`Vault Publish: the deploy ended:\n${detail}`)
         }
-        this.#log(deployLogLine(report))
+        // The report of the deploy goes into the group of its action, without its output (issue 245).
+        this.#quietly(() => {
+            for (const group of groups) {
+                group.deploy(report)
+            }
+        })
+        this.#logTo(groups, deployLogLine(report))
         await this.refreshTakedowns()
         // A quiet check follows the deploy, once it is over (issue 232, S4).
         this.#checkOwed = true
@@ -3920,12 +4199,31 @@ export class PublicationCenter {
      * failure of the run when there is one. After a run of an agent, the
      * check keeps the marks of the ticked notes. A quiet check that runs is
      * stopped first: the action of the author goes first.
+     *
+     * `group` is the group of the action in the log (issue 245): the lines of
+     * the run, its refusal and its failure go there, and the run holds it.
      */
     async #run(
         activity: Activity,
         name: string,
         work: () => Promise<void>,
-        after: 'none' | 'author' | 'agent' = 'none'
+        after: 'none' | 'author' | 'agent' = 'none',
+        group?: ActionGroup
+    ): Promise<RunResult> {
+        group?.hold()
+        try {
+            return await this.#runIn(activity, name, work, after, group)
+        } finally {
+            group?.release()
+        }
+    }
+
+    async #runIn(
+        activity: Activity,
+        name: string,
+        work: () => Promise<void>,
+        after: 'none' | 'author' | 'agent',
+        group: ActionGroup | undefined
     ): Promise<RunResult> {
         // The quiet check after a deploy blocks nothing (issue 232, S4), nor do the stats, whoever asked them (issue 58).
         this.#stopStats()
@@ -3937,7 +4235,7 @@ export class PublicationCenter {
         }
         if (this.#state.activity !== 'idle') {
             const text = `${name} refused: a ${ACTIVITY_NAMES[this.#state.activity]} runs already`
-            this.#log(text)
+            this.#logTo(group, text)
             // A check that another activity refuses is no failure: every
             // activity checks again at its end.
             if (activity !== 'checking') {
@@ -3961,6 +4259,8 @@ export class PublicationCenter {
             const { error: _old, confirmHead: _head, failure: kept, ...rest } = this.#state
             this.#state = pushes || kept === undefined ? rest : { ...rest, failure: kept }
         }
+        // The lines of the work go into the group of its action (issue 245).
+        this.#runGroup = group
         this.#set(pushes ? { activity, step: 'preparing' } : { activity })
         this.#pushResults = pushes ? [] : undefined
         let failure: string | undefined
@@ -4114,14 +4414,29 @@ export class PublicationCenter {
                 if (pushes) {
                     this.#drop('step')
                 }
+                if (this.#runGroup === group) {
+                    this.#runGroup = undefined
+                }
                 this.#set({ activity: 'idle' })
             }
             // The refresh after the run is its own activity: the deploy and
-            // the answer of an agent do not wait for it.
+            // the answer of an agent do not wait for it. Its lines stay in
+            // the group of the run (issue 245).
             const written = owed
             if (written !== undefined) {
-                void this.#run('refreshing the lists', 'Refresh of the lists after the run', () =>
-                    this.#refreshAfter(written, seen, owedBefore)
+                void this.#run(
+                    'refreshing the lists',
+                    'Refresh of the lists after the run',
+                    async () => {
+                        this.#refreshGroup = group
+                        try {
+                            await this.#refreshAfter(written, seen, owedBefore)
+                        } finally {
+                            this.#refreshGroup = undefined
+                        }
+                    },
+                    'none',
+                    group
                 )
             }
             // A quiet check that an action stopped goes on when it ended, and so do the stats.
@@ -4522,7 +4837,7 @@ export class PublicationCenter {
         }
         // A takedown that waits makes the deploy a takedown (business rule 16).
         const takedown = unknown?.run === 'takedown' || (await this.refreshTakedowns())
-        void this.#deploy({ push: 'ok', takedown })
+        void this.#deploy({ push: 'ok', takedown }, this.#currentGroup())
         return settled
     }
 
@@ -4820,17 +5135,27 @@ export class PublicationCenter {
     }
 
     #startCheck(full: boolean, automatic = false): Promise<RunResult> {
-        const started = this.#run('checking', full ? 'Full check' : 'Check', () => {
-            // The line of the last run goes when a check that the author asks for really starts
-            // (issue 265): a check that is refused because the center is busy keeps it.
-            if (!this.#quiet && !automatic) {
-                this.#markRun('read')
-            }
-            return this.#check(false, full)
-        })
+        const name = full ? 'Full check' : 'Check'
+        // A check that the center starts by itself gets no group in the log (issue 245).
+        const group = this.#quiet || automatic ? undefined : this.#start('check', name, 'author')
+        const started = this.#run(
+            'checking',
+            name,
+            () => {
+                // The line of the last run goes when a check that the author asks for really starts
+                // (issue 265): a check that is refused because the center is busy keeps it.
+                if (!this.#quiet && !automatic) {
+                    this.#markRun('read')
+                }
+                return this.#check(false, full)
+            },
+            'none',
+            group
+        )
         this.#checking = started
         // A refused check never reaches the end of `#run`.
         void started.finally(() => {
+            group?.release()
             if (this.#checking === started) {
                 this.#checking = undefined
             }
@@ -4846,6 +5171,17 @@ export class PublicationCenter {
      * changed during that run, and the other ticks stay in the lists.
      */
     async publish(clickedAt?: number, only?: ChangedTicks): Promise<void> {
+        await this.#action('publication', RUN_WORDS.titles.publication, 'author', (group) =>
+            this.#publish(clickedAt, only, group)
+        )
+    }
+
+    /** A click on Publish, in the group of its action: the publication of the ticks made during it too (issue 245). */
+    async #publish(
+        clickedAt: number | undefined,
+        only: ChangedTicks | undefined,
+        group: ActionGroup
+    ): Promise<void> {
         // Set by the work of the run: the push succeeded.
         const done = { pushed: false }
         const removed = { pushed: false }
@@ -4914,12 +5250,13 @@ export class PublicationCenter {
                     this.#set({ report: { ...report, removals: removals.report } })
                 }
             },
-            'author'
+            'author',
+            group
         ).finally(() => {
             this.#flushHeldDeploy()
         })
         if (done.pushed || removed.pushed) {
-            this.#deployAfterRun({ push: 'ok', takedown: removed.pushed })
+            this.#deployAfterRun({ push: 'ok', takedown: removed.pushed }, group)
         }
         const { cancelled, follow } = this.#endOfClick()
         // The ticks made during the run go out by themselves, with no second
@@ -4935,8 +5272,8 @@ export class PublicationCenter {
             queue !== undefined &&
             followsUp(queue, onlyChangedTicks(queue, this.#state.choices, follow), follow)
         ) {
-            this.#log('The ticks made during the publication go out now')
-            await this.publish(undefined, follow)
+            this.#logTo(group, 'The ticks made during the publication go out now')
+            await this.#publish(undefined, follow, group)
         }
     }
 
@@ -5394,6 +5731,16 @@ export class PublicationCenter {
      * takedown stops when a check finds another one.
      */
     async takedown(paths: readonly string[], shown?: readonly string[]): Promise<void> {
+        await this.#action('takedown', RUN_WORDS.titles.takedown, 'author', (group) =>
+            this.#takedown(paths, shown, group)
+        )
+    }
+
+    async #takedown(
+        paths: readonly string[],
+        shown: readonly string[] | undefined,
+        group: ActionGroup
+    ): Promise<void> {
         // A takedown does not wait for a publication (PUB-99), but one run
         // at a time holds the copy: it runs at the end of the current one,
         // or at once while the current one waits for a refresh of the lists
@@ -5401,7 +5748,7 @@ export class PublicationCenter {
         while (this.#state.activity !== 'idle') {
             const runs = this.#duringRefreshRuns
             if (runs !== undefined) {
-                await this.#takedownDuringRefresh(runs, paths, shown)
+                await this.#takedownDuringRefresh(runs, paths, shown, group)
                 return
             }
             let wake = (): void => undefined
@@ -5424,10 +5771,11 @@ export class PublicationCenter {
             async () => {
                 await this.#takedownWork(paths, shown, done)
             },
-            'author'
+            'author',
+            group
         )
         if (done.pushed) {
-            this.#deployAfterRun({ push: 'ok', takedown: true })
+            this.#deployAfterRun({ push: 'ok', takedown: true }, group)
         }
     }
 
@@ -5440,44 +5788,60 @@ export class PublicationCenter {
     async #takedownDuringRefresh(
         runs: Promise<void>[],
         paths: readonly string[],
-        shown: readonly string[] | undefined
+        shown: readonly string[] | undefined,
+        group: ActionGroup
     ): Promise<void> {
         const done = { pushed: false }
         const before = this.#refreshTakedown
         const run = (async () => {
             await before
-            const { error: _old, confirmHead: _head, failure: _kept, ...rest } = this.#state
-            this.#state = rest
-            this.#log('Takedown started while the lists are refreshed')
-            // The takedown can write the state property, and the refresh that
-            // runs does not cover it: the mark stays set (R131, review of issue 231).
-            this.#takedownInRefresh = true
-            this.#keepOwed(true)
+            // Its lines and its report go into its own group, not into the group of the refresh (issue 245).
+            this.#sideGroup = group
             try {
-                await this.#takedownWork(paths, shown, done)
-            } catch (error) {
-                const failure = messageOf(error, { kind: 'change' })
-                this.#log(`Takedown failed: ${failure}`)
-                this.#set({ error: failure, ...confirmHeadOf(error), failure })
+                await this.#takedownInsideRefresh(paths, shown, done)
+            } finally {
+                this.#sideGroup = undefined
             }
-            const marks = new Set(this.#changed)
-            try {
-                await this.#check()
-            } catch (error) {
-                this.#log(`Check failed: ${plainOf(error, { kind: 'check' }).text}`)
-            }
-            for (const path of marks) {
-                this.#changed.add(path)
-            }
-            // The steps of this takedown were shown during the refresh: they end with it.
-            this.#drop('step')
         })()
         this.#refreshTakedown = run
         runs.push(run)
         await run
         if (done.pushed) {
-            this.#deployAfterRun({ push: 'ok', takedown: true })
+            this.#deployAfterRun({ push: 'ok', takedown: true }, group)
         }
+    }
+
+    /** The work of a takedown that runs during a refresh of the lists (issue 111). */
+    async #takedownInsideRefresh(
+        paths: readonly string[],
+        shown: readonly string[] | undefined,
+        done: { pushed: boolean }
+    ): Promise<void> {
+        const { error: _old, confirmHead: _head, failure: _kept, ...rest } = this.#state
+        this.#state = rest
+        this.#log('Takedown started while the lists are refreshed')
+        // The takedown can write the state property, and the refresh that
+        // runs does not cover it: the mark stays set (R131, review of issue 231).
+        this.#takedownInRefresh = true
+        this.#keepOwed(true)
+        try {
+            await this.#takedownWork(paths, shown, done)
+        } catch (error) {
+            const failure = messageOf(error, { kind: 'change' })
+            this.#log(`Takedown failed: ${failure}`)
+            this.#set({ error: failure, ...confirmHeadOf(error), failure })
+        }
+        const marks = new Set(this.#changed)
+        try {
+            await this.#check()
+        } catch (error) {
+            this.#log(`Check failed: ${plainOf(error, { kind: 'check' }).text}`)
+        }
+        for (const path of marks) {
+            this.#changed.add(path)
+        }
+        // The steps of this takedown were shown during the refresh: they end with it.
+        this.#drop('step')
     }
 
     /** The work of a takedown (PUB-81): the check when the queue is old, the takedown, its report. */
@@ -5557,8 +5921,14 @@ export class PublicationCenter {
      * failure throws, with its message for the agent.
      */
     async serve(call: ToolCall): Promise<ToolOutcome> {
+        const [kind, title] = TOOL_GROUPS[call.tool]
+        return await this.#action(kind, title, 'agent', (group) => this.#serveIn(call, group))
+    }
+
+    /** A call of a tool, in the group of its action (issue 245). */
+    async #serveIn(call: ToolCall, group: ActionGroup): Promise<ToolOutcome> {
         if (call.tool === 'deploy') {
-            return await this.#serveDeploy(call.takedown === true, call.last === true)
+            return await this.#serveDeploy(call.takedown === true, call.last === true, group)
         }
         let outcome: ToolOutcome | undefined
         let failure: unknown
@@ -5585,11 +5955,12 @@ export class PublicationCenter {
                 }
             },
             // A call that changed the copy checks again, in its own activity.
-            activity === 'answering' ? 'none' : 'agent'
+            activity === 'answering' ? 'none' : 'agent',
+            group
         )
         const pushedThenFailed = this.#takeServedPush()
         if (outcome === undefined && pushedThenFailed) {
-            this.#deployAfterRun({ push: 'ok', takedown: call.tool === 'takedown' })
+            this.#deployAfterRun({ push: 'ok', takedown: call.tool === 'takedown' }, group)
         }
         if (outcome !== undefined) {
             // A push that succeeded starts the deploy, after the check of the
@@ -5600,7 +5971,7 @@ export class PublicationCenter {
                 call.tool === 'publish' || call.tool === 'unpublish' || call.tool === 'takedown'
             const kind: DeployKind = { push: 'ok', takedown: call.tool === 'takedown' }
             if (pushed) {
-                this.#deployAfterRun(kind)
+                this.#deployAfterRun(kind, group)
             }
             return pushed && this.host.deploy !== undefined
                 ? { ...outcome, deploy: startedText(kind) }
@@ -5624,7 +5995,7 @@ export class PublicationCenter {
      * and whether a deploy runs, with no new deploy. Else the deploy again,
      * in the background: the answer is the report of a deploy that started.
      */
-    async #serveDeploy(takedown: boolean, last: boolean): Promise<ToolOutcome> {
+    async #serveDeploy(takedown: boolean, last: boolean, group: ActionGroup): Promise<ToolOutcome> {
         if (last) {
             const record = this.host.record?.()
             const stored = await record?.last().catch(() => undefined)
@@ -5634,9 +6005,9 @@ export class PublicationCenter {
             const waits = await this.refreshTakedowns()
             return { output: lastText(stored, running, waits) }
         }
-        this.#log('Agent deploy')
+        this.#logTo(group, 'Agent deploy')
         const kind: DeployKind = { push: 'skipped', takedown }
-        if (this.#deploy(kind) === undefined) {
+        if (this.#deploy(kind, group) === undefined) {
             throw new Error('this face deploys nothing')
         }
         return { output: startedText(kind) }
@@ -5836,9 +6207,17 @@ export class PublicationCenter {
      */
     async reviewProposal(proposal: EditEvent): Promise<ProposalReview | undefined> {
         let review: ProposalReview | undefined
-        await this.#run('reviewing', 'Review', async () => {
-            review = await this.#scanning((options) =>
-                reviewProposal(this.#device(), proposal.id, options)
+        await this.#action('setting', CONFIRM_TITLES.Confirm, 'author', async (group) => {
+            await this.#run(
+                'reviewing',
+                'Review',
+                async () => {
+                    review = await this.#scanning((options) =>
+                        reviewProposal(this.#device(), proposal.id, options)
+                    )
+                },
+                'none',
+                group
             )
         })
         return review
@@ -5872,18 +6251,33 @@ export class PublicationCenter {
      * edit is refused, or the copy cannot be read): the error says why.
      */
     async reviewSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
+        return await this.#action('setting', SETTING_TITLE, 'author', (group) =>
+            this.#reviewSetting(request, group)
+        )
+    }
+
+    async #reviewSetting(
+        request: EditRequest,
+        group: ActionGroup
+    ): Promise<StoreSettingReview | undefined> {
         let review: StoreSettingReview | undefined
-        await this.#run('reviewing', 'Review', async () => {
-            // The review takes the notes from the index of facts (issue 220).
-            const click = await this.#settingClick()
-            review = await this.#scanning((options) =>
-                reviewStoreSetting(click?.device ?? this.#device(), request, {
-                    ...options,
-                    ...recordsOfClick(click)
-                })
-            )
-            click?.learn()
-        })
+        await this.#run(
+            'reviewing',
+            'Review',
+            async () => {
+                // The review takes the notes from the index of facts (issue 220).
+                const click = await this.#settingClick()
+                review = await this.#scanning((options) =>
+                    reviewStoreSetting(click?.device ?? this.#device(), request, {
+                        ...options,
+                        ...recordsOfClick(click)
+                    })
+                )
+                click?.learn()
+            },
+            'none',
+            group
+        )
         return review
     }
 
@@ -5896,20 +6290,22 @@ export class PublicationCenter {
      * of guards uses it as it is.
      */
     async reviewOrChangeSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
-        const review = await this.reviewSetting(request)
-        if (review === undefined) {
+        return await this.#action('setting', SETTING_TITLE, 'author', async (group) => {
+            const review = await this.#reviewSetting(request, group)
+            if (review === undefined) {
+                return undefined
+            }
+            // Only the published notes that leave need the word of the author (issue 262): an
+            // entry that is not live leaves at the next publication with no dialog.
+            if (
+                leavingLive(this.#state.queue, review.removes).length > 0 ||
+                review.affects.length > 0
+            ) {
+                return review
+            }
+            await this.#changeSetting(review, group)
             return undefined
-        }
-        // Only the published notes that leave need the word of the author (issue 262): an
-        // entry that is not live leaves at the next publication with no dialog.
-        if (
-            leavingLive(this.#state.queue, review.removes).length > 0 ||
-            review.affects.length > 0
-        ) {
-            return review
-        }
-        await this.changeSetting(review)
-        return undefined
+        })
     }
 
     /**
@@ -6174,6 +6570,16 @@ export class PublicationCenter {
         action: ExclusionAction,
         paths: readonly string[]
     ): Promise<ExclusionReview | undefined> {
+        return await this.#action('setting', exclusionTitle(action, paths), 'author', (group) =>
+            this.#reviewExclusion(action, paths, group)
+        )
+    }
+
+    async #reviewExclusion(
+        action: ExclusionAction,
+        paths: readonly string[],
+        group: ActionGroup
+    ): Promise<ExclusionReview | undefined> {
         // The ignored paths of the canvases, before the first check too.
         await this.knowSettings()
         const wanted = sortByCodePoint(paths).filter(
@@ -6195,7 +6601,7 @@ export class PublicationCenter {
             return { ...review, published, attachments }
         } catch (error) {
             const failure = plainFailure(error, EXCLUSION_NOT_CHECKED, 'the review of an exclusion')
-            this.#log(`Review failed: ${messageOf(failure)}`)
+            this.#logTo(group, `Review failed: ${messageOf(failure)}`)
             this.#set({ error: messageOf(failure) })
             return undefined
         }
@@ -6215,45 +6621,60 @@ export class PublicationCenter {
         if (review.paths.length === 0) {
             return
         }
-        await this.#run('editing', 'Exclusion', async () => {
-            const { action } = review
-            const device = this.#device()
-            const done: string[] = []
-            this.#log(`Exclusion started: ${action} ${String(review.paths.length)} path(s)`)
-            try {
-                for (const path of review.paths.filter((one) => !isCanvasFile(one))) {
-                    await writeExclusionProperty(device, action, path)
-                    done.push(path)
+        await this.#action(
+            'setting',
+            exclusionTitle(review.action, review.paths),
+            'author',
+            (group) => this.#applyExclusion(review, group)
+        )
+    }
+
+    async #applyExclusion(review: ExclusionReview, group: ActionGroup): Promise<void> {
+        await this.#run(
+            'editing',
+            'Exclusion',
+            async () => {
+                const { action } = review
+                const device = this.#device()
+                const done: string[] = []
+                this.#log(`Exclusion started: ${action} ${String(review.paths.length)} path(s)`)
+                try {
+                    for (const path of review.paths.filter((one) => !isCanvasFile(one))) {
+                        await writeExclusionProperty(device, action, path)
+                        done.push(path)
+                    }
+                    const canvases = review.paths.filter((one) => isCanvasFile(one))
+                    if (canvases.length > 0) {
+                        // The commit changes the copy: a takedown checks it again first.
+                        this.#fresh = false
+                        const run = {
+                            time: canonicalTime(this.host.now()),
+                            device: this.host.deviceName,
+                            face: 'plugin'
+                        } as const
+                        await changeCanvasExclusions(
+                            device,
+                            canvases.map((path) => ({ action, path })),
+                            run
+                        )
+                        done.push(...canvases)
+                    }
+                    this.#log(`Exclusion done: ${action} ${String(review.paths.length)} path(s)`)
+                } catch (error) {
+                    throw plainFailure(error, EXCLUSION_NOT_DONE, 'the exclusion')
+                } finally {
+                    // The notes that were written: writes of the tool, no edits.
+                    const notes = done.filter((one) => !isCanvasFile(one))
+                    await this.#wrote(notes)
+                    for (const path of notes) {
+                        this.#reread(path)
+                    }
+                    await this.#listsAfterExclusion(device, action, done)
                 }
-                const canvases = review.paths.filter((one) => isCanvasFile(one))
-                if (canvases.length > 0) {
-                    // The commit changes the copy: a takedown checks it again first.
-                    this.#fresh = false
-                    const run = {
-                        time: canonicalTime(this.host.now()),
-                        device: this.host.deviceName,
-                        face: 'plugin'
-                    } as const
-                    await changeCanvasExclusions(
-                        device,
-                        canvases.map((path) => ({ action, path })),
-                        run
-                    )
-                    done.push(...canvases)
-                }
-                this.#log(`Exclusion done: ${action} ${String(review.paths.length)} path(s)`)
-            } catch (error) {
-                throw plainFailure(error, EXCLUSION_NOT_DONE, 'the exclusion')
-            } finally {
-                // The notes that were written: writes of the tool, no edits.
-                const notes = done.filter((one) => !isCanvasFile(one))
-                await this.#wrote(notes)
-                for (const path of notes) {
-                    this.#reread(path)
-                }
-                await this.#listsAfterExclusion(device, action, done)
-            }
-        })
+            },
+            'none',
+            group
+        )
     }
 
     /**
@@ -6311,34 +6732,46 @@ export class PublicationCenter {
      * when they cannot be made so, the quiet check makes them (issue 232, S4).
      */
     async changeSetting(review: StoreSettingReview): Promise<void> {
-        await this.#run('editing', 'Settings', async () => {
-            const click = await this.#settingClick()
-            const device = click?.device ?? this.#device()
-            this.#log(`Settings started: ${review.action} "${review.path}"`)
-            this.#fresh = false
-            const run = {
-                time: canonicalTime(this.host.now()),
-                device: this.host.deviceName,
-                face: 'plugin'
-            } as const
-            let done = false
-            try {
-                const events = await this.#scanning((options) =>
-                    changeStoreSetting(device, review, run, {
-                        ...options,
-                        ...recordsOfClick(click)
-                    })
-                )
-                done = true
-                const last = events.at(-1)
-                this.#log(
-                    `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
-                )
-            } finally {
-                // Also after a refusal: the copy is as the change left it.
-                await this.#listsAfterSetting(click, done)
-            }
-        })
+        await this.#action('setting', SETTING_TITLE, 'author', (group) =>
+            this.#changeSetting(review, group)
+        )
+    }
+
+    async #changeSetting(review: StoreSettingReview, group: ActionGroup): Promise<void> {
+        await this.#run(
+            'editing',
+            'Settings',
+            async () => {
+                const click = await this.#settingClick()
+                const device = click?.device ?? this.#device()
+                this.#log(`Settings started: ${review.action} "${review.path}"`)
+                this.#fresh = false
+                const run = {
+                    time: canonicalTime(this.host.now()),
+                    device: this.host.deviceName,
+                    face: 'plugin'
+                } as const
+                let done = false
+                try {
+                    const events = await this.#scanning((options) =>
+                        changeStoreSetting(device, review, run, {
+                            ...options,
+                            ...recordsOfClick(click)
+                        })
+                    )
+                    done = true
+                    const last = events.at(-1)
+                    this.#log(
+                        `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
+                    )
+                } finally {
+                    // Also after a refusal: the copy is as the change left it.
+                    await this.#listsAfterSetting(click, done)
+                }
+            },
+            'none',
+            group
+        )
     }
 
     /**
@@ -6350,10 +6783,17 @@ export class PublicationCenter {
      * confirms. When the review refuses it, the error says why.
      */
     async changeHomeTopic(action: 'topic' | 'untopic' | 'raise', tag: string): Promise<void> {
-        const review = await this.reviewSetting({ action, path: tag })
-        if (review !== undefined) {
-            await this.changeSetting(review)
-        }
+        await this.#reviewThenChange({ action, path: tag })
+    }
+
+    /** A review and its change at once, in one group of the log (issue 245). */
+    async #reviewThenChange(request: EditRequest): Promise<void> {
+        await this.#action('setting', SETTING_TITLE, 'author', async (group) => {
+            const review = await this.#reviewSetting(request, group)
+            if (review !== undefined) {
+                await this.#changeSetting(review, group)
+            }
+        })
     }
 
     /**
@@ -6363,10 +6803,7 @@ export class PublicationCenter {
      * topics. The change is live at the next deploy.
      */
     async changeThirdParty(action: 'thirdparty' | 'unthirdparty', name: string): Promise<void> {
-        const review = await this.reviewSetting({ action, path: name })
-        if (review !== undefined) {
-            await this.changeSetting(review)
-        }
+        await this.#reviewThenChange({ action, path: name })
     }
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */
@@ -6403,6 +6840,17 @@ export class PublicationCenter {
         name: 'Confirm' | 'Reject',
         work: (device: Device, run: Run, options: EditOptions) => Promise<EditEvent>
     ): Promise<void> {
+        await this.#action('setting', CONFIRM_TITLES[name], 'author', (group) =>
+            this.#decideIn(proposal, name, work, group)
+        )
+    }
+
+    async #decideIn(
+        proposal: EditEvent,
+        name: 'Confirm' | 'Reject',
+        work: (device: Device, run: Run, options: EditOptions) => Promise<EditEvent>,
+        group: ActionGroup
+    ): Promise<void> {
         await this.#run(
             'editing',
             name,
@@ -6426,7 +6874,8 @@ export class PublicationCenter {
                 }
                 this.#log(`${name} done: ${event.action} "${event.path}" (${event.state})`)
             },
-            'author'
+            'author',
+            group
         )
     }
 
@@ -6435,6 +6884,12 @@ export class PublicationCenter {
      * after the difference that an error named (R104), then checks again.
      */
     async confirmState(head: string): Promise<void> {
+        await this.#action('setting', TOOL_GROUPS.confirm_store_state[1], 'author', (group) =>
+            this.#confirmState(head, group)
+        )
+    }
+
+    async #confirmState(head: string, group: ActionGroup): Promise<void> {
         await this.#run(
             'editing',
             'Confirmation of the state',
@@ -6452,22 +6907,26 @@ export class PublicationCenter {
                         : 'Confirmation of the state done: the state was sealed already'
                 )
             },
-            'author'
+            'author',
+            group
         )
     }
 
     /** Pulls the content store into the copy, on a click of the author (R67), then checks again. */
     async pull(): Promise<void> {
-        await this.#run(
-            'pulling',
-            'Pull',
-            async () => {
-                this.#log('Pull started')
-                this.#fresh = false
-                await this.host.pull()
-                this.#log('Pull done')
-            },
-            'author'
+        await this.#action('other', 'Pull', 'author', (group) =>
+            this.#run(
+                'pulling',
+                'Pull',
+                async () => {
+                    this.#log('Pull started')
+                    this.#fresh = false
+                    await this.host.pull()
+                    this.#log('Pull done')
+                },
+                'author',
+                group
+            )
         )
     }
 
@@ -6672,17 +7131,22 @@ export class PublicationCenter {
      * Only when no run of any face runs on this device.
      */
     async unlock(): Promise<void> {
-        await this.#run(
-            'unlocking',
-            'Unlock',
-            async () => {
-                this.#fresh = false
-                const removed = await unlock(this.#device())
-                this.#log(
-                    removed ? 'Unlock done: the lock was removed' : 'Unlock done: there was no lock'
-                )
-            },
-            'author'
+        await this.#action('other', TOOL_GROUPS.unlock[1], 'author', (group) =>
+            this.#run(
+                'unlocking',
+                'Unlock',
+                async () => {
+                    this.#fresh = false
+                    const removed = await unlock(this.#device())
+                    this.#log(
+                        removed
+                            ? 'Unlock done: the lock was removed'
+                            : 'Unlock done: there was no lock'
+                    )
+                },
+                'author',
+                group
+            )
         )
     }
 }

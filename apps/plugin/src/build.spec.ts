@@ -84,7 +84,20 @@ class StandInControl {
     value: unknown
     changed: ((value: never) => unknown) | undefined
     clicked: (() => unknown) | undefined
-    readonly inputEl = {}
+    /** The field of a text control: its attributes, and the handler of each of its events. */
+    readonly inputEl = {
+        attributes: new Map<string, string>(),
+        listeners: new Map<string, () => void>(),
+        setAttribute(name: string, value: string): void {
+            this.attributes.set(name, value)
+        },
+        addEventListener(type: string, listener: () => void): void {
+            this.listeners.set(type, listener)
+        }
+    }
+    getValue(): string {
+        return typeof this.value === 'string' ? this.value : ''
+    }
     setButtonText(text: string): this {
         this.text = text
         return this
@@ -594,6 +607,16 @@ describe('the built plugin', () => {
             }
             const [toggle] = row('Run the MCP server').controls
             const [portText] = row('Port').controls
+
+            // The number of actions that the Log tab keeps (issue 245): kept when the field is left.
+            const [kept] = row('Actions kept in the log').controls
+            expect(kept?.inputEl.attributes.get('aria-label')).toBe('Actions kept in the log')
+            kept?.setValue('120')
+            expect(storage.get('dsebastien-vault-publish-device')).toBeUndefined()
+            kept?.inputEl.listeners.get('change')?.()
+            expect(storage.get('dsebastien-vault-publish-device')).toMatchObject({
+                logGroups: '120'
+            })
 
             toggle?.changed?.(false as never)
             expect(await settled(vaultPort, 'closed')).toBe('closed')

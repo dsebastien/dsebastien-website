@@ -16,6 +16,7 @@ import type {
     PublicationCenterView as View
 } from './view.ts'
 import type { ExclusionAction, ExclusionReview } from './center.ts'
+import type { LogGroup } from './log-history.ts'
 
 // The text of the report of a run (issue 196):
 // a Copy button copies the text that the view shows, as plain text, and a
@@ -436,7 +437,7 @@ class FakeCenter {
     state: CenterState
     readonly #listeners = new Set<() => void>()
     constructor(state: Partial<CenterState>) {
-        this.state = { activity: 'idle', log: [], choices: NO_CHOICES, ...state }
+        this.state = { activity: 'idle', log: [], history: [], choices: NO_CHOICES, ...state }
     }
     acknowledge(): void {}
     subscribe(listener: () => void): () => void {
@@ -495,6 +496,28 @@ class FakeCenter {
         }
     }
     closeReport(): void {}
+    /** The groups of the log that the author removed, and the clears (issue 245). */
+    readonly removed: number[] = []
+    cleared = 0
+    removeLogGroup(id: number): boolean {
+        this.removed.push(id)
+        return true
+    }
+    clearLog(): void {
+        this.cleared += 1
+    }
+    /** The clicks on Stop of the refresh of the lists after a run. */
+    refreshStops = 0
+    stopRefresh(): boolean {
+        this.refreshStops += 1
+        return true
+    }
+    /** The clicks on Stop of a deploy. */
+    stops = 0
+    stopDeploy(): boolean {
+        this.stops += 1
+        return true
+    }
     /** The changes of the topics of the home page, in order (R153). */
     readonly topics: { action: string; tag: string }[] = []
     changeHomeTopic(action: string, tag: string): Promise<void> {
@@ -627,16 +650,33 @@ async function nextFrame(): Promise<void> {
     await new Promise((resolve) => window.requestAnimationFrame(resolve))
 }
 
+/** The canonical form of a local time: the view shows it as it is, whatever the time zone of the machine. */
+const localAt = (hours: number, minutes: number): string =>
+    `${new Date(2031, 3, 1, hours, minutes).toISOString().slice(0, 19)}Z`
+
+/** A group of the history of the Log tab (issue 245), at 10:<id> local time. */
+function groupOf(id: number, change: Partial<LogGroup> = {}): LogGroup {
+    return {
+        id,
+        at: localAt(10, id),
+        kind: 'publication',
+        by: 'author',
+        title: 'Publication',
+        lines: [],
+        ...change
+    }
+}
+
 describe('the copy of the report of a run (issue 196)', () => {
-    test('the Copy button copies the exact text of the report, then says so', async () => {
-        await openView({ report: REPORT })
-        const button = one('.vault-publish-report button.vault-publish-copy')
+    test('the Copy button copies the exact text of the group with its report, then says so', async () => {
+        await openView({ history: [groupOf(1, { report: REPORT })] })
+        const button = one('.vault-publish-log-group button.vault-publish-copy')
         expect(button.textContent).toBe('Copy')
         button.click()
         await settled()
         expect(clipboard.written).toEqual([
             [
-                'Publication',
+                'Publication, 2031-04-01 10:01',
                 'Published, updated and moved: 1 (live after the next build)',
                 'Garden/Alpha.md',
                 'Removed: 1',
@@ -645,19 +685,19 @@ describe('the copy of the report of a run (issue 196)', () => {
                 'Garden/Gamma.md: an image is missing'
             ].join('\n')
         ])
-        expect(one('.vault-publish-report .vault-publish-copied').textContent).toBe(
-            'Copied the report as text.'
+        expect(one('.vault-publish-log-group .vault-publish-copied').textContent).toBe(
+            'Copied the group as text.'
         )
     })
 
     test('a clipboard that refuses gives a plain line, and its text goes to the console only', async () => {
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
-            await openView({ report: REPORT })
+            await openView({ history: [groupOf(1, { report: REPORT })] })
             clipboard.refuse = true
-            one('.vault-publish-report button.vault-publish-copy').click()
+            one('.vault-publish-log-group button.vault-publish-copy').click()
             await settled()
-            const line = one('.vault-publish-report .vault-publish-copied').textContent
+            const line = one('.vault-publish-log-group .vault-publish-copied').textContent
             expect(line).toBe(NOT_COPIED)
             expect(line).not.toContain('focused')
             expect(String(warn.mock.calls[0]?.[0])).toContain('Document is not focused.')
@@ -667,13 +707,13 @@ describe('the copy of the report of a run (issue 196)', () => {
     })
 
     test('the button has a name for a screen reader, and its line is read', async () => {
-        await openView({ report: REPORT })
-        const button = one('.vault-publish-report button.vault-publish-copy')
+        await openView({ history: [groupOf(1, { report: REPORT })] })
+        const button = one('.vault-publish-log-group button.vault-publish-copy')
         // A real button: Enter and Space click it, and it is in the order of the Tab key.
         expect(button.tagName).toBe('BUTTON')
         expect(button.getAttribute('type')).toBe('button')
-        expect(button.getAttribute('aria-label')).toBe('Copy the report as text')
-        const line = one('.vault-publish-report .vault-publish-copied')
+        expect(button.getAttribute('aria-label')).toBe('Copy the group as text')
+        const line = one('.vault-publish-log-group .vault-publish-copied')
         expect(line.getAttribute('role')).toBe('status')
         expect(line.getAttribute('aria-live')).toBe('polite')
     })
@@ -685,12 +725,13 @@ describe('the copy of the report of a run (issue 196)', () => {
         const plugin = document.createElement('style')
         plugin.textContent = await readFile(STYLES, 'utf8')
         document.head.append(obsidian, plugin)
-        await openView({ report: REPORT })
-        const panel = one('.vault-publish-report')
-        expect(window.getComputedStyle(panel as never).userSelect).toBe('text')
-        for (const element of Array.from(panel.querySelectorAll('*'))) {
-            if (element.tagName !== 'BUTTON') {
-                expect(window.getComputedStyle(element as never).userSelect).not.toBe('none')
+        await openView({ history: [groupOf(1, { report: REPORT })] })
+        for (const panel of [one('.vault-publish-log-group'), one('.vault-publish-report')]) {
+            expect(window.getComputedStyle(panel as never).userSelect).toBe('text')
+            for (const element of Array.from(panel.querySelectorAll('*'))) {
+                if (element.tagName !== 'BUTTON') {
+                    expect(window.getComputedStyle(element as never).userSelect).not.toBe('none')
+                }
             }
         }
     })
@@ -704,13 +745,14 @@ describe('the copy of the report of a run (issue 196)', () => {
         }
     })
 
-    test('a render with the same report keeps it as it is, so a selection stays', async () => {
-        const { center } = await openView({ report: REPORT })
+    test('a render with the same group keeps it as it is, so a selection stays', async () => {
+        const first = groupOf(1, { report: REPORT })
+        const { center } = await openView({ history: [first] })
         const before = one('.vault-publish-report')
         center.set({ checkedAt: new Date(0) })
         await nextFrame()
         expect(one('.vault-publish-report')).toBe(before)
-        center.set({ report: { ...REPORT, addresses: [] } })
+        center.set({ history: [{ ...first, report: { ...REPORT, addresses: [] } }] })
         await nextFrame()
         expect(one('.vault-publish-report')).not.toBe(before)
     })
@@ -839,10 +881,20 @@ describe('the dates and times of the center, whatever the locale (issue 259)', (
             )
         })
 
-        test(`the run log: each line starts with YYYY-MM-DD HH:mm (${locale})`, async () => {
+        test(`the log: each line starts with YYYY-MM-DD HH:mm (${locale})`, async () => {
             systemIn(locale)
+            const time = `${moment.toISOString().slice(0, 19)}Z`
             await openView({
-                log: [{ time: `${moment.toISOString().slice(0, 19)}Z`, text: 'Check started' }]
+                history: [
+                    {
+                        id: 1,
+                        at: time,
+                        kind: 'check',
+                        by: 'author',
+                        title: 'Check',
+                        lines: [{ time, text: 'Check started' }]
+                    }
+                ]
             })
             expect(one('.vault-publish-page-log .vault-publish-log-line').textContent).toBe(
                 '2031-04-01 15:05 Check started'
@@ -978,46 +1030,221 @@ describe('the tabs of the publication center (issues 242 and 243)', () => {
     })
 })
 
-describe('the Log tab (issue 242)', () => {
-    test('the Publish tab has no run log; the Log tab lists the lines newest first, with their time', async () => {
-        await openView({ log: LOG })
-        const publish = one('.vault-publish-page-publish')
-        for (const line of LOG) {
-            expect(publish.textContent).not.toContain(line.text)
-        }
-        expect(publish.textContent).not.toContain('Run log')
-        const lines = Array.from(
-            document.querySelectorAll('.vault-publish-page-log .vault-publish-log-line')
-        )
-        expect(lines.map((line) => line.textContent)).toEqual([
-            '10:02 Publication done',
-            '10:01 Check done: 3 notes to publish',
-            '10:00 Check started'
+/** Three finished actions: a check, a publication with its report and deploy, and an action of an agent. */
+const HISTORY: LogGroup[] = [
+    groupOf(1, {
+        kind: 'check',
+        title: 'Check',
+        lines: [
+            { time: localAt(10, 1), text: 'Check started' },
+            { time: localAt(10, 2), text: 'Check done: 3 notes to publish' }
+        ]
+    }),
+    groupOf(3, {
+        report: REPORT,
+        deploy: {
+            push: 'ok',
+            takedown: false,
+            build: 'ok',
+            deploy: 'ok',
+            live: true,
+            url: 'https://notes.example',
+            uploaded: 1,
+            deleted: 0,
+            warnings: []
+        },
+        lines: [
+            { time: localAt(10, 3), text: 'Publication started' },
+            { time: localAt(10, 4), text: 'Publication done' }
+        ]
+    }),
+    groupOf(5, {
+        kind: 'other',
+        by: 'agent',
+        title: 'Plan, started by an agent',
+        lines: [{ time: localAt(10, 5), text: 'Agent plan' }]
+    })
+]
+
+/** The groups of the Log tab, newest first. */
+function groups(): HTMLElement[] {
+    return Array.from(document.querySelectorAll('.vault-publish-page-log .vault-publish-log-group'))
+}
+
+function buttonIn(parent: ParentNode, text: string): HTMLButtonElement {
+    const found = Array.from(parent.querySelectorAll('button')).find(
+        (button) => button.textContent === text
+    )
+    if (!(found instanceof window.HTMLButtonElement)) {
+        throw new Error(`no button ${text}`)
+    }
+    return found
+}
+
+describe('the Log tab: one group per action (issues 242 and 245)', () => {
+    test('the groups show newest first, with a rule between two, each with its title, its time, its report and its lines', async () => {
+        await openView({ history: HISTORY })
+        const shown = groups()
+        expect(
+            shown.map((group) => group.querySelector('.vault-publish-log-group-title')?.textContent)
+        ).toEqual([
+            'Plan, started by an agent, 2031-04-01 10:05',
+            'Publication, 2031-04-01 10:03',
+            'Check, 2031-04-01 10:01'
         ])
+        // A rule between two groups, none before the first or after the last.
+        const list = one('.vault-publish-log-groups')
+        expect(Array.from(list.children).map((child) => child.tagName)).toEqual([
+            'DIV',
+            'HR',
+            'DIV',
+            'HR',
+            'DIV'
+        ])
+        const publication = shown[1]
+        expect(publication?.querySelector('.vault-publish-report')).not.toBeNull()
+        expect(publication?.querySelector('.vault-publish-deployment')?.textContent).toContain(
+            'https://notes.example'
+        )
+        // The lines of one action in the order they came, after its report.
+        expect(
+            Array.from(publication?.querySelectorAll('.vault-publish-log-line') ?? []).map(
+                (line) => line.textContent
+            )
+        ).toEqual(['2031-04-01 10:03 Publication started', '2031-04-01 10:04 Publication done'])
     })
 
-    test('an empty log says so in plain words', async () => {
-        await openView({ log: [] })
+    test('the Publish tab shows none of it', async () => {
+        await openView({ history: HISTORY })
+        const publish = one('.vault-publish-page-publish')
+        expect(publish.textContent).not.toContain('Check done')
+        expect(publish.querySelector('.vault-publish-log-group')).toBeNull()
+    })
+
+    test('an empty log says so in plain words, and Clear the log has nothing to clear', async () => {
+        await openView({ history: [] })
         expect(one('.vault-publish-page-log').textContent).toContain('Nothing ran yet.')
+        expect(buttonIn(one('.vault-publish-page-log'), 'Clear the log').disabled).toBe(true)
     })
 
-    test('the Copy button copies the lines as they show, then says so', async () => {
-        await openView({ log: LOG })
-        one('.vault-publish-page-log button.vault-publish-copy').click()
+    test('the Copy button of a group copies that group as it shows', async () => {
+        await openView({ history: HISTORY })
+        buttonIn(groups()[2] ?? document, 'Copy').click()
         await settled()
         expect(clipboard.written).toEqual([
             [
-                '10:02 Publication done',
-                '10:01 Check done: 3 notes to publish',
-                '10:00 Check started'
+                'Check, 2031-04-01 10:01',
+                '2031-04-01 10:01 Check started',
+                '2031-04-01 10:02 Check done: 3 notes to publish'
             ].join('\n')
         ])
-        expect(one('.vault-publish-page-log .vault-publish-copied').textContent).toBe(
-            'Copied the run log as text.'
+    })
+
+    test('Remove asks a short confirmation in place, then removes that group only', async () => {
+        const { center } = await openView({ history: HISTORY })
+        const check = groups()[2]
+        if (check === undefined) {
+            throw new Error('no group')
+        }
+        const remove = buttonIn(check, 'Remove')
+        expect(remove.getAttribute('aria-label')).toBe(
+            'Remove the group "Check, 2031-04-01 10:01" from the log'
         )
-        expect(
-            one('.vault-publish-page-log button.vault-publish-copy').getAttribute('aria-label')
-        ).toBe('Copy the run log as text')
+        remove.click()
+        const confirm = one('.vault-publish-log-group .vault-publish-log-confirm')
+        expect(confirm.textContent).toContain('Remove this group from the log?')
+        expect(document.activeElement).toBe(buttonIn(confirm, 'Remove'))
+        // Cancel keeps it, and the focus goes back to Remove.
+        buttonIn(confirm, 'Cancel').click()
+        expect(document.querySelector('.vault-publish-log-confirm')).toBeNull()
+        expect(document.activeElement).toBe(buttonIn(check, 'Remove'))
+        expect(center.removed).toEqual([])
+        buttonIn(check, 'Remove').click()
+        buttonIn(one('.vault-publish-log-confirm'), 'Remove').click()
+        expect(center.removed).toEqual([1])
+    })
+
+    test('Escape closes a confirmation with no change', async () => {
+        const { center } = await openView({ history: HISTORY })
+        buttonIn(groups()[0] ?? document, 'Remove').click()
+        press(buttonIn(one('.vault-publish-log-confirm'), 'Remove'), 'Escape')
+        expect(document.querySelector('.vault-publish-log-confirm')).toBeNull()
+        expect(center.removed).toEqual([])
+    })
+
+    test('the group of an action that runs cannot be removed, and shows its deploy that runs with Stop', async () => {
+        const { center } = await openView({
+            history: [groupOf(1, { running: true, deploying: true })]
+        })
+        const group = groups()[0]
+        if (group === undefined) {
+            throw new Error('no group')
+        }
+        expect(buttonIn(group, 'Remove').disabled).toBe(true)
+        expect(group.textContent).toContain('It still runs.')
+        expect(group.textContent).toContain('Deploy: it runs. You can go on working.')
+        buttonIn(group, 'Stop the deploy').click()
+        expect(center.stops).toBe(1)
+        // Only the groups that run stay: Clear has nothing to clear.
+        expect(buttonIn(one('.vault-publish-page-log'), 'Clear the log').disabled).toBe(true)
+    })
+
+    test('Clear the log asks a short confirmation in place, then clears', async () => {
+        const { center } = await openView({ history: HISTORY })
+        const clear = buttonIn(one('.vault-publish-page-log'), 'Clear the log')
+        clear.click()
+        const confirm = one('.vault-publish-page-log .vault-publish-log-confirm')
+        expect(confirm.textContent).toContain('Remove every group of the log?')
+        buttonIn(confirm, 'Cancel').click()
+        expect(center.cleared).toBe(0)
+        expect(document.activeElement).toBe(
+            buttonIn(one('.vault-publish-page-log'), 'Clear the log')
+        )
+        buttonIn(one('.vault-publish-page-log'), 'Clear the log').click()
+        buttonIn(one('.vault-publish-page-log .vault-publish-log-confirm'), 'Clear the log').click()
+        expect(center.cleared).toBe(1)
+    })
+
+    test('the refresh of the lists after a run shows in the group of the report of now, with its Stop', async () => {
+        const { center } = await openView({
+            report: REPORT,
+            refreshing: { startedAt: new Date(), notes: 4, done: 1 },
+            history: [
+                groupOf(1, { report: { ...REPORT }, running: true }),
+                groupOf(2, { report: REPORT, running: true })
+            ]
+        })
+        const [now, other] = groups()
+        expect(now?.textContent).toContain('Updating the lists in your notes: 1 of 4')
+        expect(other?.textContent).not.toContain('Updating the lists')
+        buttonIn(now ?? document, 'Stop updating the lists').click()
+        expect(center.refreshStops).toBe(1)
+    })
+
+    test('the lines after the cap of a group are counted in one plain line', async () => {
+        await openView({ history: [groupOf(1, { dropped: 12 })] })
+        expect(groups()[0]?.textContent).toContain('12 more lines were not kept.')
+    })
+
+    test('a group that did not change keeps its text when other groups change, so a selection stays', async () => {
+        const { center } = await openView({ history: HISTORY })
+        const before = groups()[1]
+        const shownBefore = Array.from(one('.vault-publish-log-groups').children)
+        center.set({
+            history: [
+                ...HISTORY,
+                groupOf(7, { lines: [{ time: localAt(10, 7), text: 'Check started' }] })
+            ]
+        })
+        await nextFrame()
+        expect(groups()[2]).toBe(before)
+        center.set({ history: HISTORY.filter((group) => group.id !== 5) })
+        await nextFrame()
+        expect(groups()[0]).toBe(before)
+        // The kept groups were never taken out of the page: none of them is new.
+        for (const group of groups()) {
+            expect(shownBefore).toContain(group)
+        }
     })
 
     test('the text of the log can be selected: the styles of the center take back the selection', async () => {
@@ -1026,37 +1253,31 @@ describe('the Log tab (issue 242)', () => {
         const plugin = document.createElement('style')
         plugin.textContent = await readFile(STYLES, 'utf8')
         document.head.append(obsidian, plugin)
-        await openView({ log: LOG })
-        const panel = one('.vault-publish-page-log .vault-publish-log')
-        expect(window.getComputedStyle(panel as never).userSelect).toBe('text')
-        for (const element of Array.from(panel.querySelectorAll('.vault-publish-log-line'))) {
+        await openView({ history: HISTORY })
+        const group = groups()[2]
+        expect(window.getComputedStyle(group as never).userSelect).toBe('text')
+        for (const element of Array.from(
+            group?.querySelectorAll('.vault-publish-log-line') ?? []
+        )) {
             expect(window.getComputedStyle(element as never).userSelect).not.toBe('none')
         }
     })
 
-    test('the Log tab has no unread mark when a line arrives', async () => {
-        const { center } = await openView({ log: LOG })
-        center.set({ log: [...LOG, { time: '10:03', text: 'Check started' }] })
+    test('the Log tab has no unread mark, and nothing moves in Publish, when a group arrives', async () => {
+        const { center } = await openView({ history: HISTORY })
+        const before = one('.vault-publish-page-publish').innerHTML
+        center.set({ history: [...HISTORY, groupOf(7)] })
         await nextFrame()
         expect(tabOf('Log').textContent).toBe('Log')
         expect(tabOf('Log').querySelector('*')).toBeNull()
-    })
-
-    test('a line that arrives changes nothing in the Publish tab', async () => {
-        const { center } = await openView({ log: LOG })
-        const before = one('.vault-publish-page-publish').innerHTML
-        center.set({ log: [...LOG, { time: '10:03', text: 'Check started' }] })
-        await nextFrame()
         expect(one('.vault-publish-page-publish').innerHTML).toBe(before)
-        expect(document.querySelectorAll('.vault-publish-log-line').length).toBe(4)
+        expect(groups().length).toBe(4)
     })
 
-    test('a render with the same log keeps its text as it is, so a selection stays', async () => {
-        const { center } = await openView({ log: LOG })
-        const before = one('.vault-publish-page-log .vault-publish-log-line')
-        center.set({ checkedAt: new Date(0) })
-        await nextFrame()
-        expect(one('.vault-publish-page-log .vault-publish-log-line')).toBe(before)
+    test('the controls fit a narrow pane: the head of a group and the confirmation wrap', async () => {
+        const css = await readFile(STYLES, 'utf8')
+        expect(css).toMatch(/\.vault-publish-log-confirm\s*\{[^}]*flex-wrap:\s*wrap/u)
+        expect(css).toMatch(/\.vault-publish-log-head\s*\{[^}]*flex-wrap:\s*wrap/u)
     })
 })
 
@@ -2811,10 +3032,23 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
         leftOut: ['Garden/Delta.md is not ready', 'Garden/Echo.md is not ready']
     }
 
+    const FAILED_DEPLOY = {
+        push: 'ok',
+        takedown: false,
+        build: 'failed',
+        deploy: 'skipped',
+        live: false,
+        uploaded: 0,
+        deleted: 0,
+        warnings: [],
+        error: 'exit code 1: secret detail'
+    } as const
+
     test('Publish keeps one plain line with the counts and no report, and the Log tab has the report', async () => {
         await openView({
             report: REPORT,
-            lastRun: { at: '2026-12-17T10:22:00Z', line: true, older: false, deploys: true }
+            lastRun: { at: '2026-12-17T10:22:00Z', line: true, older: false, deploys: true },
+            history: [groupOf(1, { report: REPORT })]
         })
         const publish = one('.vault-publish-page-publish')
         const line = one('.vault-publish-page-publish .vault-publish-run-line')
@@ -2838,7 +3072,11 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
     })
 
     test('the line goes at the next check, the report stays in the Log tab', async () => {
-        const { center } = await openView({ report: REPORT, lastRun: LAST })
+        const { center } = await openView({
+            report: REPORT,
+            lastRun: LAST,
+            history: [groupOf(1, { report: REPORT })]
+        })
         center.set({ lastRun: { ...LAST, line: false } })
         await nextFrame()
         expect(document.querySelector('.vault-publish-run-line')).toBeNull()
@@ -2846,7 +3084,11 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
     })
 
     test('the line says that notes were left out, and the Log tab lists them under "Not published"', async () => {
-        await openView({ report: LEFT_OUT, lastRun: LAST })
+        await openView({
+            report: LEFT_OUT,
+            lastRun: LAST,
+            history: [groupOf(1, { report: LEFT_OUT })]
+        })
         expect(one('.vault-publish-run-line').textContent).toBe(
             'Published 1 note, removed 1. 2 notes were not published. See the report in the Log tab.'
         )
@@ -2856,17 +3098,12 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
     })
 
     test('the group has a title with its time, the live addresses as links, and the copy button', async () => {
-        await openView({
-            report: REPORT,
-            lastRun: { at: '2026-12-17T10:22:00Z', line: false, older: false, deploys: true }
-        })
-        const title = one('.vault-publish-log-group .vault-publish-section-title span').textContent
-        expect(title).toMatch(/^Publication, 2026-12-17 /u)
+        await openView({ history: [groupOf(1, { report: REPORT })] })
+        const title = one('.vault-publish-log-group .vault-publish-log-group-title').textContent
+        expect(title).toMatch(/^Publication, 2031-04-01 /u)
         const link = one('.vault-publish-log-group .vault-publish-report a')
         expect(link.getAttribute('href')).toBe('https://notes.example/Garden/Alpha')
-        expect(
-            one('.vault-publish-log-group .vault-publish-report button.vault-publish-copy')
-        ).toBeDefined()
+        expect(one('.vault-publish-log-group button.vault-publish-copy')).toBeDefined()
     })
 
     test('a takedown shows in the same place, with its own title and line', async () => {
@@ -2877,72 +3114,72 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
         }
         await openView({
             report: takedown,
-            lastRun: { at: '2026-12-17T11:00:00Z', line: true, older: false, deploys: true }
+            lastRun: { at: '2026-12-17T11:00:00Z', line: true, older: false, deploys: true },
+            history: [
+                groupOf(1, { kind: 'takedown', title: 'Removal from the site', report: takedown })
+            ]
         })
         expect(one('.vault-publish-run-line').textContent).toBe(
             'Removed 1 note from the site. See the report in the Log tab.'
         )
-        expect(
-            one('.vault-publish-log-group .vault-publish-section-title span').textContent
-        ).toMatch(/^Removal from the site, /u)
+        expect(one('.vault-publish-log-group .vault-publish-log-group-title').textContent).toMatch(
+            /^Removal from the site, /u
+        )
         expect(one('.vault-publish-log-group').textContent).toContain('Removed from the site: 1')
     })
 
     test('a deploy with no publication is the group, with a copy button', async () => {
+        const report = {
+            push: 'skipped',
+            takedown: false,
+            build: 'ok',
+            deploy: 'ok',
+            uploaded: 3,
+            deleted: 0,
+            live: true,
+            url: 'https://notes.example',
+            warnings: []
+        } as const
         await openView({
-            deployment: {
-                running: false,
-                report: {
-                    push: 'skipped',
-                    build: 'ok',
-                    deploy: 'ok',
-                    uploaded: 3,
-                    deleted: 0,
-                    live: true,
-                    url: 'https://notes.example',
-                    warnings: []
-                } as never,
-                output: ''
-            },
-            lastRun: { at: '2026-12-17T12:00:00Z', line: true, older: false, deploys: true }
+            deployment: { running: false, report, output: '' },
+            lastRun: { at: '2026-12-17T12:00:00Z', line: true, older: false, deploys: true },
+            history: [groupOf(1, { kind: 'deploy', title: 'Deploy of the site', deploy: report })]
         })
         expect(one('.vault-publish-run-line').textContent).toBe(
             'The site is live (https://notes.example). See the report in the Log tab.'
         )
         const group = one('.vault-publish-log-group')
-        expect(group.querySelector('.vault-publish-section-title span')?.textContent).toMatch(
+        expect(group.querySelector('.vault-publish-log-group-title')?.textContent).toMatch(
             /^Deploy of the site, /u
         )
         expect(group.querySelector('button.vault-publish-copy')).not.toBeNull()
         expect(group.querySelector('a')?.getAttribute('href')).toBe('https://notes.example')
     })
 
-    test('a new run replaces the group, and a render with the same run keeps it', async () => {
-        const { center } = await openView({
-            report: REPORT,
-            lastRun: { at: '2026-12-17T10:22:00Z', line: false, older: false, deploys: true }
-        })
+    test('a new run adds its group above, and the group of the run before stays as it is', async () => {
+        const first = groupOf(1, { report: REPORT })
+        const { center } = await openView({ history: [first] })
         const before = one('.vault-publish-log-group .vault-publish-report')
         center.set({ checkedAt: new Date(0) })
         await nextFrame()
         expect(one('.vault-publish-log-group .vault-publish-report')).toBe(before)
         center.set({
-            report: { ...LEFT_OUT, report: { ...NO_REPORT }, addresses: [] },
-            lastRun: { at: '2026-12-17T13:00:00Z', line: false, older: false, deploys: true }
+            history: [
+                first,
+                groupOf(2, { report: { ...LEFT_OUT, report: { ...NO_REPORT }, addresses: [] } })
+            ]
         })
         await nextFrame()
-        expect(
-            document.querySelectorAll('.vault-publish-log-group .vault-publish-report').length
-        ).toBe(1)
-        expect(one('.vault-publish-log-group').textContent).not.toContain('Garden/Alpha.md')
-        expect(one('.vault-publish-log-group').textContent).toContain('Garden/Delta.md')
+        const reports = document.querySelectorAll('.vault-publish-log-group .vault-publish-report')
+        expect(reports.length).toBe(2)
+        expect(reports[0]?.textContent).toContain('Garden/Delta.md')
+        expect(reports[1]).toBe(before)
     })
 
     test('the line is hidden while the group is the run before: during a new run, and after a run with no report', async () => {
         const older = { ...LAST, older: true }
         await openView({ report: REPORT, lastRun: older, activity: 'publishing' })
         expect(document.querySelector('.vault-publish-run-line')).toBeNull()
-        expect(one('.vault-publish-log-group .vault-publish-older')).toBeDefined()
         document.body.replaceChildren()
         await openView({ report: REPORT, lastRun: older, error: 'The publication failed.' })
         expect(document.querySelector('.vault-publish-run-line')).toBeNull()
@@ -2969,41 +3206,22 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
             },
             output: ''
         } as never
-        await openView({ report: REPORT, deployment, lastRun: { ...LAST, deploys: false } })
+        await openView({
+            report: REPORT,
+            deployment,
+            lastRun: { ...LAST, deploys: false },
+            history: [groupOf(1, { report: REPORT })]
+        })
         expect(one('.vault-publish-run-line').textContent).not.toContain('live')
         expect(document.querySelector('.vault-publish-deployment')).toBeNull()
     })
 
-    test('the group of the run before is marked while a new run goes', async () => {
-        await openView({ report: REPORT, lastRun: { ...LAST, older: true } })
-        const group = one('.vault-publish-log-group')
-        expect(group.querySelector('.vault-publish-older')?.textContent).toBe(
-            'This is the report of the run before. A new run goes on.'
-        )
-        document.body.replaceChildren()
-        await openView({ report: REPORT, lastRun: LAST })
-        expect(document.querySelector('.vault-publish-older')).toBeNull()
-    })
-
-    test('the line shows the deploy that failed, and the group keeps its report and its deploy', async () => {
+    test('the line shows the deploy that failed, and the group keeps its report and its deploy in plain words', async () => {
         await openView({
             report: REPORT,
-            deployment: {
-                running: false,
-                report: {
-                    push: 'ok',
-                    takedown: false,
-                    build: 'failed',
-                    deploy: 'skipped',
-                    live: false,
-                    uploaded: 0,
-                    deleted: 0,
-                    warnings: [],
-                    error: 'exit code 1: secret detail'
-                },
-                output: ''
-            },
-            lastRun: LAST
+            deployment: { running: false, report: FAILED_DEPLOY, output: '' },
+            lastRun: LAST,
+            history: [groupOf(1, { report: REPORT, deploy: FAILED_DEPLOY })]
         })
         const line = one('.vault-publish-run-line').textContent
         expect(line).toContain('The site was not updated.')
@@ -3012,17 +3230,22 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
         const group = one('.vault-publish-log-group')
         expect(group.querySelector('.vault-publish-report')).not.toBeNull()
         expect(group.querySelector('.vault-publish-deployment')).not.toBeNull()
+        expect(group.textContent).not.toContain('secret detail')
+    })
+
+    test('the output of a deploy shows only in the group of that deploy, while this load keeps it', async () => {
+        const report = { ...FAILED_DEPLOY }
+        await openView({
+            deployment: { running: false, report, output: 'Building the site' },
+            history: [groupOf(1, { deploy: { ...FAILED_DEPLOY } }), groupOf(2, { deploy: report })]
+        })
+        const [newest, older] = groups()
+        expect(newest?.textContent).toContain('Output of the deploy')
+        expect(older?.textContent).not.toContain('Output of the deploy')
     })
 
     test('the link of the line has a focus ring of its own', async () => {
         const css = await readFile(STYLES, 'utf8')
         expect(css).toContain('.vault-publish-run-line-link:focus-visible')
-    })
-
-    test('the run log stays below the group', async () => {
-        await openView({ report: REPORT, log: LOG })
-        const page = one('.vault-publish-page-log')
-        expect(page.querySelectorAll('.vault-publish-log-line').length).toBe(3)
-        expect(page.textContent).toContain('Run log')
     })
 })

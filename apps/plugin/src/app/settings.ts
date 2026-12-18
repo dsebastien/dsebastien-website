@@ -12,8 +12,9 @@ import type { DeviceStorage } from './rename-journal.ts'
 // terminal. Then the settings of the deploy after a push (issue 32): the
 // folder of the clean clone of the site code, the private target file, the
 // private env file with the token, the bun program, and the time limit of a
-// deploy. They are kept in the local storage of Obsidian, never in
-// `data.json`: they never travel with the vault to another device.
+// deploy. Then the number of actions that the Log tab keeps (issue 245).
+// They are kept in the local storage of Obsidian, never in `data.json`: they
+// never travel with the vault to another device.
 
 export interface DeviceSettings {
     /** The folder of the copy of the content store: a git clone whose `origin` is the content store. */
@@ -32,6 +33,8 @@ export interface DeviceSettings {
     readonly bun: string
     /** The time limit of a deploy, in minutes. Empty for 30. */
     readonly deployTimeout: string
+    /** The number of actions that the Log tab keeps (issue 245), from 1 to 500. Empty for 50. */
+    readonly logGroups: string
 }
 
 /** The key of the settings of this device in the local storage of Obsidian. */
@@ -56,7 +59,8 @@ export function loadSettings(storage: DeviceStorage): DeviceSettings {
         deployTarget: textOf(kept, 'deployTarget'),
         deployEnvFile: textOf(kept, 'deployEnvFile'),
         bun: textOf(kept, 'bun'),
-        deployTimeout: textOf(kept, 'deployTimeout')
+        deployTimeout: textOf(kept, 'deployTimeout'),
+        logGroups: textOf(kept, 'logGroups')
     }
 }
 
@@ -69,7 +73,8 @@ export function saveSettings(storage: DeviceStorage, settings: DeviceSettings): 
         deployTarget: settings.deployTarget,
         deployEnvFile: settings.deployEnvFile,
         bun: settings.bun,
-        deployTimeout: settings.deployTimeout
+        deployTimeout: settings.deployTimeout,
+        logGroups: settings.logGroups
     })
 }
 

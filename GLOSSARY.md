@@ -111,13 +111,17 @@ The exact list of what one publication will do: the notes to publish, to update 
 _Avoid_: dry run (the act that gives a publication plan)
 
 **Publication report**:
-The result of a publication, shown to the author: what is live, what failed, and the warnings. It is in the Log tab, as the one group of the last run (a publication, a takedown or a deploy with no publication), with its time and a title; a new run replaces it (R178). After a run, the Publish tab keeps one plain line with the counts and a link to it, until the next check.
+The result of a publication, shown to the author: what is live, what failed, and the warnings. It is in the Log tab, in the group of its action, with its time and a title (R178, R181). After a run, the Publish tab keeps one plain line with the counts and a link to it, until the next check.
 
 **Not published**:
 The lines of a publication report for the ticked notes that it left out, each with one plain reason and what to do. A note that Obsidian has not finished reading after 1 minute is left out with the action "try again": its tick stays (an agent has none), a move waits whole, the rest of the selection is published, and removals and forced removals of other notes go on (R177).
 
+**Log history**:
+The Log tab of the publication center: one group per action that the author or an agent started on this device (a publication, a takedown, a deploy, a check, a change of a setting), newest first, each with its title, its time, its report and its lines. What runs inside an action stays in its group; what the center does by itself has none. It is kept on the device only, with a limit of groups that the author sets; he can remove one group or clear the log (issue 245, R181).
+_Avoid_: run log (the flat list of lines that it replaces)
+
 **Publication center**:
-The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224). It has tabs: **Publish** (the main tab, open by default: the lists, the Publish button, the status of a run in progress and one line with the counts of the settings), **Log** (the report of the last run, then the run log, newest first) and **Settings** (the settings of the content store), in that order (issues 242 and 243).
+The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224). It has tabs: **Publish** (the main tab, open by default: the lists, the Publish button, the status of a run in progress and one line with the counts of the settings), **Log** (the log history, newest first) and **Settings** (the settings of the content store), in that order (issues 242 and 243).
 
 **Filter chip**:
 A filter of the lists of the publication center, above the list: a note type, a tag, or a property with an optional value (issue 248). Chips of different kinds must all match, several chips of one kind match any of them, and a tag chip also matches the nested tags. They live with the view, as the path and folder filters do: they stay while the center is open, and are empty when it is closed and opened again, and after a restart.

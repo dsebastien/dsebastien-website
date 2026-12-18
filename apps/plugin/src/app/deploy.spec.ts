@@ -293,7 +293,8 @@ describe('the deploy settings of a device', () => {
                 deployTarget: '/private/target.json',
                 deployEnvFile: '',
                 bun: ' /opt/bun ',
-                deployTimeout: ''
+                deployTimeout: '',
+                logGroups: ''
             })
         ).toEqual({
             siteCode: '/work/site',
@@ -313,7 +314,8 @@ describe('the deploy settings of a device', () => {
             siteCode: '/work/site',
             deployTarget: '/private/target.json',
             deployEnvFile: '',
-            bun: ''
+            bun: '',
+            logGroups: ''
         }
 
         expect(deploySettingsOf({ ...settings, deployTimeout: ' 45 ' }).timeoutMinutes).toBe(45)

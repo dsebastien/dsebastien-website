@@ -188,6 +188,7 @@ describe('the publication center', () => {
         const before = {
             activity: 'checking' as const,
             log: [],
+            history: [],
             choices: NO_CHOICES,
             progress: { step: 'reading the notes' as const, done: 1, total: 9, startedAt }
         }

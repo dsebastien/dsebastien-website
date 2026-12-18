@@ -79,6 +79,7 @@ import {
     saveSettings
 } from './settings.ts'
 import type { DeviceSettings } from './settings.ts'
+import { keptGroupsOf } from './log-history.ts'
 import { serializerLists } from './serializer.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
@@ -217,6 +218,11 @@ export class VaultPublishPlugin extends Plugin {
                     }
                 ),
             timings: { take: () => gitSteps.splice(0) },
+            // The history of the Log tab, in the local storage of this device (issue 245).
+            history: {
+                storage: this.app,
+                limit: () => keptGroupsOf(loadSettings(this.app).logGroups)
+            },
             deployLimitMinutes: () => {
                 const minutes = Number(loadSettings(this.app).deployTimeout.trim())
                 return Number.isSafeInteger(minutes) && minutes > 0 ? minutes : 30
@@ -404,7 +410,8 @@ export class VaultPublishPlugin extends Plugin {
                     console.warn(
                         'Vault Publish: a takedown waits for a deploy that succeeds, so the deploy runs again with --takedown'
                     )
-                    void this.center.deploy()
+                    // A protection of the plugin: no group in the log (issue 245).
+                    void this.center.deploy(false, true)
                 }
             })
         })
@@ -1356,6 +1363,22 @@ class DeviceSettingTab extends PluginSettingTab {
             )
         deployRows(this.app, containerEl, save)
         mcpRows(this.plugin, containerEl)
+        new Setting(containerEl).setName('Log').setHeading()
+        new Setting(containerEl)
+            .setName('Actions kept in the log')
+            .setDesc(
+                'The Log tab of the publication center keeps one group per action, on this device only. From 1 to 500; empty for 50. A lower number removes the oldest groups at once.'
+            )
+            .addText((text) => {
+                text.setPlaceholder('50').setValue(settings.logGroups)
+                text.inputEl.setAttribute('aria-label', 'Actions kept in the log')
+                // Applied when the field is left or Enter is pressed, never at each key:
+                // a number on its way (1 on the way to 100) removes nothing.
+                text.inputEl.addEventListener('change', () => {
+                    save({ logGroups: text.getValue() })
+                    this.plugin.center.logLimitChanged()
+                })
+            })
         new Setting(containerEl)
             .setName('Check the settings')
             .setDesc('Runs a check of the vault and of the copy with these settings.')

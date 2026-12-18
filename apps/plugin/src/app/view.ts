@@ -60,7 +60,7 @@ import { sortByCodePoint } from '../publishing/order.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { TextSuggest } from './text-suggest.ts'
-import { addCopyButton, plainText } from './copy.ts'
+import { addCopyButton, NO_COPY, plainText } from './copy.ts'
 import { destinationText } from './destination.ts'
 import {
     addressOf,
@@ -76,7 +76,6 @@ import {
     refreshingText,
     REPORT_LINK,
     rowFolderTitle,
-    RUN_WORDS,
     runLineText,
     shownWarnings,
     sortedForView
@@ -84,6 +83,7 @@ import {
 import type {
     CenterState,
     CheckProgress,
+    DeploymentState,
     ExclusionAction,
     ExclusionReview,
     FolderChoice,
@@ -97,6 +97,7 @@ import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, shownTime, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
 import { loadListLayout, saveListLayout } from './settings.ts'
+import type { LogGroup } from './log-history.ts'
 import type { ListLayout } from './settings.ts'
 
 // The view of the publication center (TOOL-20 to TOOL-22, TOOL-25, decision
@@ -481,12 +482,14 @@ export class PublicationCenterView extends ItemView {
     #patternDraft = ''
     /** The line of the counts of the settings in Publish: it opens the Settings tab. */
     #settingsLine!: HTMLElement
-    /** What the Log tab showed at its last render: the same log keeps its text, so a selection stays. */
+    /** What the Log tab showed at its last render: the same history keeps its text, so a selection stays. */
     #logOf: readonly unknown[] | undefined
-    /** The group of the last run in the Log tab, and what it showed (issue 265). */
-    #logGroup: HTMLElement | undefined
-    #logLines: HTMLElement | undefined
-    #groupOf: readonly unknown[] | undefined
+    /** The head of the Log tab (Clear the log) and the list of its groups (issue 245). */
+    #logHead: HTMLElement | undefined
+    #logList: HTMLElement | undefined
+    #clearLog: HTMLButtonElement | undefined
+    /** The element of each group that shows, by its id, and what it showed: a group that did not change stays as it is. */
+    readonly #shownGroups = new Map<number, { element: HTMLElement; of: readonly unknown[] }>()
     /** The tab that is open (issues 242 and 243). Obsidian keeps it with the state of the view. */
     #page: Page = 'publish'
     readonly #pageTabs = new Map<Page, HTMLElement>()
@@ -3174,20 +3177,15 @@ export class PublicationCenterView extends ItemView {
         })
     }
 
-    /** The report of the last run (PUB-43), in the group of the Log tab (issue 265). */
-    #renderReport(parent: HTMLElement, report: Report, title: string): void {
+    /**
+     * The report of a run (PUB-43) in its group of the Log tab (issues 265
+     * and 245). `live` is true when it is the report of the state: the
+     * refresh of the lists after the run shows there while it runs.
+     */
+    #renderReport(parent: HTMLElement, report: Report, live: boolean): void {
         const { center } = this.host
         const panel = parent.createDiv({
             cls: 'vault-publish-panel vault-publish-report vault-publish-copyable'
-        })
-        const head = panel.createDiv({ cls: 'vault-publish-section-title' })
-        head.createSpan({ text: title })
-        const actions = head.createDiv({ cls: 'vault-publish-panel-actions' })
-        // The whole text of the report, as it shows (issue 196).
-        addCopyButton(actions, { what: 'the report', text: () => plainText(panel) }, panel)
-        const close = actions.createEl('button', { text: 'Close' })
-        close.addEventListener('click', () => {
-            center.closeReport()
         })
         // The place that this publication used (issue 154).
         if (report.kind === 'publication' && report.destination !== undefined) {
@@ -3251,7 +3249,7 @@ export class PublicationCenterView extends ItemView {
         // While it runs: what it does, since when, and its time limit; at
         // its end, its result (issue 154).
         const { refreshing } = center.state
-        if (after === undefined && refreshing !== undefined) {
+        if (live && after === undefined && refreshing !== undefined) {
             const line = panel.createDiv({ cls: 'vault-publish-refreshing' })
             this.#refreshLine = line.createSpan({ text: refreshingText(refreshing, new Date()) })
             // Its own Stop: the Stop of the deploy is there only while a
@@ -3300,16 +3298,18 @@ export class PublicationCenterView extends ItemView {
     }
 
     /**
-     * The deploy after the last push (issue 32, PUB-42), after the report:
-     * the push, the build and the deploy apart, live with the URL, the
-     * warnings, the error, and the whole output of the deploy on demand.
+     * The deploy of an action (issue 32, PUB-42) in its group of the Log tab
+     * (issue 245): while it runs, a line and its Stop; at its end the push,
+     * the build and the deploy apart, live with the URL, the warnings, one
+     * plain line of a failure, and the whole output of the deploy on demand,
+     * while this load still holds it.
      */
-    #renderDeployment(parent: HTMLElement, title = 'Deploy report', copy = false): void {
+    #renderDeployment(
+        parent: HTMLElement,
+        deployment: DeploymentState,
+        output = deployment.running ? '' : deployment.output
+    ): void {
         const { center } = this.host
-        const { deployment } = center.state
-        if (deployment === undefined) {
-            return
-        }
         const panel = parent.createDiv({
             cls: 'vault-publish-panel vault-publish-deployment vault-publish-copyable'
         })
@@ -3322,20 +3322,12 @@ export class PublicationCenterView extends ItemView {
             })
             return
         }
-        const { report, output } = deployment
-        head.createSpan({ text: title })
-        // A deploy with no publication is the whole group: its text can be copied (issue 196).
-        if (copy) {
-            addCopyButton(head, { what: 'the report', text: () => plainText(panel) }, panel)
-        }
+        const { report } = deployment
+        head.createSpan({ text: 'Deploy report' })
         // A deploy that is not set on this device is a state, not a failure
         // (issue 154): what to set and where, in the style of information.
         const notSet = deployNotSetText(report)
         if (notSet !== undefined) {
-            const close = head.createEl('button', { text: 'Close' })
-            close.addEventListener('click', () => {
-                center.closeDeployment()
-            })
             panel.createDiv({
                 text: `Push: ${report.push === 'ok' ? 'done' : 'none (a deploy again)'}`
             })
@@ -3350,10 +3342,6 @@ export class PublicationCenterView extends ItemView {
         const again = head.createEl('button', { text: 'Deploy again' })
         again.addEventListener('click', () => {
             void center.deploy()
-        })
-        const close = head.createEl('button', { text: 'Close' })
-        close.addEventListener('click', () => {
-            center.closeDeployment()
         })
         const steps = panel.createDiv()
         steps.createDiv({
@@ -3404,77 +3392,226 @@ export class PublicationCenterView extends ItemView {
     }
 
     /**
-     * The Log tab (issues 242 and 265): the report of the last run as one
-     * group, with its time and its title, then the lines of the run log,
-     * newest first, with their time, and a Copy button. A render with the
-     * same report, deploy or log leaves the text as it is, so a selection
-     * stays.
+     * The Log tab (issues 242, 265 and 245): "Clear the log" on top, then one
+     * group per action, newest first, with a rule between two groups. A group
+     * that did not change keeps its element in its place, so a selection in
+     * it stays while other groups come, change or go (issue 196).
      */
     #renderLog(): void {
-        if (this.#logGroup?.isConnected !== true || this.#logLines?.isConnected !== true) {
+        if (this.#logList?.isConnected !== true) {
             this.#logPage.empty()
-            this.#logGroup = this.#logPage.createDiv({ cls: 'vault-publish-log-group' })
-            this.#logLines = this.#logPage.createDiv()
-            this.#groupOf = undefined
+            this.#shownGroups.clear()
             this.#logOf = undefined
+            this.#logHead = this.#logPage.createDiv({ cls: 'vault-publish-log-head' })
+            this.#clearLog = this.#logHead.createEl('button', {
+                text: 'Clear the log',
+                type: 'button'
+            })
+            const head = this.#logHead
+            const clear = this.#clearLog
+            clear.addEventListener('click', () => {
+                this.#confirmInPlace(
+                    head,
+                    'Remove every group of the log? The groups of the actions that still run stay.',
+                    'Clear the log',
+                    () => {
+                        this.host.center.clearLog()
+                    },
+                    clear
+                )
+            })
+            this.#logList = this.#logPage.createDiv({ cls: 'vault-publish-log-groups' })
         }
-        this.#renderGroup(this.#logGroup)
-        this.#renderRunLog(this.#logLines)
-    }
-
-    /** The report of the last run, as one group (issue 265): a publication, a takedown, or a deploy with no publication. */
-    #renderGroup(group: HTMLElement): void {
-        const { report, deployment, refreshing, destination, lastRun } = this.host.center.state
-        const shown = [report, deployment, refreshing, destination, lastRun]
-        const before = this.#groupOf
+        const { history, deployment, refreshing, report } = this.host.center.state
+        const shown = [history, deployment, refreshing, report]
+        const before = this.#logOf
         if (before !== undefined && shown.every((one, index) => one === before[index])) {
             return
         }
-        this.#groupOf = shown
-        group.empty()
-        if (report === undefined && deployment === undefined) {
+        this.#logOf = shown
+        const list = this.#logList
+        if (this.#clearLog !== undefined) {
+            // Nothing to clear: no group, or only groups whose action runs.
+            this.#clearLog.disabled = history.every((group) => group.running === true)
+        }
+        const wanted = [...history].reverse()
+        const ids = new Set(wanted.map((group) => group.id))
+        for (const [id, kept] of this.#shownGroups) {
+            if (!ids.has(id)) {
+                kept.element.remove()
+                this.#shownGroups.delete(id)
+            }
+        }
+        // The rules and the empty line are made again; the groups are not.
+        for (const child of Array.from(list.children)) {
+            if (child.tagName === 'HR' || child.classList.contains('vault-publish-log-empty')) {
+                child.remove()
+            }
+        }
+        if (wanted.length === 0) {
+            list.createDiv({ cls: 'vault-publish-log-empty', text: 'Nothing ran yet.' })
             return
         }
-        const when = lastRun === undefined ? '' : `, ${shownTime(lastRun.at)}`
-        // A new run goes on and has no report yet: this one is the run before (issue 265).
-        if (lastRun?.older === true) {
-            group.createDiv({
-                cls: 'vault-publish-info vault-publish-older',
-                text: RUN_WORDS.older
-            })
-        }
-        if (report !== undefined) {
-            this.#renderReport(group, report, `${RUN_WORDS.titles[report.kind]}${when}`)
-            if (lastRun?.deploys !== false) {
-                this.#renderDeployment(group)
+        let cursor = list.firstElementChild
+        for (const [index, group] of wanted.entries()) {
+            // A group that runs shows the refresh and the deploy of now.
+            const live = group.running === true
+            const output =
+                deployment?.running === false && deployment.report === group.deploy
+                    ? deployment.output
+                    : ''
+            const of = [group, live ? refreshing : undefined, live ? report : undefined, output]
+            const kept = this.#shownGroups.get(group.id)
+            let element = kept?.element
+            if (
+                kept === undefined ||
+                element === undefined ||
+                !of.every((one, at) => one === kept.of[at])
+            ) {
+                const made = this.#renderLogGroup(list, group, live, output)
+                kept?.element.replaceWith(made)
+                if (cursor === kept?.element) {
+                    cursor = made
+                }
+                element = made
+                this.#shownGroups.set(group.id, { element, of })
             }
-        } else {
-            this.#renderDeployment(group, `${RUN_WORDS.titles.deploy}${when}`, true)
+            if (element === cursor) {
+                cursor = cursor.nextElementSibling
+            } else {
+                list.insertBefore(element, cursor)
+            }
+            if (index > 0) {
+                list.insertBefore(list.ownerDocument.createElement('hr'), element)
+            }
         }
-        group.createEl('hr')
     }
 
-    #renderRunLog(page: HTMLElement): void {
-        const { log } = this.host.center.state
-        if (this.#logOf === log) {
-            return
+    /** One group of the Log tab: its title and time, Copy and Remove, its report, its deploy, its lines. */
+    #renderLogGroup(
+        list: HTMLElement,
+        group: LogGroup,
+        live: boolean,
+        output: string
+    ): HTMLElement {
+        const element = list.ownerDocument.createElement('div')
+        element.className = 'vault-publish-log-group vault-publish-copyable'
+        const title = `${group.title}, ${shownTime(group.at)}`
+        const head = element.createDiv({
+            cls: 'vault-publish-section-title vault-publish-log-group-head'
+        })
+        head.createSpan({ cls: 'vault-publish-log-group-title', text: title })
+        const actions = head.createDiv({ cls: 'vault-publish-panel-actions' })
+        // The whole text of the group, as it shows (issue 196).
+        addCopyButton(actions, { what: 'the group', text: () => plainText(element) })
+        const remove = actions.createEl('button', {
+            cls: 'vault-publish-log-remove',
+            text: 'Remove',
+            type: 'button',
+            attr: { 'aria-label': `Remove the group "${title}" from the log` }
+        })
+        if (live) {
+            // The group of an action that still runs cannot be removed.
+            remove.disabled = true
+            element.createDiv({ cls: 'vault-publish-info', text: 'It still runs.' })
         }
-        this.#logOf = log
-        page.empty()
-        const box = page.createDiv({ cls: 'vault-publish-log vault-publish-copyable' })
-        const head = box.createDiv({ cls: 'vault-publish-section-title' })
-        head.createSpan({ text: 'Run log' })
-        const lines = box.createDiv({ cls: 'vault-publish-log-lines' })
-        addCopyButton(head, { what: 'the run log', text: () => plainText(lines) }, box)
-        if (log.length === 0) {
-            lines.createDiv({ cls: 'vault-publish-log-empty', text: 'Nothing ran yet.' })
+        remove.addEventListener('click', () => {
+            this.#confirmInPlace(
+                element,
+                'Remove this group from the log?',
+                'Remove',
+                () => {
+                    this.host.center.removeLogGroup(group.id)
+                },
+                remove,
+                head
+            )
+        })
+        if (group.report !== undefined) {
+            // The refresh of the lists after a run shows in the group of the report of now.
+            this.#renderReport(
+                element,
+                group.report,
+                live && group.report === this.host.center.state.report
+            )
         }
-        for (const line of [...log].reverse()) {
-            lines.createDiv({
-                cls: 'vault-publish-log-line',
-                text: `${shownTime(line.time)} ${isolateNames(line.text)}`
-            })
+        if (group.deploying === true) {
+            this.#renderDeployment(element, { running: true })
+        } else if (group.deploy !== undefined) {
+            this.#renderDeployment(
+                element,
+                { running: false, report: group.deploy, output },
+                output
+            )
         }
+        if (group.lines.length > 0 || group.dropped !== undefined) {
+            const lines = element.createDiv({ cls: 'vault-publish-log vault-publish-log-lines' })
+            for (const line of group.lines) {
+                lines.createDiv({
+                    cls: 'vault-publish-log-line',
+                    text: `${shownTime(line.time)} ${isolateNames(line.text)}`
+                })
+            }
+            if (group.dropped !== undefined) {
+                lines.createDiv({
+                    cls: 'vault-publish-info',
+                    text: `${group.dropped.toLocaleString()} more lines were not kept.`
+                })
+            }
+        }
+        return element
+    }
+
+    /**
+     * A short confirmation in place (issue 245): a question, the button that
+     * does it and Cancel, after `after` in `parent`. The focus goes to the
+     * button; Cancel or Escape closes it with no change, and the focus goes
+     * back to `back`.
+     */
+    #confirmInPlace(
+        parent: HTMLElement,
+        question: string,
+        action: string,
+        confirm: () => void,
+        back: HTMLElement,
+        after?: HTMLElement
+    ): void {
+        parent.querySelector(':scope > .vault-publish-log-confirm')?.remove()
+        const box = parent.ownerDocument.createElement('div')
+        box.className = 'vault-publish-log-confirm'
+        box.setAttribute('role', 'group')
+        box.setAttribute('aria-label', question)
+        box.setAttribute(NO_COPY, '')
+        if (after === undefined) {
+            parent.append(box)
+        } else {
+            after.after(box)
+        }
+        box.createSpan({ text: question })
+        const yes = box.createEl('button', { cls: 'mod-warning', text: action, type: 'button' })
+        const no = box.createEl('button', { text: 'Cancel', type: 'button' })
+        const close = (): void => {
+            box.remove()
+            back.focus()
+        }
+        yes.addEventListener('click', () => {
+            box.remove()
+            confirm()
+            if (back.isConnected) {
+                back.focus()
+            } else {
+                this.#clearLog?.focus()
+            }
+        })
+        no.addEventListener('click', close)
+        box.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                close()
+            }
+        })
+        yes.focus()
     }
 }
 

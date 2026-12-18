@@ -155,6 +155,7 @@ function mount(notes: readonly string[]): Promise<void> {
         state: {
             activity: 'idle',
             log: [],
+            history: [],
             choices: noChoices,
             queue: queueOf(),
             checkedAt: new Date(Date.UTC(2031, 3, 1, 8, 0))

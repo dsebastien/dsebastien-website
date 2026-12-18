@@ -26,7 +26,8 @@ const NO_SETTINGS: DeviceSettings = {
     deployTarget: '',
     deployEnvFile: '',
     bun: '',
-    deployTimeout: ''
+    deployTimeout: '',
+    logGroups: ''
 }
 
 async function git(...args: string[]): Promise<void> {

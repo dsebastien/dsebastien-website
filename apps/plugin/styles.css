@@ -89,14 +89,9 @@
 }
 
 .vault-publish-technical,
-.vault-publish-bulk,
-.vault-publish-older {
+.vault-publish-bulk {
     flex-basis: 100%;
     order: 2;
-}
-
-.vault-publish-older {
-    margin: 0;
 }
 
 .vault-publish-scroller {
@@ -447,7 +442,7 @@
     font-size: var(--font-ui-smaller);
 }
 
-/* The line of the last run in Publish, and the group of its report in the Log tab (issue 265). */
+/* The line of the last run in Publish (issue 265). */
 .vault-publish-run-line {
     flex: 0 1 auto;
     padding: var(--size-4-2);
@@ -472,10 +467,55 @@
     box-shadow: 0 0 0 2px var(--interactive-accent);
 }
 
+/*
+ * The Log tab (issue 245): "Clear the log" on top, then one group per action,
+ * newest first, with a rule between two. The head of a group and a short
+ * confirmation wrap, so they fit a narrow pane.
+ */
+.vault-publish-log-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+}
+
+.vault-publish-log-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-2);
+}
+
+.vault-publish-log-groups > hr {
+    width: 100%;
+    margin: 0;
+}
+
 .vault-publish-log-group {
     display: flex;
     flex-direction: column;
     gap: var(--size-4-2);
+}
+
+.vault-publish-log-group-title {
+    flex: 1 1 12em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.vault-publish-log-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+    padding: var(--size-4-2);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-s);
+    background-color: var(--background-secondary);
+}
+
+.vault-publish-log-head button:focus-visible,
+.vault-publish-log-group button:focus-visible {
+    box-shadow: 0 0 0 2px var(--interactive-accent);
 }
 
 .vault-publish-log-line {

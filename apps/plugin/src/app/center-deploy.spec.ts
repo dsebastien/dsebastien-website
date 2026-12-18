@@ -318,7 +318,7 @@ describe('the progress of a deploy in the center (issue 231)', () => {
 
 describe('the render of the progress of a deploy (issue 231)', () => {
     test('a change of the progress alone asks for the panel only, never for the lists', () => {
-        const before = { activity: 'idle', log: [], choices: NO_CHOICES } as const
+        const before = { activity: 'idle', log: [], history: [], choices: NO_CHOICES } as const
         const view = {
             state: { takedown: false, steps: [], stopping: false },
             stopRequested: false

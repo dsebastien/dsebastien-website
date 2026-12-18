@@ -22,7 +22,7 @@ import {
     reportOfStartError,
     reportOfRun
 } from '../publishing/deploy.ts'
-import type { PublicationCenter } from './center.ts'
+import { PublicationCenter } from './center.ts'
 import {
     CHANGES_NOT_SHOWN,
     DEPLOY_FAILED,
@@ -50,8 +50,13 @@ import {
     replaceNote,
     goneText,
     sameBytes,
-    setUpWithEditsAfterPreparation
+    setUpWithEditsAfterPreparation,
+    fakeDeploy,
+    deployEnd,
+    live,
+    quietCheckDone
 } from './center-test-setup.ts'
+import type { DeviceStorage } from './rename-journal.ts'
 
 // The controller of the publication center (issue 39, R67): the click on Publish: what it writes,
 // the edits and the events of Obsidian around it, the guards of the click. It runs the operations
@@ -166,6 +171,179 @@ describe('the line of the last run (issue 265)', () => {
 
         expect(center.state.report).toBeUndefined()
         expect(center.state.lastRun).toBeUndefined()
+    }, 60_000)
+})
+
+/** A local storage in memory that keeps JSON text, as Obsidian does: a reload reads what a save wrote. */
+function memoryLocalStorage(): DeviceStorage {
+    const values = new Map<string, string>()
+    return {
+        loadLocalStorage: (key) => {
+            const text = values.get(key)
+            return text === undefined ? null : (JSON.parse(text) as unknown)
+        },
+        saveLocalStorage: (key, data) => {
+            values.set(key, JSON.stringify(data))
+        }
+    }
+}
+
+/** Waits until no action of the history runs: its deploy and its refresh of the lists ended too. */
+async function historyEnd(center: PublicationCenter): Promise<void> {
+    while (center.state.history.some((group) => group.running === true)) {
+        await Bun.sleep(5)
+    }
+}
+
+const titlesOf = (center: PublicationCenter): string[] =>
+    center.state.history.map((group) => `${group.by} ${group.kind}: ${group.title}`)
+
+describe('the history of the Log tab (issue 245)', () => {
+    test('a publication is one group with its report, its deploy and its lines, and it is there after a reload of the plugin', async () => {
+        await using stores = await makeMemoryStores()
+        const storage = memoryLocalStorage()
+        const fake = fakeDeploy(live)
+        const { center, device } = await setUp(stores, true, fake.deploy, undefined, undefined, {
+            history: { storage }
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await deployEnd(center)
+        await historyEnd(center)
+
+        expect(titlesOf(center)).toEqual(['author check: Check', 'author publication: Publication'])
+        const [check, publication] = center.state.history
+        expect(check?.lines.map((line) => line.text).at(-1)).toStartWith('Check done')
+        expect(publication?.report).toEqual(center.state.report)
+        expect(publication?.deploy?.live).toBe(true)
+        const texts = publication?.lines.map((line) => line.text) ?? []
+        expect(texts).toContain('Deploy started')
+        expect(texts).toContain('Deploy done: live at https://preview.example.org/')
+        expect(publication?.running).toBeUndefined()
+
+        // A reload of the plugin: a new controller on the same local storage.
+        const again = new PublicationCenter({
+            device,
+            pull: () => Promise.resolve(),
+            now: () => new Date(Date.UTC(2031, 3, 2)),
+            deviceName: 'garden-shed',
+            history: { storage }
+        })
+        expect(again.state.history).toEqual(center.state.history)
+        expect(again.state.history[1]?.report).toEqual(center.state.report)
+    }, 60_000)
+
+    test('an action inside another adds no group, and an automatic action adds none', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        const { center } = await setUp(stores, true, fake.deploy)
+        // The check that opening the center starts, as the plugin asks it.
+        await center.check(false, true)
+        expect(center.state.history).toEqual([])
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        // The check before the publication, its deploy and the quiet check after the deploy.
+        await center.publish()
+        await deployEnd(center)
+        await quietCheckDone(center)
+        await historyEnd(center)
+
+        expect(titlesOf(center)).toEqual(['author publication: Publication'])
+        // A deploy that the plugin starts by itself (a takedown that waits) adds none.
+        await center.deploy(false, true)
+        await historyEnd(center)
+        expect(titlesOf(center)).toEqual(['author publication: Publication'])
+        // A deploy that the author asks for is a group of its own.
+        await center.deploy()
+        await historyEnd(center)
+        expect(titlesOf(center)).toEqual([
+            'author publication: Publication',
+            'author deploy: Deploy of the site'
+        ])
+        expect(center.state.history[1]?.deploy?.push).toBe('skipped')
+    }, 60_000)
+
+    test('an action of an agent says so in its title; a refused action gets a group with its reason', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.serve({ tool: 'status' })
+        const checking = center.check()
+        await center.unlock()
+        await checking
+
+        expect(titlesOf(center)).toEqual([
+            'agent check: Check, started by an agent',
+            'author check: Check',
+            'author other: Removal of the lock'
+        ])
+        expect(center.state.history[2]?.lines.map((line) => line.text)).toEqual([
+            'Unlock refused: a check runs already'
+        ])
+    }, 60_000)
+
+    test('the group of an action that runs cannot be removed nor cleared; then it can', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const publication = center.state.history[1]
+        expect(publication?.running).toBe(true)
+        expect(publication?.deploying).toBe(true)
+
+        expect(center.removeLogGroup(publication?.id ?? 0)).toBe(false)
+        center.clearLog()
+        expect(titlesOf(center)).toEqual(['author publication: Publication'])
+
+        fake.release()
+        await deployEnd(center)
+        await historyEnd(center)
+        expect(center.state.history[0]?.deploying).toBeUndefined()
+        expect(center.removeLogGroup(publication?.id ?? 0)).toBe(true)
+        expect(center.state.history).toEqual([])
+    }, 60_000)
+
+    test('the removal of the group of the last run takes its line in Publish, as the close of its report did', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await historyEnd(center)
+        expect(center.state.lastRun?.line).toBe(true)
+        const [check, publication] = center.state.history
+
+        expect(center.removeLogGroup(check?.id ?? 0)).toBe(true)
+        expect(center.state.lastRun?.line).toBe(true)
+        center.clearLog()
+
+        expect(publication?.report).toBeDefined()
+        expect(center.state.history).toEqual([])
+        expect(center.state.report).toBeUndefined()
+        expect(center.state.lastRun).toBeUndefined()
+    }, 60_000)
+
+    test('a lower limit removes the oldest groups at once', async () => {
+        await using stores = await makeMemoryStores()
+        let limit = 3
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            history: { storage: memoryLocalStorage(), limit: () => limit }
+        })
+        await center.check()
+        await center.fullCheck()
+        await center.check()
+        expect(titlesOf(center)).toEqual([
+            'author check: Check',
+            'author check: Full check',
+            'author check: Check'
+        ])
+        limit = 1
+        center.logLimitChanged()
+        expect(titlesOf(center)).toEqual(['author check: Check'])
     }, 60_000)
 })
 

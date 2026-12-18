@@ -49,7 +49,8 @@ const NO_DEPLOY = {
     deployTarget: '',
     deployEnvFile: '',
     bun: '',
-    deployTimeout: ''
+    deployTimeout: '',
+    logGroups: ''
 }
 
 const NO_TYPES = { recognize: () => Promise.resolve({ success: true, data: [] }) }
@@ -97,12 +98,28 @@ describe('the settings of a device', () => {
             deployTarget: '/private/target.json',
             deployEnvFile: '/private/deploy.env',
             bun: '/opt/bun/bin/bun',
-            deployTimeout: '45'
+            deployTimeout: '45',
+            logGroups: ''
         }
         saveSettings(kept, settings)
 
         expect(kept.values.get(SETTINGS_KEY)).toEqual(settings)
         expect(loadSettings(kept)).toEqual(settings)
+    })
+
+    test('keep the number of actions kept in the log (issue 245)', () => {
+        const kept = storage()
+        const settings = {
+            contentStore: '/data/copy',
+            attachmentStorage: '/data/files',
+            git: '',
+            ...NO_DEPLOY,
+            logGroups: '120'
+        }
+        saveSettings(kept, settings)
+
+        expect(kept.values.get(SETTINGS_KEY)).toEqual(settings)
+        expect(loadSettings(kept).logGroups).toBe('120')
     })
 
     test('read a value that is not text as empty', () => {
