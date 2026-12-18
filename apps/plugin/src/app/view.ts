@@ -226,7 +226,9 @@ const ACTION_TEXT: Record<EditAction, string> = {
     type: 'Never publish the note type',
     untype: 'Publish the note type again',
     thirdparty: 'Mark the notes of the note type as the content of other people',
-    unthirdparty: 'Mark the notes of the note type as my own text'
+    unthirdparty: 'Mark the notes of the note type as my own text',
+    reserved: 'Mark the notes of the note type as all rights reserved',
+    unreserved: 'Put the notes of the note type under my license again'
 }
 
 /** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */
@@ -2531,6 +2533,12 @@ export class PublicationCenterView extends ItemView {
         this.#renderNamePatterns(box, settings.namePatterns, busy)
         this.#renderNoteTypes(box, settings.excludedNoteTypes, busy)
         this.#renderThirdParty(box, settings.thirdPartyNoteTypes, busy)
+        this.#renderReserved(
+            box,
+            settings.allRightsReservedNoteTypes,
+            settings.thirdPartyNoteTypes,
+            busy
+        )
         card({
             title: 'Not indexed',
             text: 'Their notes stay published; the next deploy asks search engines not to index them.',
@@ -2837,14 +2845,72 @@ export class PublicationCenterView extends ItemView {
      */
     #renderThirdParty(box: HTMLElement, listed: readonly string[], busy: boolean): void {
         const { center } = this.host
-        const element = box.createDiv({ cls: 'vault-publish-card vault-publish-third-party' })
-        const head = element.createDiv({ cls: 'vault-publish-card-head' })
-        head.createSpan({ cls: 'vault-publish-card-title', text: 'Content of other people' })
-        head.createSpan({ cls: 'vault-publish-chip', text: listed.length.toLocaleString() })
-        element.createDiv({
-            cls: 'vault-publish-card-text',
-            text: 'Tick the note types whose notes are not your own text (quotes, poems, highlights, media). The site tells AI crawlers that they may search and read these pages but may not train on them. Every file attached to a note says the same. A change is saved at once and goes live at the next deploy.'
+        this.#renderClassCard(box, {
+            cls: 'vault-publish-third-party',
+            title: 'Content of other people',
+            text: 'Tick the note types whose notes are not your own text (quotes, poems, highlights, media). The site tells AI crawlers that they may search and read these pages but may not train on them. Every file attached to a note says the same. A change is saved at once and goes live at the next deploy.',
+            listed,
+            wins: [],
+            busy,
+            tickLabel: (label) => `The notes of ${isolated(label)} are not my own text`,
+            change: (ticked, name) =>
+                center.changeThirdParty(ticked ? 'unthirdparty' : 'thirdparty', name)
         })
+    }
+
+    /**
+     * The note types of the text of the author that he does not license
+     * (R182, issue 274), in a card of the Settings tab after the content of
+     * other people, from the same rows and by the same rules. A type that the
+     * card of the content of other people ticks too stays in that class: its
+     * row says why, in plain words (business rule 23).
+     */
+    #renderReserved(
+        box: HTMLElement,
+        listed: readonly string[],
+        thirdParty: readonly string[],
+        busy: boolean
+    ): void {
+        const { center } = this.host
+        this.#renderClassCard(box, {
+            cls: 'vault-publish-reserved',
+            title: 'All rights reserved',
+            text: 'Tick the note types whose notes are your own text but not under your license (product documentation, transcripts). Their pages say "All rights reserved", and the site tells AI crawlers that they may search and read these pages but may not train on them. A change is saved at once and goes live at the next deploy.',
+            listed,
+            wins: thirdParty,
+            busy,
+            tickLabel: (label) => `The notes of ${isolated(label)} are all rights reserved`,
+            change: (ticked, name) =>
+                center.changeReserved(ticked ? 'unreserved' : 'reserved', name)
+        })
+    }
+
+    /**
+     * A card of the note types of a content class (R179, R182): the rows of
+     * the note types, a tick for each, saved at once with no dialog. `wins`
+     * are the types that the card of the content of other people ticks: a row
+     * of such a type in another card says that the content of other people
+     * wins.
+     */
+    #renderClassCard(
+        box: HTMLElement,
+        card: {
+            readonly cls: string
+            readonly title: string
+            readonly text: string
+            readonly listed: readonly string[]
+            readonly wins: readonly string[]
+            readonly busy: boolean
+            readonly tickLabel: (label: string) => string
+            readonly change: (ticked: boolean, name: string) => Promise<void>
+        }
+    ): void {
+        const { listed, busy } = card
+        const element = box.createDiv({ cls: `vault-publish-card ${card.cls}` })
+        const head = element.createDiv({ cls: 'vault-publish-card-head' })
+        head.createSpan({ cls: 'vault-publish-card-title', text: card.title })
+        head.createSpan({ cls: 'vault-publish-chip', text: listed.length.toLocaleString() })
+        element.createDiv({ cls: 'vault-publish-card-text', text: card.text })
         const rows = this.#noteTypeRows(listed)
         if (rows.length === 0) {
             element.createDiv({ cls: 'vault-publish-card-empty', text: 'No note type yet.' })
@@ -2854,7 +2920,7 @@ export class PublicationCenterView extends ItemView {
             const ticked = listed.includes(name)
             const tick = row.createEl('input', {
                 type: 'checkbox',
-                attr: { 'aria-label': `The notes of ${isolated(label)} are not my own text` }
+                attr: { 'aria-label': card.tickLabel(label) }
             })
             tick.checked = ticked
             tick.disabled = busy
@@ -2866,10 +2932,16 @@ export class PublicationCenterView extends ItemView {
                 cls: 'vault-publish-chip',
                 text: unknown ? 'no note of this type' : count.toLocaleString()
             })
+            if (ticked && card.wins.includes(name)) {
+                row.createSpan({
+                    cls: 'vault-publish-card-why',
+                    text: 'Also ticked in Content of other people, which wins: its pages say that the text is not yours.'
+                })
+            }
             tick.addEventListener('change', () => {
                 // The row shows the list after the change.
                 tick.checked = ticked
-                void center.changeThirdParty(ticked ? 'unthirdparty' : 'thirdparty', name)
+                void card.change(ticked, name)
             })
         }
     }

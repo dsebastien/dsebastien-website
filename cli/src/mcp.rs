@@ -285,12 +285,17 @@ fn paths_of(tool: &str, arguments: &Map<String, Value>) -> Result<Vec<String>, R
 }
 
 /// The refusal of a name that is no tool. The two edits of the third-party
-/// note types (R179) are no tool: only the author ticks them, in the card of
-/// the publication center, and the answer says so.
+/// note types (R179) and the two of the all-rights-reserved note types (R182)
+/// are no tool: only the author ticks them, in the cards of the publication
+/// center, and the answer says so.
 fn unknown_tool(name: &str) -> Refusal {
     if name == "thirdparty" || name == "unthirdparty" {
         Refusal::UnknownTool(format!(
             "Unknown tool: {name}. The third-party note types are set by the author in the publication center of Obsidian, never by an agent"
+        ))
+    } else if name == "reserved" || name == "unreserved" {
+        Refusal::UnknownTool(format!(
+            "Unknown tool: {name}. The all-rights-reserved note types are set by the author in the publication center of Obsidian, never by an agent"
         ))
     } else {
         Refusal::UnknownTool(format!("Unknown tool: {name}"))

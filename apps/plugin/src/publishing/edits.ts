@@ -23,8 +23,9 @@ export const EDITS_FILE = 'edits.json'
  * (R153), which change the home page of the next deploy only, and the two
  * edits of the name patterns (R175) and the two edits of the excluded note
  * types (R176), which are guards as the deny list is, and the two edits of
- * the third-party note types (R179), which change the content class of the
- * pages of the next deploy only.
+ * the third-party note types (R179) and the two edits of the
+ * all-rights-reserved note types (R182), which change the content class of
+ * the pages of the next deploy only.
  */
 export const EDIT_ACTIONS = [
     'deny',
@@ -41,7 +42,9 @@ export const EDIT_ACTIONS = [
     'type',
     'untype',
     'thirdparty',
-    'unthirdparty'
+    'unthirdparty',
+    'reserved',
+    'unreserved'
 ] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
@@ -64,7 +67,7 @@ export type EditEvent = {
     readonly face: Face
     /** 16 small hexadecimal digits of the SHA-256 of the event without `id`, in the canonical form. */
     readonly id: string
-    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), the tag (`topic`, `untopic`, `raise`), or the name pattern (`pattern`, `unpattern`), or the canonical name of the note type (`type`, `untype`). */
+    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), the tag (`topic`, `untopic`, `raise`), or the name pattern (`pattern`, `unpattern`), or the canonical name of the note type (`type`, `untype`, `thirdparty`, `unthirdparty`, `reserved`, `unreserved`). */
     readonly path: string
     /** For `confirmed` and `rejected`: the id of the proposal. */
     readonly proposal?: string
@@ -148,6 +151,23 @@ export function isTypeEdit(action: EditAction): action is 'type' | 'untype' {
  */
 export function isThirdPartyEdit(action: EditAction): action is 'thirdparty' | 'unthirdparty' {
     return action === 'thirdparty' || action === 'unthirdparty'
+}
+
+/**
+ * True for an edit of the list `allRightsReservedNoteTypes` of the
+ * configuration (R182): `reserved` adds a note type at its end, `unreserved`
+ * removes it. It is no guard: it applies at once, and it takes nothing away.
+ */
+export function isReservedEdit(action: EditAction): action is 'reserved' | 'unreserved' {
+    return action === 'reserved' || action === 'unreserved'
+}
+
+/**
+ * True for an edit of a list of a content class (R179, R182): only the card of
+ * the publication center writes it, never an agent or the command line program.
+ */
+export function isClassEdit(action: EditAction): boolean {
+    return isThirdPartyEdit(action) || isReservedEdit(action)
 }
 
 /** True for an edit of the guard of one file: the ignore property of a note, or the ignored paths for a canvas (R129). */
@@ -366,8 +386,8 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
         if (!isNamePattern(path)) {
             return refuse('has a path that is not a name pattern: it is empty or has a "/"')
         }
-    } else if (isTypeEdit(edit) || isThirdPartyEdit(edit)) {
-        // An edit of the excluded or of the third-party note types names a note type (R176, R179).
+    } else if (isTypeEdit(edit) || isClassEdit(edit)) {
+        // An edit of the excluded note types or of a class list names a note type (R176, R179, R182).
         if (!isCanonicalName(path)) {
             return refuse('has a path that is not the name of a note type')
         }
@@ -423,6 +443,12 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     // Nor does a change of the third-party note types (R179).
     if (isThirdPartyEdit(edit) && item['removes'] !== undefined) {
         return refuse('has a list "removes", which an edit of the third-party note types never has')
+    }
+    // Nor does a change of the all-rights-reserved note types (R182).
+    if (isReservedEdit(edit) && item['removes'] !== undefined) {
+        return refuse(
+            'has a list "removes", which an edit of the all-rights-reserved note types never has'
+        )
     }
     const removes = pathListOf(
         item['removes'],

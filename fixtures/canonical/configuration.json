@@ -1,5 +1,5 @@
 {
-    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties`, `ignoredPaths`, `homeTopics`, `namePatterns`, `excludedNoteTypes` and `thirdPartyNoteTypes` are what a valid text gives (no `ignoredPaths`: an empty list, R129; no `homeTopics`: an empty list, R153; no `namePatterns`: an empty list, R175; no `excludedNoteTypes`: an empty list, R176; no `thirdPartyNoteTypes`: an empty list, R179) (every other key at the top of the file is refused; no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse. `kind`, for a refused text, is the message that the build of the site gives: the kind of the fault, with no entry of a list and no key (a build log can be public).",
+    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties`, `ignoredPaths`, `homeTopics`, `namePatterns`, `excludedNoteTypes`, `thirdPartyNoteTypes` and `allRightsReservedNoteTypes` are what a valid text gives (no `ignoredPaths`: an empty list, R129; no `homeTopics`: an empty list, R153; no `namePatterns`: an empty list, R175; no `excludedNoteTypes`: an empty list, R176; no `thirdPartyNoteTypes`: an empty list, R179; no `allRightsReservedNoteTypes`: an empty list, R182) (every other key at the top of the file is refused; no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse. `kind`, for a refused text, is the message that the build of the site gives: the kind of the fault, with no entry of a list and no key (a build log can be public).",
     "cases": [
         {
             "name": "no file",
@@ -192,6 +192,67 @@
             "text": "{\"denyList\": [], \"thirdPartyNoteTypes\": [\"quotes\", \"poems\", \"quotes\"]}",
             "error": "configuration.json: the third-party note types name \"quotes\" two times",
             "kind": "configuration.json: the third-party note types name an entry two times"
+        },
+        {
+            "name": "all-rights-reserved note types in their order",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": [\"manuals\", \"transcripts\", \"x_1\"]}",
+            "denyList": [],
+            "allRightsReservedNoteTypes": ["manuals", "transcripts", "x_1"]
+        },
+        {
+            "name": "a note type on both class lists",
+            "text": "{\"denyList\": [], \"thirdPartyNoteTypes\": [\"quotes\", \"transcripts\"], \"allRightsReservedNoteTypes\": [\"transcripts\"]}",
+            "denyList": [],
+            "thirdPartyNoteTypes": ["quotes", "transcripts"],
+            "allRightsReservedNoteTypes": ["transcripts"]
+        },
+        {
+            "name": "an empty list of all-rights-reserved note types",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": []}",
+            "denyList": [],
+            "allRightsReservedNoteTypes": []
+        },
+        {
+            "name": "all-rights-reserved note types not a list",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": \"manuals\"}",
+            "error": "configuration.json: the all-rights-reserved note types must be a list of note type names",
+            "kind": "configuration.json: the all-rights-reserved note types must be a list of note type names"
+        },
+        {
+            "name": "all-rights-reserved note types as null",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": null}",
+            "error": "configuration.json: the all-rights-reserved note types must be a list of note type names",
+            "kind": "configuration.json: the all-rights-reserved note types must be a list of note type names"
+        },
+        {
+            "name": "all-rights-reserved note types with an entry that is not a text",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": [\"manuals\", 3]}",
+            "error": "configuration.json: the all-rights-reserved note types must be a list of note type names",
+            "kind": "configuration.json: the all-rights-reserved note types must be a list of note type names"
+        },
+        {
+            "name": "an all-rights-reserved note type with a capital letter",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": [\"Manuals\"]}",
+            "error": "configuration.json: the all-rights-reserved note types entry \"Manuals\" is not a note type name. Write a name as the Starter Kit writes it, such as \"permanent-notes\"",
+            "kind": "configuration.json: an entry of the all-rights-reserved note types is not a note type name"
+        },
+        {
+            "name": "an all-rights-reserved note type with the display name",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": [\"Product manuals\"]}",
+            "error": "configuration.json: the all-rights-reserved note types entry \"Product manuals\" is not a note type name. Write a name as the Starter Kit writes it, such as \"permanent-notes\"",
+            "kind": "configuration.json: an entry of the all-rights-reserved note types is not a note type name"
+        },
+        {
+            "name": "an empty all-rights-reserved note type",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": [\"\"]}",
+            "error": "configuration.json: the all-rights-reserved note types entry \"\" is not a note type name. Write a name as the Starter Kit writes it, such as \"permanent-notes\"",
+            "kind": "configuration.json: an entry of the all-rights-reserved note types is not a note type name"
+        },
+        {
+            "name": "all-rights-reserved note types that name a type two times",
+            "text": "{\"denyList\": [], \"allRightsReservedNoteTypes\": [\"manuals\", \"transcripts\", \"manuals\"]}",
+            "error": "configuration.json: the all-rights-reserved note types name \"manuals\" two times",
+            "kind": "configuration.json: the all-rights-reserved note types name an entry two times"
         },
         {
             "name": "home topics in their order",

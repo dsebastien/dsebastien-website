@@ -21,6 +21,7 @@ interface Cases {
         namePatterns?: string[]
         excludedNoteTypes?: string[]
         thirdPartyNoteTypes?: string[]
+        allRightsReservedNoteTypes?: string[]
         error?: string
         kind?: string
     }[]
@@ -62,7 +63,9 @@ describe('the configuration of the content store', () => {
             // No key: an empty list, and no question about the new notes (R176).
             excludedNoteTypes: entry.excludedNoteTypes ?? [],
             // No key: an empty list, and every note is the text of the author (R179).
-            thirdPartyNoteTypes: entry.thirdPartyNoteTypes ?? []
+            thirdPartyNoteTypes: entry.thirdPartyNoteTypes ?? [],
+            // No key: an empty list, and no note is all rights reserved (R182).
+            allRightsReservedNoteTypes: entry.allRightsReservedNoteTypes ?? []
         })
     })
 
@@ -79,11 +82,33 @@ describe('the configuration of the content store', () => {
     test('the shared file has valid and refused texts of the third-party note types (R179)', () => {
         expect(
             cases.cases.filter((entry) => (entry.thirdPartyNoteTypes ?? []).length > 0).length
-        ).toBe(1)
+        ).toBe(2)
         expect(
             cases.cases.filter((entry) => entry.error?.includes('third-party note types') === true)
                 .length
         ).toBeGreaterThan(6)
+    })
+
+    test('the shared file has valid and refused texts of the all-rights-reserved note types (R182)', () => {
+        expect(
+            cases.cases.filter((entry) => (entry.allRightsReservedNoteTypes ?? []).length > 0)
+                .length
+        ).toBe(2)
+        expect(
+            cases.cases.filter(
+                (entry) => entry.error?.includes('all-rights-reserved note types') === true
+            ).length
+        ).toBeGreaterThan(6)
+        // A type on both lists is valid: the build gives it the third-party class.
+        expect(
+            cases.cases.some(
+                (entry) =>
+                    entry.error === undefined &&
+                    (entry.allRightsReservedNoteTypes ?? []).some((name) =>
+                        (entry.thirdPartyNoteTypes ?? []).includes(name)
+                    )
+            )
+        ).toBe(true)
     })
 
     test('the shared file has valid and refused texts of the home topics (R153)', () => {

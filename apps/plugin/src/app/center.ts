@@ -604,6 +604,8 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     untype: 'editing',
     thirdparty: 'editing',
     unthirdparty: 'editing',
+    reserved: 'editing',
+    unreserved: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
 }
@@ -646,6 +648,8 @@ const TOOL_GROUPS: Record<ToolCall['tool'], readonly [GroupKind, string]> = {
     untype: ['setting', 'Change of a setting'],
     thirdparty: ['setting', 'Change of a setting'],
     unthirdparty: ['setting', 'Change of a setting'],
+    reserved: ['setting', 'Change of a setting'],
+    unreserved: ['setting', 'Change of a setting'],
     unlock: ['other', 'Removal of the lock'],
     confirm_store_state: ['setting', 'Confirmation of the state of the content store'],
     deploy: ['deploy', 'Deploy of the site']
@@ -864,6 +868,8 @@ export interface StoreSettings {
     readonly excludedNoteTypes: readonly string[]
     /** The third-party note types (R179): the card "Content of other people" ticks them. */
     readonly thirdPartyNoteTypes: readonly string[]
+    /** The all-rights-reserved note types (R182): the card "All rights reserved" ticks them. */
+    readonly allRightsReservedNoteTypes: readonly string[]
 }
 
 /**
@@ -5139,8 +5145,10 @@ export class PublicationCenter {
                 namePatterns,
                 excludedNoteTypes
             } = await guards(device)
-            // No guard, so not in the report of the guards (R179).
-            const { thirdPartyNoteTypes } = parseConfiguration(await configurationText(device))
+            // No guard, so not in the report of the guards (R179, R182).
+            const { thirdPartyNoteTypes, allRightsReservedNoteTypes } = parseConfiguration(
+                await configurationText(device)
+            )
             this.#set({
                 settings: {
                     denyList,
@@ -5149,7 +5157,8 @@ export class PublicationCenter {
                     homeTopics,
                     namePatterns,
                     excludedNoteTypes,
-                    thirdPartyNoteTypes
+                    thirdPartyNoteTypes,
+                    allRightsReservedNoteTypes
                 }
             })
         } catch {
@@ -6231,7 +6240,9 @@ export class PublicationCenter {
             case 'type':
             case 'untype':
             case 'thirdparty':
-            case 'unthirdparty': {
+            case 'unthirdparty':
+            case 'reserved':
+            case 'unreserved': {
                 this.#log(`Agent edit started: ${call.tool} "${call.path}"`)
                 this.#fresh = false
                 const event = await edit(device, { action: call.tool, path: call.path }, run)
@@ -6860,6 +6871,15 @@ export class PublicationCenter {
      * topics. The change is live at the next deploy.
      */
     async changeThirdParty(action: 'thirdparty' | 'unthirdparty', name: string): Promise<void> {
+        await this.#reviewThenChange({ action, path: name })
+    }
+
+    /**
+     * A change of the all-rights-reserved note types (R182): `reserved` adds a
+     * note type, `unreserved` removes it, as a change of the third-party note
+     * types: no guard, no dialog, live at the next deploy.
+     */
+    async changeReserved(action: 'reserved' | 'unreserved', name: string): Promise<void> {
         await this.#reviewThenChange({ action, path: name })
     }
 

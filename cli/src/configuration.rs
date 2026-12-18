@@ -142,6 +142,11 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
     if let Some(list) = object.and_then(|object| object.get("thirdPartyNoteTypes")) {
         note_type_names_of(list, "third-party note types")?;
     }
+    // The same for the note types of the text of the author that he does not
+    // license (R182): checked, and kept by the site build only.
+    if let Some(list) = object.and_then(|object| object.get("allRightsReservedNoteTypes")) {
+        note_type_names_of(list, "all-rights-reserved note types")?;
+    }
     Ok(Configuration {
         deny_list,
         noindex_folders,
@@ -154,7 +159,8 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
 }
 
 /// The keys that the tool reads (rule 8 of the configuration).
-const KNOWN_KEYS: [&str; 8] = [
+const KNOWN_KEYS: [&str; 9] = [
+    "allRightsReservedNoteTypes",
     "denyList",
     "excludedNoteTypes",
     "fingerprintIgnoredProperties",

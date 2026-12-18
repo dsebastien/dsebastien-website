@@ -70,6 +70,16 @@ export interface Configuration {
      * author.
      */
     readonly thirdPartyNoteTypes: readonly string[]
+    /**
+     * The note types of the text of the author that he does not license
+     * (R182, issue 274): canonical names of the Starter Kit, each one time, in
+     * the order of the file, such as product documentation and transcripts.
+     * The build gives a note of such a type the class "all rights reserved"
+     * (`ai-train=no`), unless `thirdPartyNoteTypes` also names the type: the
+     * content of other people wins. It is no guard: the site build applies it
+     * and the publishing tool only checks it. No key: an empty list.
+     */
+    readonly allRightsReservedNoteTypes: readonly string[]
 }
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
@@ -95,7 +105,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
             homeTopics: [],
             namePatterns: [],
             excludedNoteTypes: [],
-            thirdPartyNoteTypes: []
+            thirdPartyNoteTypes: [],
+            allRightsReservedNoteTypes: []
         }
     }
     let value: unknown
@@ -131,6 +142,14 @@ export function parseConfiguration(text: string | undefined): Configuration {
         'thirdPartyNoteTypes' in object
             ? noteTypeNamesOf(object['thirdPartyNoteTypes'], 'third-party note types')
             : []
+    // An optional list (R182), but a wrong one is never read as an empty one.
+    const allRightsReservedNoteTypes =
+        'allRightsReservedNoteTypes' in object
+            ? noteTypeNamesOf(
+                  object['allRightsReservedNoteTypes'],
+                  'all-rights-reserved note types'
+              )
+            : []
     return {
         denyList,
         noindexFolders,
@@ -139,12 +158,14 @@ export function parseConfiguration(text: string | undefined): Configuration {
         homeTopics,
         namePatterns,
         excludedNoteTypes,
-        thirdPartyNoteTypes
+        thirdPartyNoteTypes,
+        allRightsReservedNoteTypes
     }
 }
 
 /** The keys that the tool reads (rule 8 of the configuration). */
 const KNOWN_KEYS = [
+    'allRightsReservedNoteTypes',
     'denyList',
     'excludedNoteTypes',
     'fingerprintIgnoredProperties',
@@ -213,8 +234,9 @@ function homeTopicsOf(list: unknown): readonly string[] {
 export const NOTE_TYPE_FORM = 'Write a name as the Starter Kit writes it, such as "permanent-notes"'
 
 /**
- * The names of the list `excludedNoteTypes` or `thirdPartyNoteTypes`, in
- * their order, or an error (rules 11 and 12 of the configuration): each entry
+ * The names of the list `excludedNoteTypes`, `thirdPartyNoteTypes` or
+ * `allRightsReservedNoteTypes`, in their order, or an error (rules 11, 12 and
+ * 13 of the configuration): each entry
  * must be a canonical name of a note type, and the list names one type one
  * time. A type that the Starter Kit no longer knows is no error: it guards
  * nothing. `label` is how the messages call the list.

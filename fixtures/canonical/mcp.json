@@ -489,6 +489,42 @@
             }
         },
         {
+            "name": "an agent cannot tick an all-rights-reserved note type",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 9003,
+                "method": "tools/call",
+                "params": { "name": "reserved", "arguments": { "path": "manuals" } }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 9003,
+                "error": {
+                    "code": -32602,
+                    "message": "Unknown tool: reserved. The all-rights-reserved note types are set by the author in the publication center of Obsidian, never by an agent"
+                }
+            }
+        },
+        {
+            "name": "an agent cannot untick an all-rights-reserved note type",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 9004,
+                "method": "tools/call",
+                "params": { "name": "unreserved", "arguments": { "path": "manuals" } }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 9004,
+                "error": {
+                    "code": -32602,
+                    "message": "Unknown tool: unreserved. The all-rights-reserved note types are set by the author in the publication center of Obsidian, never by an agent"
+                }
+            }
+        },
+        {
             "name": "status with no arguments",
             "request": {
                 "jsonrpc": "2.0",

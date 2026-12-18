@@ -29,10 +29,11 @@ pub const EDITS_FILE: &str = "edits.json";
 /// patterns (R175): guards, as the deny list is. `type` and `untype` edit the
 /// excluded note types (R176): guards too. `thirdparty` and `unthirdparty`
 /// edit the third-party note types (R179): they change the content class of
-/// the pages of the next deploy only. The command line program has no command
-/// for them: the card of the publication center writes them, and the program
-/// reads and checks them in the log.
-pub const ACTIONS: [&str; 15] = [
+/// the pages of the next deploy only, and so do `reserved` and `unreserved`,
+/// the edits of the all-rights-reserved note types (R182). The command line
+/// program has no command for these four: the cards of the publication center
+/// write them, and the program reads and checks them in the log.
+pub const ACTIONS: [&str; 17] = [
     "deny",
     "allow",
     "ignore",
@@ -48,6 +49,8 @@ pub const ACTIONS: [&str; 15] = [
     "untype",
     "thirdparty",
     "unthirdparty",
+    "reserved",
+    "unreserved",
 ];
 
 /// The actions as a text for a message: `deny, allow and ignore`, or `deny,
@@ -107,6 +110,13 @@ pub fn is_type_edit(action: &str) -> bool {
 /// `unthirdparty` removes it.
 pub fn is_third_party_edit(action: &str) -> bool {
     action == "thirdparty" || action == "unthirdparty"
+}
+
+/// True when the action edits the list `allRightsReservedNoteTypes` of the
+/// configuration (R182): `reserved` adds a note type at its end, `unreserved`
+/// removes it.
+pub fn is_reserved_edit(action: &str) -> bool {
+    action == "reserved" || action == "unreserved"
 }
 
 /// True when the action names a note, not a folder.
@@ -368,6 +378,13 @@ fn removes_of(value: Option<&Value>, action: &str, state: &str) -> Result<Vec<St
                 .to_owned(),
         );
     }
+    // Nor does a change of the all-rights-reserved note types (R182).
+    if is_reserved_edit(action) {
+        return Err(
+            "has a list \"removes\", which an edit of the all-rights-reserved note types never has"
+                .to_owned(),
+        );
+    }
     if state != "proposed" && state != "confirmed" {
         return Err(
             "has a list \"removes\", which only a proposal and a confirmation have".to_owned(),
@@ -435,9 +452,9 @@ fn path_refusal(action: &str, path: &str) -> Option<&'static str> {
         // An edit of the name patterns names a pattern (R175).
         (!is_name_pattern(path))
             .then_some("has a path that is not a name pattern: it is empty or has a \"/\"")
-    } else if is_type_edit(action) || is_third_party_edit(action) {
-        // An edit of the excluded or of the third-party note types names a
-        // note type (R176, R179).
+    } else if is_type_edit(action) || is_third_party_edit(action) || is_reserved_edit(action) {
+        // An edit of the excluded note types or of a list of a content class
+        // names a note type (R176, R179, R182).
         (!is_canonical_name(path)).then_some("has a path that is not the name of a note type")
     } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
         // An ignore and an unignore guard a note, or a canvas by the list of
@@ -1115,5 +1132,39 @@ mod tests {
         assert!(is_always_proposed("unignore", "command-line"));
         assert!(!is_always_proposed("deny", "mcp-server"));
         assert!(is_noindex_edit("index") && is_noindex_edit("noindex") && !is_noindex_edit("deny"));
+    }
+
+    #[test]
+    fn the_edits_of_the_all_rights_reserved_note_types_are_read_as_decision_r182_says() {
+        let at = |action, path| {
+            Event::new(EventFacts {
+                face: "plugin",
+                ..facts(action, path, "applied", "2031-06-01T12:00:00Z")
+            })
+            .expect("the event has an id")
+        };
+        let log = log_of(vec![at("reserved", "manuals"), at("unreserved", "x_1-b")], 0);
+        let text = log.text().expect("the log has a canonical form");
+        assert_eq!(parse_edits(Some(&text)), Ok(log));
+        let value = |event: &Event| event_value(event).expect("data");
+        assert!(
+            refusal(&text_with(&[value(&at("reserved", "Product manuals"))], 0))
+                .contains("has a path that is not the name of a note type")
+        );
+        let with_removes = Event::new(EventFacts {
+            removes: vec!["Notes/One.md".to_owned()],
+            face: "plugin",
+            ..facts("unreserved", "manuals", "applied", "2031-06-01T12:00:00Z")
+        })
+        .expect("the event has an id");
+        assert!(refusal(&text_with(&[value(&with_removes)], 0)).contains(
+            "has a list \"removes\", which an edit of the all-rights-reserved note types never has"
+        ));
+        for face in ["mcp-server", "command-line", "plugin"] {
+            assert!(!is_always_proposed("reserved", face));
+            assert!(!is_always_proposed("unreserved", face));
+        }
+        assert!(is_reserved_edit("reserved") && is_reserved_edit("unreserved"));
+        assert!(!is_reserved_edit("thirdparty") && !is_third_party_edit("reserved"));
     }
 }

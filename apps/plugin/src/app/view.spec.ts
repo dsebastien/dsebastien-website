@@ -545,6 +545,12 @@ class FakeCenter {
         this.thirdParty.push({ action, name })
         return Promise.resolve()
     }
+    /** The changes of the all-rights-reserved note types, in order (R182). */
+    readonly reserved: { action: string; name: string }[] = []
+    changeReserved(action: string, name: string): Promise<void> {
+        this.reserved.push({ action, name })
+        return Promise.resolve()
+    }
     /** The note types that the last check has, with their counts (R176). */
     typeCounts: { type: { name: string; displayName: string }; count: number }[] = []
     noteTypeCounts(): { type: { name: string; displayName: string }; count: number }[] {
@@ -1303,7 +1309,8 @@ const SETTINGS = {
     homeTopics: [],
     namePatterns: [],
     excludedNoteTypes: [],
-    thirdPartyNoteTypes: []
+    thirdPartyNoteTypes: [],
+    allRightsReservedNoteTypes: []
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -1355,7 +1362,8 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 homeTopics: [],
                 namePatterns: [],
                 excludedNoteTypes: [],
-                thirdPartyNoteTypes: []
+                thirdPartyNoteTypes: [],
+                allRightsReservedNoteTypes: []
             }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
@@ -1384,6 +1392,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             'Name patterns',
             'Note types',
             'Content of other people',
+            'All rights reserved',
             'Not indexed',
             'Ignored canvases',
             'Topics of the home page'
@@ -1393,6 +1402,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             '+ Add a folder',
             '+ Add a pattern',
+            undefined,
             undefined,
             undefined,
             '+ Add a folder',
@@ -1654,6 +1664,95 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
     })
 
+    // R182, issue 274: the all-rights-reserved note types, from the same rows.
+    describe('the card of the all-rights-reserved note types', () => {
+        const rowsOf = (): HTMLElement[] =>
+            Array.from(
+                document.querySelectorAll<HTMLElement>(
+                    '.vault-publish-reserved .vault-publish-card-row'
+                )
+            )
+        const TYPES = [
+            { type: { name: 'manuals', displayName: 'Manuals' }, count: 5 },
+            { type: { name: 'verses', displayName: 'Verses' }, count: 3 }
+        ]
+        const open = async (state: Partial<CenterState>): Promise<{ center: FakeCenter }> => {
+            const { center } = await openView(state)
+            center.typeCounts = TYPES
+            center.set({})
+            await nextFrame()
+            return { center }
+        }
+
+        test('comes after the content of other people, says that the change is live at the next deploy, and has no add button', async () => {
+            await open({ settings: SETTINGS })
+            const card = one('.vault-publish-reserved')
+            expect(
+                card.previousElementSibling?.classList.contains('vault-publish-third-party')
+            ).toBe(true)
+            expect(card.querySelector('.vault-publish-card-title')?.textContent).toBe(
+                'All rights reserved'
+            )
+            expect(card.querySelector('.vault-publish-card-text')?.textContent).toContain(
+                'goes live at the next deploy'
+            )
+            expect(card.querySelector('.vault-publish-card-add')).toBeNull()
+        })
+
+        test('ticks the listed types, and says in plain words why a type of the content of other people is not all rights reserved', async () => {
+            await open({
+                settings: {
+                    ...SETTINGS,
+                    thirdPartyNoteTypes: ['verses'],
+                    allRightsReservedNoteTypes: ['manuals', 'verses']
+                }
+            })
+            expect(
+                rowsOf().map((row) => [
+                    row.querySelector('.vault-publish-card-leaf')?.textContent,
+                    row.querySelector('.vault-publish-chip')?.textContent,
+                    (row.querySelector('input') as HTMLInputElement).checked,
+                    row.querySelector('.vault-publish-card-why')?.textContent
+                ])
+            ).toEqual([
+                ['Manuals', '5', true, undefined],
+                [
+                    'Verses',
+                    '3',
+                    true,
+                    'Also ticked in Content of other people, which wins: its pages say that the text is not yours.'
+                ]
+            ])
+            expect(one('.vault-publish-reserved .vault-publish-chip').textContent).toBe('2')
+            // The card of the content of other people says nothing of it.
+            expect(
+                document.querySelector('.vault-publish-third-party .vault-publish-card-why')
+            ).toBeNull()
+        })
+
+        test('a tick adds the type and an untick removes it, each at once with no review and no dialog', async () => {
+            const { center } = await open({
+                settings: { ...SETTINGS, allRightsReservedNoteTypes: ['verses'] }
+            })
+            const [manuals, verses] = rowsOf().map(
+                (row) => row.querySelector('input') as HTMLInputElement
+            ) as [HTMLInputElement, HTMLInputElement]
+            manuals.checked = true
+            manuals.dispatchEvent(new window.Event('change') as unknown as Event)
+            verses.checked = false
+            verses.dispatchEvent(new window.Event('change') as unknown as Event)
+            expect(center.reserved).toEqual([
+                { action: 'reserved', name: 'manuals' },
+                { action: 'unreserved', name: 'verses' }
+            ])
+            expect(center.thirdParty).toEqual([])
+            expect(center.reviewed).toEqual([])
+            expect(openedModal).toBeUndefined()
+            expect(manuals.checked).toBe(false)
+            expect(verses.checked).toBe(true)
+        })
+    })
+
     // Issue 262, R175: the name patterns, with what the pattern matches while the author types.
     describe('the card of the name patterns', () => {
         const typed = (text: string): HTMLInputElement => {
@@ -1878,7 +1977,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(7)
+        ).toBe(8)
     })
 })
 
@@ -2762,7 +2861,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 homeTopics: [],
                 namePatterns: [],
                 excludedNoteTypes: [],
-                thirdPartyNoteTypes: []
+                thirdPartyNoteTypes: [],
+                allRightsReservedNoteTypes: []
             }
         })
 
@@ -2811,7 +2911,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 homeTopics: [],
                 namePatterns: [],
                 excludedNoteTypes: [],
-                thirdPartyNoteTypes: []
+                thirdPartyNoteTypes: [],
+                allRightsReservedNoteTypes: []
             }
         })
 

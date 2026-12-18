@@ -987,6 +987,98 @@ describe('the settings of the content store, from the publication center (R114)'
         expect(await git(copy, 'rev-parse', 'HEAD')).toBe(head)
     }, 120_000)
 
+    // R182, issue 274: the all-rights-reserved note types, by the rules of the third-party ones.
+    test('a tick of an all-rights-reserved note type applies at once in one commit, also for a third-party type, and an untick removes it', async () => {
+        await using stores = await makeMemoryStores()
+        const { copy, device } = await setUp(stores)
+        const configuration = async (): Promise<Record<string, unknown>> =>
+            JSON.parse((await textOf(join(copy, 'configuration.json'))) ?? '{}') as Record<
+                string,
+                unknown
+            >
+        const commits = async (): Promise<number> =>
+            Number(await git(copy, 'rev-list', '--count', 'HEAD'))
+        await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'thirdparty', path: 'quotes' }),
+            AUTHOR
+        )
+        const before = await commits()
+
+        const [ticked] = await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'reserved', path: 'manuals' }),
+            AUTHOR
+        )
+        expect([ticked?.action, ticked?.state, ticked?.face]).toEqual([
+            'reserved',
+            'applied',
+            'plugin'
+        ])
+        expect(await commits()).toBe(before + 1)
+        expect(await git(copy, 'log', '-1', '--format=%s')).toBe('Edit: reserved (applied)')
+        // A type of the other list is no error: the build gives it the third-party class.
+        await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'reserved', path: 'quotes' }),
+            AUTHOR
+        )
+        expect(await configuration()).toMatchObject({
+            thirdPartyNoteTypes: ['quotes'],
+            allRightsReservedNoteTypes: ['manuals', 'quotes']
+        })
+
+        const [removed] = await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'unreserved', path: 'manuals' }),
+            AUTHOR
+        )
+        expect([removed?.action, removed?.state, removed?.removes]).toEqual([
+            'unreserved',
+            'applied',
+            undefined
+        ])
+        expect(await configuration()).toMatchObject({
+            thirdPartyNoteTypes: ['quotes'],
+            allRightsReservedNoteTypes: ['quotes']
+        })
+        const report = await guards(device)
+        expect(report).not.toHaveProperty('allRightsReservedNoteTypes')
+        expect(report.proposals).toEqual([])
+    }, 120_000)
+
+    test('an all-rights-reserved note type that is not a name, that the list holds, or that it lacks is refused, and never from an agent or the program', async () => {
+        await using stores = await makeMemoryStores()
+        const { copy, device } = await setUp(stores)
+        await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'reserved', path: 'manuals' }),
+            AUTHOR
+        )
+        const head = await git(copy, 'rev-parse', 'HEAD')
+        expect(
+            await rejectionOf(
+                reviewStoreSetting(device, { action: 'reserved', path: 'Product manuals' })
+            )
+        ).toContain('is not a note type name')
+        expect(
+            await rejectionOf(reviewStoreSetting(device, { action: 'reserved', path: 'manuals' }))
+        ).toContain('is already in the all-rights-reserved note types')
+        expect(
+            await rejectionOf(
+                reviewStoreSetting(device, { action: 'unreserved', path: 'transcripts' })
+            )
+        ).toContain('is not an entry of the all-rights-reserved note types')
+        for (const action of ['reserved', 'unreserved'] as const) {
+            for (const run of [AGENT, PROGRAM]) {
+                expect(await rejectionOf(edit(device, { action, path: 'manuals' }, run))).toContain(
+                    'the all-rights-reserved note types are set by the author in the publication center'
+                )
+            }
+        }
+        expect(await git(copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 120_000)
+
     test('an allow of the author names what the folder opens, and applies with its confirmation', async () => {
         await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)

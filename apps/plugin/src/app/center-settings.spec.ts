@@ -255,7 +255,8 @@ describe('the settings of the content store in the publication center (R114)', (
             homeTopics: [],
             namePatterns: [],
             excludedNoteTypes: [],
-            thirdPartyNoteTypes: []
+            thirdPartyNoteTypes: [],
+            allRightsReservedNoteTypes: []
         })
     }, 120_000)
 
@@ -414,7 +415,8 @@ describe('the settings of the content store in the publication center (R114)', (
             homeTopics: [],
             namePatterns: [],
             excludedNoteTypes: [],
-            thirdPartyNoteTypes: []
+            thirdPartyNoteTypes: [],
+            allRightsReservedNoteTypes: []
         })
     }, 120_000)
 

@@ -760,6 +760,18 @@
     flex: 0 0 auto;
 }
 
+/* Why a ticked note type stays in another class (R182): a line of its own under the row. */
+.vault-publish-card-row:has(.vault-publish-card-why) {
+    flex-wrap: wrap;
+}
+
+.vault-publish-card-why {
+    flex: 1 0 100%;
+    padding-block-end: var(--size-4-1);
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
 .vault-publish-card-remove:focus-visible {
     box-shadow: 0 0 0 2px var(--interactive-accent);
 }
