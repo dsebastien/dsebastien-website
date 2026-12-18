@@ -280,7 +280,9 @@ class Menu {
 }
 
 /** The dialog that the view opened last: its title and its content. */
-let openedModal: { readonly title: string; readonly contentEl: HTMLElement } | undefined
+let openedModal:
+    | { readonly title: string; readonly contentEl: HTMLElement; readonly close: () => void }
+    | undefined
 
 /** A dialog of Obsidian: its content is an element of the page. */
 class Modal {
@@ -296,11 +298,19 @@ class Modal {
     open(): void {
         document.body.append(this.contentEl)
         ;(this as unknown as { onOpen: () => void }).onOpen()
-        openedModal = { title: this.title, contentEl: this.contentEl }
+        openedModal = {
+            title: this.title,
+            contentEl: this.contentEl,
+            close: () => {
+                this.close()
+            }
+        }
     }
+    /** As in Obsidian: a close by a button, by Escape or by the cross calls `onClose`. */
     close(): void {
         this.contentEl.remove()
         openedModal = undefined
+        ;(this as unknown as { onClose?: () => void }).onClose?.()
     }
 }
 
@@ -496,6 +506,11 @@ class FakeCenter {
         }
     }
     closeReport(): void {}
+    /** The reviews whose dialog the author closed with no confirmation (issue 245). */
+    readonly cancelled: unknown[] = []
+    reviewCancelled(review: unknown): void {
+        this.cancelled.push(review)
+    }
     /** The groups of the log that the author removed, and the clears (issue 245). */
     readonly removed: number[] = []
     cleared = 0
@@ -1792,6 +1807,30 @@ describe('the Settings tab and the count line (issue 243)', () => {
             expect(dialog?.textContent).toContain('Never publish: 2 notes leave the site')
         })
 
+        test('a review dialog that the author closes tells the controller, which logs that nothing changed (issue 245)', async () => {
+            const { center } = await openView({
+                settings: SETTINGS,
+                queue: queueOf({ unchanged: ['Drafts/Live.md'] })
+            })
+            const review = {
+                action: 'pattern',
+                path: 'Draft*',
+                removes: ['Drafts/Live.md'],
+                affects: [],
+                opens: [],
+                candidates: 0,
+                inside: [],
+                linkingCandidates: []
+            }
+            center.patternReview = review
+            typed('Draft*')
+            one('.vault-publish-patterns .vault-publish-card-add').click()
+            await settled()
+            expect(center.cancelled).toEqual([])
+            openedModal?.close()
+            expect(center.cancelled).toEqual([review])
+        })
+
         test('a remove asks for the review of the removal, and the typed text stays through a render', async () => {
             const { center } = await openView({
                 settings: { ...SETTINGS, namePatterns: ['Never *', 'Old *'] }
@@ -2618,6 +2657,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
         buttonOf('Cancel')?.click()
         await settled()
         expect(center.applied).toEqual([])
+        // The log says that the author cancelled it and that nothing changed (issue 245).
+        expect(center.cancelled).toHaveLength(1)
 
         openMenu('Barn/Hay.md')
         shownMenu?.find((item) => item.title === 'Never publish this note')?.click()
@@ -2625,6 +2666,7 @@ describe('never publish a note or a canvas (issue 225)', () => {
         buttonOf('Never publish 1 note')?.click()
         await settled()
         expect(center.applied).toHaveLength(1)
+        expect(center.cancelled).toHaveLength(1)
     })
 
     test('a batch lists only the published notes, a few first and "and N more", with one confirmation', async () => {

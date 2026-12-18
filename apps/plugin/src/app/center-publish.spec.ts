@@ -268,19 +268,71 @@ describe('the history of the Log tab (issue 245)', () => {
     test('an action of an agent says so in its title; a refused action gets a group with its reason', async () => {
         await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
-        await center.serve({ tool: 'status' })
+        await center.serve({ tool: 'unlock' })
         const checking = center.check()
         await center.unlock()
         await checking
 
         expect(titlesOf(center)).toEqual([
-            'agent check: Check, started by an agent',
+            'agent other: Removal of the lock, started by an agent',
             'author check: Check',
             'author other: Removal of the lock'
         ])
         expect(center.state.history[2]?.lines.map((line) => line.text)).toEqual([
             'Unlock refused: a check runs already'
         ])
+    }, 60_000)
+
+    test('a read of an agent is no action: it adds no group', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check(false, true)
+        await center.serve({ tool: 'status' })
+        await center.serve({ tool: 'guards' })
+        await center.serve({ tool: 'plan', include: [], hold: [], remove: [], pair: [] })
+        await center.serve({ tool: 'deploy', last: true })
+        await historyEnd(center)
+
+        expect(center.state.history).toEqual([])
+    }, 60_000)
+
+    test('a review that the author cancels gets a group that says that nothing changed', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check(false, true)
+        const review = await center.reviewSetting({ action: 'noindex', path: '10 Garden' })
+        if (review === undefined) throw new Error(center.state.error)
+        expect(center.state.history).toEqual([])
+
+        center.reviewCancelled(review)
+
+        expect(titlesOf(center)).toEqual(['author setting: Change of a setting'])
+        expect(center.state.history[0]?.lines.map((line) => line.text)).toEqual([
+            'Cancelled by the author: nothing changed'
+        ])
+        expect(center.state.history[0]?.running).toBeUndefined()
+    }, 60_000)
+
+    test('a limit that removes the group of the last run takes the line of Publish with it', async () => {
+        await using stores = await makeMemoryStores()
+        let limit = 5
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            history: { limit: () => limit }
+        })
+        await center.check(false, true)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await historyEnd(center)
+        expect(center.state.lastRun?.line).toBe(true)
+
+        // A new group over the limit of 1 removes it.
+        limit = 1
+        await center.unlock()
+
+        expect(titlesOf(center)).toEqual(['author other: Removal of the lock'])
+        expect(center.state.report).toBeUndefined()
+        expect(center.state.lastRun).toBeUndefined()
     }, 60_000)
 
     test('the group of an action that runs cannot be removed nor cleared; then it can', async () => {

@@ -322,7 +322,11 @@ export function confirmSetting(
                 void center.changeSetting(review)
             },
             center.state.queue,
-            (name) => center.noteTypeDisplayName(name)
+            (name) => center.noteTypeDisplayName(name),
+            // A close with no confirmation: the log says that nothing changed (issue 245).
+            () => {
+                center.reviewCancelled(review)
+            }
         ).open()
     })
 }
@@ -2364,7 +2368,11 @@ export class PublicationCenterView extends ItemView {
                         () => {
                             void center.confirmProposal(review)
                         },
-                        center.state.queue
+                        center.state.queue,
+                        undefined,
+                        () => {
+                            center.reviewCancelled(review)
+                        }
                     ).open()
                 })
             })
@@ -3646,7 +3654,11 @@ export async function confirmExclusion(
             () => {
                 void center.applyExclusion(review).then(done)
             },
-            done
+            () => {
+                // The log says that nothing changed (issue 245).
+                center.reviewCancelled(review)
+                done()
+            }
         ).open()
     })
 }
@@ -3917,10 +3929,14 @@ export class ConfirmProposalModal extends Modal {
         /** The lists of the last check: a name pattern asks the author about the published notes only (issue 262). */
         private readonly queue?: QueueLists,
         /** The display name of a note type, from its canonical name (R176). */
-        private readonly typeName: (name: string) => string = (name) => name
+        private readonly typeName: (name: string) => string = (name) => name,
+        /** A close with no confirmation (issue 245). */
+        private readonly cancelled: () => void = () => undefined
     ) {
         super(app)
     }
+
+    #confirmed = false
 
     /** A list of vault paths, in full, in a box that scrolls: each path isolated. */
     #paths(paths: readonly string[]): void {
@@ -4084,6 +4100,7 @@ export class ConfirmProposalModal extends Modal {
                 )
                 .setCta()
                 .onClick(() => {
+                    this.#confirmed = true
                     this.close()
                     this.confirm()
                 })
@@ -4095,6 +4112,9 @@ export class ConfirmProposalModal extends Modal {
 
     override onClose(): void {
         this.contentEl.empty()
+        if (!this.#confirmed) {
+            this.cancelled()
+        }
     }
 }
 

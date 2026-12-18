@@ -273,6 +273,65 @@ describe('the history of the Log tab (issue 245)', () => {
         expect(String(warn.mock.calls[0]?.[0])).toContain('QuotaExceededError')
     })
 
+    test('a storage that fails for another reason than a full quota keeps every group in memory', () => {
+        const storage = new MemoryStorage()
+        storage.saveLocalStorage = () => {
+            throw new Error('SecurityError: the operation is insecure')
+        }
+        const history = new LogHistory({ storage })
+        for (let minute = 1; minute <= 3; minute += 1) {
+            oneAction(history, minute)
+        }
+        expect(history.groups.map((group) => group.title)).toEqual([
+            'Action 1',
+            'Action 2',
+            'Action 3'
+        ])
+        expect(String(warn.mock.calls[0]?.[0])).toContain('SecurityError')
+    })
+
+    test('a group whose first line comes after its last release does not run, and can be removed', () => {
+        const history = new LogHistory({})
+        const group = begin(history, 1)
+        group.release()
+        group.line({ time: at(2), text: 'Check done' })
+        const [late] = history.groups
+        expect(late?.running).toBeUndefined()
+        expect(history.remove(late?.id ?? 0)).toBe(true)
+    })
+
+    test('the last release of a group trims too: the history never stays over the limit', () => {
+        const history = new LogHistory({ limit: () => 2 })
+        const running = [1, 2, 3, 4].map((minute) => {
+            const group = begin(history, minute, `Runs ${String(minute)}`)
+            group.line({ time: at(minute), text: 'Check started' })
+            return group
+        })
+        expect(history.groups.length).toBe(4)
+        for (const group of running) {
+            group.release()
+        }
+        expect(history.groups.map((group) => group.title)).toEqual(['Runs 3', 'Runs 4'])
+    })
+
+    test('every group that a trim removes is told, after the change', () => {
+        let limit = 3
+        const removed: string[] = []
+        const history = new LogHistory({
+            limit: () => limit,
+            removed: (groups) => {
+                removed.push(...groups.map((group) => group.title))
+            }
+        })
+        for (let minute = 1; minute <= 4; minute += 1) {
+            oneAction(history, minute)
+        }
+        expect(removed).toEqual(['Action 1'])
+        limit = 1
+        history.trim()
+        expect(removed).toEqual(['Action 1', 'Action 2', 'Action 3'])
+    })
+
     test('with no storage, the history lives in memory', () => {
         const history = new LogHistory({})
         oneAction(history, 1)

@@ -611,6 +611,12 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
 /** The title of the group of a change of a setting of the content store in the log (issue 245). */
 const SETTING_TITLE = 'Change of a setting'
 
+/** The line of an action whose dialog the author cancelled (issue 245). */
+export const REVIEW_CANCELLED = 'Cancelled by the author: nothing changed'
+
+/** The line of an action that wrote no line of its own (issue 245): each action has at least one. */
+const NOTHING_TO_REPORT = 'Done: nothing to report'
+
 /** The titles of the groups of a decision on a proposal of an edit of the guards (issue 245). */
 const CONFIRM_TITLES = {
     Confirm: 'Confirmation of an edit of the guards',
@@ -2139,6 +2145,12 @@ export class PublicationCenter {
                 if (this.#historyQuiet === 0) {
                     this.#set({})
                 }
+            },
+            // A group that a limit removes goes as a removal does: its line in Publish too.
+            removed: (groups) => {
+                for (const group of groups) {
+                    this.#closeShown(group)
+                }
             }
         })
         this.#state = { ...this.#state, history: this.#history.groups }
@@ -2175,7 +2187,8 @@ export class PublicationCenter {
      * The one place that opens and closes the group of a started action
      * (issue 245): what runs inside it (its check, its deploy, its refresh of
      * the lists, a follow-up) writes into this group, and an action inside
-     * another adds none. The group ends when the last of them ends.
+     * another adds none. The group ends when the last of them ends. Every
+     * action ends with at least one line (decision 5 of issue 245).
      */
     async #action<T>(
         kind: GroupKind,
@@ -2187,8 +2200,46 @@ export class PublicationCenter {
         try {
             return await body(group)
         } finally {
+            if (!group.came()) {
+                this.#logTo(group, NOTHING_TO_REPORT)
+            }
             group.release()
         }
+    }
+
+    /**
+     * The review before a dialog of the author (issue 245): the first half of
+     * an action. Its group comes only with a refusal or a failure; else the
+     * change or the cancel that follows the dialog is the group.
+     */
+    async #review<T>(
+        kind: GroupKind,
+        title: string,
+        body: (group: ActionGroup) => Promise<T>
+    ): Promise<T> {
+        const group = this.#start(kind, title, 'author')
+        try {
+            return await body(group)
+        } finally {
+            group.release()
+        }
+    }
+
+    /**
+     * The author cancelled the dialog of a review (issue 245): nothing
+     * changed, and the log says so, in the group of the action that he
+     * started.
+     */
+    reviewCancelled(review: StoreSettingReview | ProposalReview | ExclusionReview): void {
+        const title =
+            'proposal' in review
+                ? CONFIRM_TITLES.Confirm
+                : 'paths' in review
+                  ? exclusionTitle(review.action, review.paths)
+                  : SETTING_TITLE
+        const group = this.#start('setting', title, 'author')
+        this.#logTo(group, REVIEW_CANCELLED)
+        group.release()
     }
 
     /**
@@ -5921,12 +5972,18 @@ export class PublicationCenter {
      * failure throws, with its message for the agent.
      */
     async serve(call: ToolCall): Promise<ToolOutcome> {
+        // A read of an agent is no action: it opens no group (issue 245).
+        const reads =
+            call.tool === 'deploy' ? call.last === true : TOOL_ACTIVITIES[call.tool] === 'answering'
+        if (reads) {
+            return await this.#serveIn(call, undefined)
+        }
         const [kind, title] = TOOL_GROUPS[call.tool]
         return await this.#action(kind, title, 'agent', (group) => this.#serveIn(call, group))
     }
 
-    /** A call of a tool, in the group of its action (issue 245). */
-    async #serveIn(call: ToolCall, group: ActionGroup): Promise<ToolOutcome> {
+    /** A call of a tool, in the group of its action, or of none for a read (issue 245). */
+    async #serveIn(call: ToolCall, group: ActionGroup | undefined): Promise<ToolOutcome> {
         if (call.tool === 'deploy') {
             return await this.#serveDeploy(call.takedown === true, call.last === true, group)
         }
@@ -5995,7 +6052,11 @@ export class PublicationCenter {
      * and whether a deploy runs, with no new deploy. Else the deploy again,
      * in the background: the answer is the report of a deploy that started.
      */
-    async #serveDeploy(takedown: boolean, last: boolean, group: ActionGroup): Promise<ToolOutcome> {
+    async #serveDeploy(
+        takedown: boolean,
+        last: boolean,
+        group: ActionGroup | undefined
+    ): Promise<ToolOutcome> {
         if (last) {
             const record = this.host.record?.()
             const stored = await record?.last().catch(() => undefined)
@@ -6207,7 +6268,7 @@ export class PublicationCenter {
      */
     async reviewProposal(proposal: EditEvent): Promise<ProposalReview | undefined> {
         let review: ProposalReview | undefined
-        await this.#action('setting', CONFIRM_TITLES.Confirm, 'author', async (group) => {
+        await this.#review('setting', CONFIRM_TITLES.Confirm, async (group) => {
             await this.#run(
                 'reviewing',
                 'Review',
@@ -6251,7 +6312,7 @@ export class PublicationCenter {
      * edit is refused, or the copy cannot be read): the error says why.
      */
     async reviewSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
-        return await this.#action('setting', SETTING_TITLE, 'author', (group) =>
+        return await this.#review('setting', SETTING_TITLE, (group) =>
             this.#reviewSetting(request, group)
         )
     }
@@ -6290,22 +6351,20 @@ export class PublicationCenter {
      * of guards uses it as it is.
      */
     async reviewOrChangeSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
-        return await this.#action('setting', SETTING_TITLE, 'author', async (group) => {
-            const review = await this.#reviewSetting(request, group)
-            if (review === undefined) {
-                return undefined
-            }
-            // Only the published notes that leave need the word of the author (issue 262): an
-            // entry that is not live leaves at the next publication with no dialog.
-            if (
-                leavingLive(this.#state.queue, review.removes).length > 0 ||
-                review.affects.length > 0
-            ) {
-                return review
-            }
-            await this.#changeSetting(review, group)
+        const review = await this.reviewSetting(request)
+        if (review === undefined) {
             return undefined
-        })
+        }
+        // Only the published notes that leave need the word of the author (issue 262): an
+        // entry that is not live leaves at the next publication with no dialog.
+        if (
+            leavingLive(this.#state.queue, review.removes).length > 0 ||
+            review.affects.length > 0
+        ) {
+            return review
+        }
+        await this.changeSetting(review)
+        return undefined
     }
 
     /**
@@ -6570,7 +6629,7 @@ export class PublicationCenter {
         action: ExclusionAction,
         paths: readonly string[]
     ): Promise<ExclusionReview | undefined> {
-        return await this.#action('setting', exclusionTitle(action, paths), 'author', (group) =>
+        return await this.#review('setting', exclusionTitle(action, paths), (group) =>
             this.#reviewExclusion(action, paths, group)
         )
     }
@@ -6786,14 +6845,12 @@ export class PublicationCenter {
         await this.#reviewThenChange({ action, path: tag })
     }
 
-    /** A review and its change at once, in one group of the log (issue 245). */
+    /** A review and its change at once, with no dialog: the change is the group of the log (issue 245). */
     async #reviewThenChange(request: EditRequest): Promise<void> {
-        await this.#action('setting', SETTING_TITLE, 'author', async (group) => {
-            const review = await this.#reviewSetting(request, group)
-            if (review !== undefined) {
-                await this.#changeSetting(review, group)
-            }
-        })
+        const review = await this.reviewSetting(request)
+        if (review !== undefined) {
+            await this.changeSetting(review)
+        }
     }
 
     /**

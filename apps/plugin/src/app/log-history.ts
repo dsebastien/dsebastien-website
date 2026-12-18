@@ -80,6 +80,8 @@ export interface ActionGroup {
     deploying(on: boolean): void
     hold(): void
     release(): void
+    /** True once the group came into the history (it may have been removed since). */
+    came(): boolean
 }
 
 /** The number of groups to keep, from the text of the setting: empty or not a whole number gives 50, more than 500 gives 500. */
@@ -225,6 +227,20 @@ export interface HistoryOptions {
     readonly limit?: () => number
     /** Called after each change of the groups. */
     readonly changed?: () => void
+    /**
+     * Called with the groups that a limit or a full storage removed, after the
+     * change: the controller closes what they showed, as for a removal.
+     */
+    readonly removed?: (groups: readonly LogGroup[]) => void
+}
+
+/** True for the error of a local storage that is full, in any browser. */
+function isQuotaError(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null) {
+        return false
+    }
+    const { name, message } = error as { name?: unknown; message?: unknown }
+    return name === 'QuotaExceededError' || (typeof message === 'string' && /quota/iu.test(message))
 }
 
 /**
@@ -236,6 +252,8 @@ export class LogHistory {
     #groups: readonly LogGroup[]
     #nextId: number
     readonly #options: HistoryOptions
+    /** The groups that a limit or a full storage removed, told after the change. */
+    #dropped: LogGroup[] = []
 
     constructor(options: HistoryOptions) {
         this.#options = options
@@ -271,12 +289,20 @@ export class LogHistory {
             if (id === undefined) {
                 id = this.#nextId
                 this.#nextId += 1
-                const group: LogGroup = { ...start, id, at: at ?? now(), lines: [], running: true }
+                // A group whose first news comes after its last release does not run.
+                const group: LogGroup = {
+                    ...start,
+                    id,
+                    at: at ?? now(),
+                    lines: [],
+                    ...(holds > 0 ? { running: true as const } : {})
+                }
                 this.#groups = [...this.#groups, group]
-                this.#trim()
             }
             const own = id
             this.#groups = this.#groups.map((group) => (group.id === own ? edit(group) : group))
+            // A new group, and a group that ends, can bring the history over the limit.
+            this.#trim()
             this.#changed()
         }
         const marks = (group: LogGroup): LogGroup => {
@@ -316,7 +342,8 @@ export class LogHistory {
                 if (holds === 0 && id !== undefined && this.#groups.some((one) => one.id === id)) {
                     change(marks)
                 }
-            }
+            },
+            came: () => id !== undefined
         }
     }
 
@@ -364,6 +391,10 @@ export class LogHistory {
         if (oldest < 0) {
             return false
         }
+        const group = this.#groups[oldest]
+        if (group !== undefined) {
+            this.#dropped.push(group)
+        }
         this.#groups = this.#groups.filter((_, index) => index !== oldest)
         return true
     }
@@ -371,9 +402,18 @@ export class LogHistory {
     #changed(): void {
         this.#save()
         this.#options.changed?.()
+        const dropped = this.#dropped
+        if (dropped.length > 0) {
+            this.#dropped = []
+            this.#options.removed?.(dropped)
+        }
     }
 
-    /** Saves the history; a storage that is full drops the oldest groups until it fits. */
+    /**
+     * Saves the history. Only a storage that is full drops the oldest groups,
+     * until it fits; any other failure keeps every group in memory, with the
+     * technical text in the console only (rule 23).
+     */
     #save(): void {
         const storage = this.#options.storage
         if (storage === undefined) {
@@ -387,8 +427,15 @@ export class LogHistory {
                 })
                 return
             } catch (error) {
+                const text = error instanceof Error ? error.message : String(error)
+                if (!isQuotaError(error)) {
+                    console.warn(
+                        `Vault Publish: the history of the log could not be saved, it stays in memory: ${text}`
+                    )
+                    return
+                }
                 console.warn(
-                    `Vault Publish: the history of the log could not be saved, so its oldest group goes: ${error instanceof Error ? error.message : String(error)}`
+                    `Vault Publish: the history of the log could not be saved, so its oldest group goes: ${text}`
                 )
                 if (!this.#dropOldest()) {
                     return
