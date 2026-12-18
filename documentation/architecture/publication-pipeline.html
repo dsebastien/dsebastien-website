@@ -1584,10 +1584,10 @@
                         note: 'One core. The build peaked at 9.2 GB of memory in this run. Pagefind has no incremental mode (issue 232, "Corrections").'
                     },
                     flags: ['repeat'],
-                    what: 'Removes the index folder, creates a Pagefind index, adds every note and canvas page (read from disk), and writes the index: 23,075 files (fragments and index, 61 MB).',
+                    what: 'Removes the index folder, creates a Pagefind index, adds every note and canvas page (read from disk; 4 at once, sent in page order, issue 232), and writes the index: 23,075 files (fragments and index, 61 MB).',
                     why: 'SRCH-01, R63: full-text search with no server.',
                     code: [
-                        'apps/site/src/search/search-index.ts, searchIndex (lines 71-81), writeFullTextIndex (lines 36-68)'
+                        'apps/site/src/search/search-index.ts, searchIndex (lines 87-97), writeFullTextIndex (lines 40-84)'
                     ],
                     reads: 'Every note and canvas page of the output.',
                     writes: '23,075 search files.',

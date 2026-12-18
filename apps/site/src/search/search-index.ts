@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { pageFileOf, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
 import * as pagefind from 'pagefind'
+import { eachInPool } from '../../../plugin/src/publishing/pool.ts'
 import { FULL_TEXT_BASE } from './paths.ts'
 
 // The full-text index of the search (SRCH-01, decision R63), written after
@@ -25,6 +26,9 @@ const UNUSED = /^pagefind-(?:ui|component-ui|modular-ui|highlight)\./u
 /** The folders of the note pages and of the pages of the canvases in the output of the build. */
 const INDEXED_PAGES = ['-/note/', '-/canvas/']
 
+/** The most pages that Pagefind adds at once (issue 232): 4 are about 2 times faster on a real build, 8 gain nothing more. */
+const ADDS_AT_ONCE = 4
+
 /** The note pages and the pages of the canvases of a resolver map, by canonical path. */
 export function indexedPagesOf(map: ResolverMap): [path: string, file: string][] {
     return Object.entries(map.pages)
@@ -45,15 +49,27 @@ export async function writeFullTextIndex(output: string): Promise<number> {
             throw new Error(`the full-text index cannot start: ${errors.join('; ')}`)
         }
         const pages = indexedPagesOf(map)
-        for (const [path, file] of pages) {
-            const added = await index.addHTMLFile({
-                url: path,
-                content: await readFile(join(output, file), 'utf8')
-            })
-            if (added.errors.length > 0) {
-                throw new Error(`the page ${file} cannot be indexed: ${added.errors.join('; ')}`)
-            }
-        }
+        // Issue 232: Pagefind adds 4 pages at once. Each read starts when the
+        // one before it ends, and a page goes to Pagefind when its read ends,
+        // so the pages reach it in page order (the same index), and the pool
+        // checks the results in that order (the same first failure).
+        let lastRead: Promise<unknown> = Promise.resolve()
+        await eachInPool(
+            pages,
+            async ([path, file]) => {
+                const read = lastRead.then(async () => await readFile(join(output, file), 'utf8'))
+                lastRead = read.catch(() => undefined)
+                return { file, added: await index.addHTMLFile({ url: path, content: await read }) }
+            },
+            ({ file, added }) => {
+                if (added.errors.length > 0) {
+                    throw new Error(
+                        `the page ${file} cannot be indexed: ${added.errors.join('; ')}`
+                    )
+                }
+            },
+            ADDS_AT_ONCE
+        )
         const written = await index.writeFiles({ outputPath: folder })
         if (written.errors.length > 0) {
             throw new Error(`the full-text index cannot be written: ${written.errors.join('; ')}`)

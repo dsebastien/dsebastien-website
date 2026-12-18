@@ -3,11 +3,13 @@ import type { Root } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { select, selectAll } from 'hast-util-select'
 import { toText } from 'hast-util-to-text'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as pagefind from 'pagefind'
 import {
     FIXTURE_NOTE_TYPES,
     FIXTURE_VAULT,
@@ -30,6 +32,7 @@ import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET, withFixedHashes } from '
 import { createSearch } from './search/engine.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
+import { indexedPagesOf, writeFullTextIndex } from './search/search-index.ts'
 import { siteSources } from './search/site-sources.ts'
 import { foldedWords, partFileName, type TitleRow } from './search/titles.ts'
 import { startServer } from '../server/serve.ts'
@@ -959,6 +962,89 @@ describe('the full-text index (SRCH-01)', () => {
             expect(content, text).not.toContain(text)
         }
     })
+})
+
+// Issue 232: the step adds several pages at once. Its index and its first
+// failure stay the ones of the pages added one at a time.
+describe('the step of the full-text index', () => {
+    /** A folder with the resolver map and the indexed pages of the build. */
+    async function copyOfPages(): Promise<string> {
+        const { dir, map: resolver } = built()
+        const copy = await mkdtemp(join(SITE, '.cache', 'search-index-spec-'))
+        await mkdir(join(copy, '-'))
+        await cp(join(dir, '-', 'resolver-map.json'), join(copy, '-', 'resolver-map.json'))
+        for (const [, file] of indexedPagesOf(resolver)) {
+            await mkdir(dirname(join(copy, file)), { recursive: true })
+            await cp(join(dir, file), join(copy, file))
+        }
+        return copy
+    }
+
+    /** The hash of the bytes of each file of a folder, by its name. */
+    async function bytesOf(folder: string): Promise<Map<string, string>> {
+        const files = new Map<string, string>()
+        for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+            if (!entry.isFile()) continue
+            const file = join(entry.parentPath, entry.name)
+            files.set(
+                file.slice(folder.length + 1).replaceAll('\\', '/'),
+                createHash('sha256')
+                    .update(await readFile(file))
+                    .digest('hex')
+            )
+        }
+        return files
+    }
+
+    test('writes the index of the pages added one at a time, byte for byte', async () => {
+        const copy = await copyOfPages()
+        try {
+            const pages = indexedPagesOf(built().map)
+            expect(pages.length).toBeGreaterThan(8)
+            expect(await writeFullTextIndex(copy)).toBe(pages.length)
+            const one = join(copy, 'one-at-a-time')
+            const { index } = await pagefind.createIndex({ forceLanguage: 'en' })
+            try {
+                if (index === undefined) throw new Error('Pagefind does not start')
+                for (const [path, file] of pages) {
+                    await index.addHTMLFile({
+                        url: path,
+                        content: await readFile(join(copy, file), 'utf8')
+                    })
+                }
+                await index.writeFiles({ outputPath: one })
+            } finally {
+                await pagefind.close()
+            }
+            const expected = await bytesOf(one)
+            for (const file of expected.keys()) {
+                if (/^pagefind-(?:ui|component-ui|modular-ui|highlight)\./u.test(file)) {
+                    expected.delete(file)
+                }
+            }
+            expect(expected.size).toBeGreaterThan(10)
+            expect(await bytesOf(join(copy, '-', 'search', 'pagefind'))).toEqual(expected)
+        } finally {
+            await rm(copy, { recursive: true, force: true })
+        }
+    }, 120_000)
+
+    test('stops at the first page in page order that it cannot read', async () => {
+        const copy = await copyOfPages()
+        try {
+            const pages = indexedPagesOf(built().map)
+            const [second, fifth] = [pages[1]?.[1] ?? '', pages[4]?.[1] ?? '']
+            await rm(join(copy, second))
+            await rm(join(copy, fifth))
+            const failure = await writeFullTextIndex(copy).then(
+                () => 'no failure',
+                (error: unknown) => String(error)
+            )
+            expect(failure).toContain(join(copy, second))
+        } finally {
+            await rm(copy, { recursive: true, force: true })
+        }
+    }, 120_000)
 })
 
 describe('the files of the search on the plain server', () => {
