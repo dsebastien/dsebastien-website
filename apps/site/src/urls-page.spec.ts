@@ -360,7 +360,13 @@ describe.each(HOSTS)('the icons of the site on %s', (host: Host) => {
         )
         expect(answers).toEqual([
             ['/favicon.ico', 200, 'image/x-icon', 'public, max-age=0, must-revalidate', true],
-            ['/_astro/icon.svg', 200, 'image/svg+xml', 'public, max-age=31536000, immutable', true],
+            [
+                '/_astro/favicon.svg',
+                200,
+                'image/svg+xml',
+                'public, max-age=31536000, immutable',
+                true
+            ],
             [
                 '/_astro/apple-touch-icon.png',
                 200,

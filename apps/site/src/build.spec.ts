@@ -432,10 +432,10 @@ describe('head of a page', () => {
             'href'
         )
         const [touch = ''] = attributeOf(html, /<link rel="apple-touch-icon"[^>]*>/u, 'href')
-        expect(vector).toMatch(/^\/_astro\/icon\.[\w-]+\.svg$/u)
+        expect(vector).toMatch(/^\/_astro\/favicon\.[\w-]+\.svg$/u)
         expect(touch).toMatch(/^\/_astro\/apple-touch-icon\.[\w-]+\.png$/u)
         const svg = await readOutput(vector.slice(1))
-        expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">')
+        expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"')
         expect(svg).not.toMatch(/<script|\son\w+=|href=/iu)
         const png = new Uint8Array(await Bun.file(join(outputPath(), touch.slice(1))).arrayBuffer())
         expect([...png.slice(1, 4)]).toEqual([0x50, 0x4e, 0x47])
@@ -450,7 +450,7 @@ describe('head of a page', () => {
         expect([...icon.slice(0, 4)]).toEqual([0, 0, 1, 0])
         const count = icon[4] ?? 0
         const widths = Array.from({ length: count }, (_, index) => icon[6 + index * 16])
-        expect(widths.sort()).toEqual([16, 32])
+        expect(widths.sort()).toEqual([16, 32, 48])
     })
 
     test.each([['index.html'], ['404.html'], ['500.html']])(
@@ -535,7 +535,9 @@ describe('the PWA', () => {
         // The maskable icon is a file of its own: its mark is inside the safe zone of a mask.
         expect(manifest.icons.at(-1)?.src).toMatch(/^\/_astro\/icon-maskable-512\.[\w-]+\.png$/u)
         for (const { src, sizes, type } of manifest.icons) {
-            expect(src).toMatch(/^\/_astro\/icon(?:-maskable)?(?:-\d+)?\.[\w-]+\.(?:svg|png)$/u)
+            expect(src).toMatch(
+                /^\/_astro\/(?:favicon|icon(?:-maskable)?(?:-\d+)?)\.[\w-]+\.(?:svg|png)$/u
+            )
             const bytes = new Uint8Array(
                 await Bun.file(join(outputPath(), src.slice(1))).arrayBuffer()
             )
