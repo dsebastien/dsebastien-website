@@ -18,6 +18,15 @@ import { ALIASES, TITLE_PHRASES } from './vocabulary.ts'
 //   commercial rank (best value 500, bestseller 250, featured 100, plus its
 //   priority), each part rounded. A product with no matching tag is out. The
 //   two best scores show, in the order of the catalog when two are equal.
+// - The free guides (the products with the price tier `free`) have a low rank
+//   and few tags, so the rule above leaves them out where they fit best
+//   (decision R3 also dropped the single words of a title). One rule for them,
+//   with the tokens of a note plus every word of its title (and its aliases):
+//   the free guide with the best score, when at least two of its tags match,
+//   takes the second slot of a note that has an ad and shows no free guide
+//   already. The first product stays what the rule above picks. A paid
+//   product never matches on a single word of a title, and a note with no ad
+//   keeps none.
 // - No ad on person and quote notes (`persons`, `quotes`, `own-quotes`), by
 //   their note type or by a `type/` tag with the level `person`, `persons`,
 //   `quote` or `quotes`, and none on the paths of `NO_AD_PATHS`, as today (AD-11).
@@ -52,6 +61,12 @@ const NO_AD_TYPE_LEVELS: ReadonlySet<string> = new Set(['person', 'persons', 'qu
 
 /** The products of an ad at the end of a note: two at most, as today. */
 export const END_SLOTS = 2
+
+/** The price tier of the free products of the store catalog. */
+export const FREE_TIER = 'free'
+
+/** The tags of a free guide that must match a note for its card: one tag of a free guide is too generic. */
+export const FREE_MINIMUM_MATCHES = 2
 
 /** The token of a text, as today: small letters, `_` as `-`, only `a` to `z`, digits and `-`. */
 export function tokenOf(text: string): string {
@@ -151,6 +166,48 @@ export function scoreOf(product: Product, tokens: ReadonlySet<string>): number {
     return matches * 10000 + Math.round(density * 2000) + Math.round(rankOf(product) * 0.2)
 }
 
+function isFree(product: Product): boolean {
+    return product.priceTier === FREE_TIER
+}
+
+/** The tokens of a note for the free guides: its tokens, and each word of its title with its aliases. */
+function freeTokensOf(note: NoteForAds, aliases: AliasMap): Set<string> {
+    const tokens = tokensOf(note, aliases)
+    for (const word of note.fileName.split(/\s+/u)) {
+        const token = tokenOf(word)
+        if (token === '') {
+            continue
+        }
+        tokens.add(token)
+        if (Object.hasOwn(aliases, token)) {
+            for (const alias of aliases[token] ?? []) {
+                tokens.add(alias)
+            }
+        }
+    }
+    return tokens
+}
+
+/** The free guide that fits a note best: none when no free guide has two tags that match. */
+function freeGuideOf(
+    note: NoteForAds,
+    products: readonly Product[],
+    aliases: AliasMap
+): Product | undefined {
+    const tokens = freeTokensOf(note, aliases)
+    let best: { readonly product: Product; readonly score: number } | undefined
+    for (const product of products.filter(isFree)) {
+        if (product.tags.filter((tag) => tokens.has(tag)).length < FREE_MINIMUM_MATCHES) {
+            continue
+        }
+        const score = scoreOf(product, tokens)
+        if (best === undefined || score > best.score) {
+            best = { product, score }
+        }
+    }
+    return best?.product
+}
+
 /** The products of the ad at the end of a note, in their order: none when nothing matches. */
 export function adProductsOf(
     note: NoteForAds,
@@ -161,10 +218,16 @@ export function adProductsOf(
         return []
     }
     const tokens = tokensOf(note, aliases)
-    return products
+    const picked = products
         .map((product) => ({ product, score: scoreOf(product, tokens) }))
         .filter((scored) => scored.score > 0)
         .sort((one, two) => two.score - one.score)
         .slice(0, END_SLOTS)
         .map((scored) => scored.product)
+    const first = picked[0]
+    if (first === undefined || picked.some(isFree)) {
+        return picked
+    }
+    const guide = freeGuideOf(note, products, aliases)
+    return guide === undefined ? picked : [first, guide]
 }

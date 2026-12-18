@@ -165,3 +165,72 @@ describe('the products of the ad of a note', () => {
         expect(hasNoAd(note({ vaultPath: '50 Resources/README.md' }))).toBe(false)
     })
 })
+
+describe('the free guides', () => {
+    const free = { priceTier: 'free', priority: 40 }
+    const catalog = [
+        product('community', ['pkm', 'obsidian', 'second-brain'], {
+            priceTier: 'subscription',
+            featured: true,
+            bestseller: true,
+            bestValue: true,
+            priority: 100
+        }),
+        product('protocol', ['mcp', 'obsidian', 'ai'], { priority: 75 }),
+        product('beginners-guide', ['obsidian', 'free-guide', 'beginners', 'note-taking'], free),
+        product('checklist', ['pkm', 'checklist', 'systems'], free),
+        product('cheat-sheet', ['obsidian', 'note-taking', 'reference'], { ...free, priority: 43 })
+    ]
+
+    test('the free guide that fits the title takes the second slot, the first card stays', () => {
+        const example = note({
+            fileName: 'Free Beginner’s Guide to Obsidian (Article)',
+            tags: ['obsidian', 'tools']
+        })
+        expect(ids(adProductsOf(example, catalog))).toEqual(['community', 'beginners-guide'])
+    })
+
+    test('a note with no free guide that fits is unchanged', () => {
+        const other = note({
+            fileName: 'Model Context Protocol servers',
+            tags: ['mcp', 'obsidian']
+        })
+        expect(ids(adProductsOf(other, catalog))).toEqual(['protocol', 'community'])
+    })
+
+    test('one tag of a free guide is not enough', () => {
+        const one = note({ fileName: 'Notes on checklists', tags: ['systems'] })
+        expect(ids(adProductsOf(one, catalog))).toEqual(['checklist'])
+        const weak = note({ fileName: 'Short', tags: ['obsidian', 'mcp'] })
+        expect(ids(adProductsOf(weak, catalog))).toEqual(['protocol', 'community'])
+    })
+
+    test('a note that already shows a free guide does not get a second one', () => {
+        const shown = note({ fileName: 'Obsidian beginners', tags: ['obsidian', 'beginners'] })
+        const found = adProductsOf(
+            shown,
+            [...catalog].filter((item) => item.id !== 'community')
+        )
+        expect(found.filter((item) => item.priceTier === 'free')).toHaveLength(1)
+        expect(found).toHaveLength(2)
+    })
+
+    test('a note with no ad keeps none, and a person note too', () => {
+        expect(
+            adProductsOf(note({ fileName: 'Sunday beginners walk', tags: [] }), catalog)
+        ).toEqual([])
+        expect(
+            adProductsOf(
+                note({ fileName: 'A Beginner Obsidian', noteType: 'persons', tags: ['obsidian'] }),
+                catalog
+            )
+        ).toEqual([])
+    })
+
+    test('a paid product never matches on a single word of a title (R3)', () => {
+        const paid = [product('paid', ['beginners', 'checklist'])]
+        expect(
+            adProductsOf(note({ fileName: 'Beginners checklist for a team', tags: ['x'] }), paid)
+        ).toEqual([])
+    })
+})
