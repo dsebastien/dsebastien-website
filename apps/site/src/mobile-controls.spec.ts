@@ -309,7 +309,8 @@ describe('the mobile rules (issue 91)', () => {
                     expect(header.name.right, where).toBeLessThanOrEqual(
                         header.controls[1]?.left ?? 0
                     )
-                    expect(header.name.lines, where).toBe(1)
+                    // Option A of the header: the name takes two lines on a phone (one word each).
+                    expect(header.name.lines, where).toBe(2)
                     expect(header.pageWidth, where).toBeLessThanOrEqual(width)
                 }
             } finally {

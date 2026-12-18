@@ -22,6 +22,7 @@
     --theme-secondary: #e5007d;
     --theme-secondary-hover: #c7006c;
     --theme-secondary-text: #ff3d9a;
+    --theme-brand: #3ecbcc;
     --theme-on-secondary: #ffffff;
 
     --theme-link: #ff6fb5;
@@ -148,6 +149,7 @@
     --theme-secondary: #d10070;
     --theme-secondary-hover: #ad005a;
     --theme-secondary-text: #b8005f;
+    --theme-brand: #00787d;
     --theme-on-secondary: #ffffff;
 
     --theme-link: #b8005f;

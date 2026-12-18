@@ -189,6 +189,8 @@ const PAIRS = [
         SURFACES.map((surface) => [text, surface, 4.5] as const)
     ),
     ...SURFACES.map((surface) => ['focus', surface, 3] as const),
+    // The flower of the header is a graphic on the bar (the surface): 3:1 (WCAG 1.4.11).
+    ['brand', 'surface', 3] as const,
     // The line under a link marks it: a part of the interface, 3:1 (WCAG 1.4.11).
     ...['link-decoration', 'link-decoration-end'].flatMap((line) =>
         SURFACES.map((surface) => [line, surface, 3] as const)

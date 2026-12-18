@@ -176,6 +176,16 @@ test.describe('the folders button of the header (issue 205)', () => {
             expect(await name.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
                 'ellipsis'
             )
+            // The name takes two lines on a phone and no word is cut.
+            const words = await name.locator('span').evaluateAll((spans) =>
+                spans.map((span) => ({
+                    cut: span.scrollWidth > span.clientWidth,
+                    top: Math.round(span.getBoundingClientRect().top)
+                }))
+            )
+            expect(words).toHaveLength(2)
+            expect(words.every((word) => !word.cut)).toBe(true)
+            expect(words[1]?.top).toBeGreaterThan(words[0]?.top ?? 0)
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
             ).toBe(true)

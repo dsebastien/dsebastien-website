@@ -6,7 +6,7 @@ import FoldersLoader from './FoldersLoader.astro'
 import ModeSwitch from './ModeSwitch.astro'
 import PaletteLoader from './PaletteLoader.astro'
 import ReaderToggle from './ReaderToggle.astro'
-import logo from '../icons/icon.svg?raw'
+import flower from '../icons/flower.svg?raw'
 import { SITE_NAME } from '../site.ts'
 
 // The header of every page, from variant B of the mockups (R49): the site
@@ -21,10 +21,13 @@ import { SITE_NAME } from '../site.ts'
 // until its script runs, so nothing moves when it shows (CLS, R57; issue 227:
 // that script is deferred and can run after the first paint). On a very small
 // screen the site name gives way with an ellipsis, so nothing goes past the edge.
-// The logo is the mark of the main site (issue 133), the icon of the site: it
-// is in the page, with its size, so it costs no request and moves nothing,
-// and the server error page keeps it (NAV-20). It has its own background, so
-// it shows the same in both modes. The site name is the name of the link.
+// The logo is the flower of the icon of the site (issue 133) alone: seven
+// hexagons, no tile and no circle, in the brand color of the mode (`brand`,
+// 3:1 on the bar in each mode). It is in the page, with its size, so it costs
+// no request and moves nothing, and the server error page keeps it (NAV-20).
+// The site name is the name of the link. On a phone the name takes two lines,
+// each with its ellipsis, so it is not cut; below 372 px the flower gives its
+// room to the name.
 // The switch of the theme (DES-10, R107) comes before the switch of the
 // mode, invisible until its script runs, as that switch. On a phone, below the
 // small breakpoint, one Appearance button takes the place of both and opens a
@@ -58,10 +61,11 @@ interface Props {
 }
 
 const { modeSwitch = true, reader = false, here } = Astro.props
-const mark = logo.replace(
+const mark = flower.replace(
     '<svg ',
-    '<svg width="32" height="32" aria-hidden="true" focusable="false" class="block" '
+    '<svg width="28" height="28" aria-hidden="true" focusable="false" class="block fill-brand" '
 )
+const siteNameWords = SITE_NAME.split(' ')
 const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '/-/search.html'
 const graphing = Astro.url.pathname === GRAPH_PATH || Astro.url.pathname === '/-/graph.html'
 const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '/-/folders.html'
@@ -89,9 +93,19 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
                 <path d='M4 6h16M4 12h16M4 18h16'></path>
             </svg>
         </a>
-        <a href='/' class='flex min-h-11 min-w-0 items-center gap-2.5 text-lg font-bold'>
-            <span class='h-8 w-8 shrink-0 overflow-hidden rounded-control' set:html={mark} />
-            <span class='display truncate'>{SITE_NAME}</span>
+        <a
+            href='/'
+            class='flex min-h-11 min-w-0 items-center gap-[9px] text-lg font-bold sm:gap-2.5'
+        >
+            <span class='h-7 w-7 shrink-0 max-[371px]:hidden' set:html={mark} />
+            <span class='display truncate max-sm:text-[15px] max-sm:leading-4 max-sm:whitespace-normal'>
+                {siteNameWords.map((word, index) => (
+                    <Fragment>
+                        {index > 0 && ' '}
+                        <span class='max-sm:block max-sm:truncate'>{word}</span>
+                    </Fragment>
+                ))}
+            </span>
         </a>
         <div class='ml-auto flex shrink-0 items-center gap-2'>
             {modeSwitch && reader && <ReaderToggle place='header' />}

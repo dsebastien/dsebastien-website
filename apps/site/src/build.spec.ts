@@ -193,7 +193,7 @@ describe('design base', () => {
     test('has a header with the site name that leads home (NAV-01)', async () => {
         const html = await readOutput('index.html')
         expect(html).toMatch(
-            /<header[^>]*>[\s\S]*<a href="\/"[^>]*>[\s\S]*Sébastien’s Notes[\s\S]*<\/header>/u
+            /<header[^>]*>[\s\S]*<a href="\/"[^>]*>[\s\S]*Sébastien’s(?:<[^>]*>|\s)+Notes[\s\S]*<\/header>/u
         )
     })
 
@@ -222,8 +222,11 @@ describe('design base', () => {
             const link =
                 /<header[^>]*>[\s\S]*?(<a href="\/"[^>]*>[\s\S]*?<\/a>)/u.exec(html)?.[1] ?? ''
             const logo = /<svg\b[^>]*>/u.exec(link)?.[0] ?? ''
-            expect(logo).toContain('viewBox="0 0 192 192"')
-            expect(logo).toContain('width="32" height="32"')
+            // The flower alone (no tile, no circle), at 28 px, in the brand color.
+            expect(logo).toContain('viewBox="4 4 56 56"')
+            expect(logo).toContain('width="28" height="28"')
+            expect(logo).toContain('fill-brand')
+            expect(link).not.toMatch(/<rect\b|<circle\b/u)
             expect(logo).toContain('aria-hidden="true"')
             expect(link).not.toMatch(/<img\b/u)
             // The text of the link, without the hidden logo, is the site name.
