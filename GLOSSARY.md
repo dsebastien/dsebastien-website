@@ -249,7 +249,7 @@ The cleaned note of a published note, the text that the build makes of a shown c
 _Avoid_: raw view, source view
 
 **Header block**:
-The YAML front matter at the start of the Markdown form of a note or a canvas (AGENT-02, issue 274): the facts of the site under the one key `note` (the title, the canonical URL, the author, the note type, the license and the content class), then the properties of the note as they are. A property `note` of the note keeps its value under `note_property`. The dates are the `created` and `updated` properties of the note.
+The YAML front matter at the start of the Markdown form of a note or a canvas (AGENT-02, issue 274): the facts of the site under the one key `note` (the title, the canonical URL, the author, the note type, the license and the content class), then the properties of the note as they are. A property `note` of the note keeps its value under `note_property` (or the first free name after it). The dates are the `created` and `updated` properties of the note.
 _Avoid_: metadata header, site header
 
 **Download form**:

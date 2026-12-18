@@ -1,7 +1,7 @@
 import type { APIRoute, GetStaticPaths } from 'astro'
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { readCleanedNote } from '../../../content-store.ts'
-import { withHeaderBlock } from '../../../header-block.ts'
+import { markdownFormOf } from '../../../header-block.ts'
 import { publishedSite } from '../../../published-site.ts'
 
 // The Markdown of a published note (URL-10 of the spec): its cleaned note, as
@@ -44,26 +44,32 @@ export const getStaticPaths = (async () => [
 ]) satisfies GetStaticPaths
 
 /** The Markdown form of a note or a canvas, with its header block. */
-async function markdownFormOf(props: Props): Promise<string> {
+async function formOf(id: string, props: Props): Promise<string> {
     const site = await publishedSite()
     const url = new URL(props.path, SITE_ORIGIN).href
     if (props.canvas) {
         const title = site.canvases.find((one) => one.vaultPath === props.vaultPath)?.title
-        return withHeaderBlock(await site.canvasMarkdownOf(props.vaultPath), {
-            title: title ?? props.vaultPath,
-            url,
-            contentClass: 'own'
-        })
+        return markdownFormOf(
+            await site.canvasMarkdownOf(props.vaultPath),
+            { title: title ?? props.vaultPath, url, contentClass: 'own' },
+            id
+        )
     }
-    return withHeaderBlock(await readCleanedNote(props.vaultPath), {
-        title: site.headerOf(props.vaultPath).heading,
-        url,
-        type: props.type,
-        contentClass: site.contentClassOf(props.vaultPath)
-    })
+    return markdownFormOf(
+        await readCleanedNote(props.vaultPath),
+        {
+            title: site.headerOf(props.vaultPath).heading,
+            url,
+            type: props.type,
+            contentClass: site.contentClassOf(props.vaultPath)
+        },
+        id
+    )
 }
 
-export const GET: APIRoute<Props> = async ({ props }) =>
-    new Response(await markdownFormOf(props), {
+// When the guard keeps the block out, the form is the cleaned note as it is,
+// and the build warns with the id of the note (issue 274).
+export const GET: APIRoute<Props, { id: string }> = async ({ params, props }) =>
+    new Response(await formOf(params.id, props), {
         headers: { 'content-type': 'text/markdown; charset=utf-8' }
     })

@@ -207,12 +207,12 @@ describe('a built site with one published canvas', () => {
             [
                 '---',
                 'note:',
-                '  title: Bed layout',
-                '  url: https://notes.dsebastien.net/50+Field+guide/Bed+layout.canvas',
-                '  author: Sébastien Dubois',
-                '  license: CC-BY-NC-SA-4.0',
-                '  license_url: https://creativecommons.org/licenses/by-nc-sa/4.0/',
-                '  content_class: own',
+                '  title: "Bed layout"',
+                '  url: "https://notes.dsebastien.net/50+Field+guide/Bed+layout.canvas"',
+                '  author: "Sébastien Dubois"',
+                '  license: "CC-BY-NC-SA-4.0"',
+                '  license_url: "https://creativecommons.org/licenses/by-nc-sa/4.0/"',
+                '  content_class: "own"',
                 '---',
                 '# Bed layout',
                 ''
