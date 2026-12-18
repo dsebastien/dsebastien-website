@@ -1143,7 +1143,10 @@ mod tests {
             })
             .expect("the event has an id")
         };
-        let log = log_of(vec![at("reserved", "manuals"), at("unreserved", "x_1-b")], 0);
+        let log = log_of(
+            vec![at("reserved", "manuals"), at("unreserved", "x_1-b")],
+            0,
+        );
         let text = log.text().expect("the log has a canonical form");
         assert_eq!(parse_edits(Some(&text)), Ok(log));
         let value = |event: &Event| event_value(event).expect("data");
