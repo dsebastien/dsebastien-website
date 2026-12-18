@@ -32,6 +32,45 @@ describe('a built page', () => {
     test('is indexed without a robots tag that says noindex', () => {
         expect(readBuiltPage('<title>A</title>').indexable).toBe(true)
     })
+
+    // Issue 232: the checks keep a copy of each text, not a part of the page.
+    test('gives the same texts for entities, long links and other scripts', () => {
+        const html =
+            '<title>Тетрадь &#x2019;s 日本語 &#38; more</title><meta name="description" content="Ünïcödé &lt;em&gt; 🌱 text."><a href="/-/note/A very long folder name/Another very long note name, again.md.html#Überblick">a</a><a href="/%E6%97%A5%E6%9C%AC?x=1&amp;y=&#x2F;2">b</a><a href="/a">c</a>'
+        expect(readBuiltPage(html)).toEqual({
+            title: 'Тетрадь ’s 日本語 & more',
+            description: 'Ünïcödé <em> 🌱 text.',
+            indexable: true,
+            links: [
+                '/-/note/A very long folder name/Another very long note name, again.md.html#Überblick',
+                '/%E6%97%A5%E6%9C%AC?x=1&y=/2',
+                '/a'
+            ]
+        })
+    })
+
+    test('keeps each link of the pages of a build once, in the table that they share', () => {
+        const links = new Map<string, string>()
+        const first = readBuiltPage(
+            '<a href="/-/note/A long link of the site.md.html">a</a><a href="/b?c=1&amp;d=2">b</a><a href="/-/note/A long link of the site.md.html">a</a>',
+            links
+        )
+        const second = readBuiltPage(
+            '<a href="/b?c=1&amp;d=2">b</a><a href="/-/note/Another long link.md.html">c</a>',
+            links
+        )
+        expect(first.links).toEqual([
+            '/-/note/A long link of the site.md.html',
+            '/b?c=1&d=2',
+            '/-/note/A long link of the site.md.html'
+        ])
+        expect(second.links).toEqual(['/b?c=1&d=2', '/-/note/Another long link.md.html'])
+        expect([...links.values()]).toEqual([
+            '/-/note/A long link of the site.md.html',
+            '/b?c=1&d=2',
+            '/-/note/Another long link.md.html'
+        ])
+    })
 })
 
 describe('the checks of a built site', () => {

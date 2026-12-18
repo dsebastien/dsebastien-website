@@ -49,6 +49,22 @@ describe('the signals of a built page', () => {
             twitterCard: 'summary'
         })
     })
+
+    // Issue 232: the checks keep a copy of each text, not a part of the page.
+    test('are the same for long URLs, entities and other scripts', () => {
+        const html =
+            '<head><link rel="canonical" href="https://notes.example/A+very+long+folder/Тетрадь+日本語?x=1&amp;y=2"><link rel="canonical" href="https://notes.example/B"><meta property="og:title" content="Ünïcödé &amp; 🌱 · Тетрадь"><meta property="og:url" content="https://notes.example/A+very+long+folder/Тетрадь+日本語?x=1&amp;y=2"><meta name="twitter:card" content="summary_large_image"></head>'
+        expect(readPageSignals(html)).toEqual({
+            indexable: true,
+            canonicals: [
+                'https://notes.example/A+very+long+folder/Тетрадь+日本語?x=1&y=2',
+                'https://notes.example/B'
+            ],
+            ogUrl: 'https://notes.example/A+very+long+folder/Тетрадь+日本語?x=1&y=2',
+            ogTitle: 'Ünïcödé & 🌱 · Тетрадь',
+            twitterCard: 'summary_large_image'
+        })
+    })
 })
 
 describe('the checks of the signals', () => {

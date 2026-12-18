@@ -1562,9 +1562,9 @@
                     sub: 'Titles, descriptions, reach, links',
                     t: { kind: 'measured', s: 20, text: '20 s', src: 'dry' },
                     flags: ['repeat'],
-                    what: 'Reads the resolver map, every page of the map, the sitemaps, the llms files and the 404 page. A missing title or description, or a shared title, stops the build; a shared description, a note more than four links from the home page and a link to no page are warnings.',
+                    what: 'Reads the resolver map, every page of the map (8 at once, issue 232), the sitemaps, the llms files and the 404 page. A missing title or description, or a shared title, stops the build; a shared description, a note more than four links from the home page and a link to no page are warnings.',
                     why: 'IDX-04, IDX-05, NAV-07, R61, R65, R102; rule 16 (a removal never blocks a build).',
-                    code: ['apps/site/src/site-checks.ts, siteChecks (lines 267-347)'],
+                    code: ['apps/site/src/site-checks.ts, siteChecks (lines 286-374)'],
                     reads: 'Every page of the output.',
                     writes: 'Warnings, or a stop.',
                     scratch:

@@ -3,8 +3,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pageFileOf, resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
+import { eachInPool } from '../../plugin/src/publishing/pool.ts'
 import { LLMS_FOLDER, llmsLinksOf, LLMS_PATH } from './llms.ts'
-import { readPageSignals, signalFindings, type PageSignals } from './search-signals.ts'
+import { ownCopy, readPageSignals, signalFindings, type PageSignals } from './search-signals.ts'
 import { BING_SITE_AUTH_PATH } from './site-files.ts'
 import { locsOf, SITEMAP_INDEX_PATH } from './sitemaps.ts'
 
@@ -30,6 +31,9 @@ export const SITE_CHECKS_MODE = 'SITE_CHECKS'
 
 /** The most links from the home page to an indexable note (NAV-07). */
 export const MOST_LINKS_TO_A_NOTE = 4
+
+/** The most pages that the checks read at once (issue 232): 8 halve the time of a real build, 16 gain nothing more. */
+const READS_AT_ONCE = 8
 
 /** What the checks read of a built page. */
 export interface BuiltPage {
@@ -62,19 +66,34 @@ export type LinkTarget =
     | { readonly kind: 'missing' }
     | { readonly kind: 'other' }
 
-/** Reads the parts of a built page that the checks need. */
-export function readBuiltPage(html: string): BuiltPage {
+/** A link as a page writes it, read from the table of the links of the pages, or copied into it. */
+function keptLink(written: string, links: Map<string, string>): string {
+    let link = links.get(written)
+    if (link === undefined) {
+        const copy = ownCopy(written)
+        link = decoded(copy)
+        links.set(copy, link)
+    }
+    return link
+}
+
+/**
+ * Reads the parts of a built page that the checks need, as copies (issue 232).
+ *
+ * @param links the links of the pages read before, by the text that a page
+ * writes: the pages of a build share it, so each link is kept once
+ */
+export function readBuiltPage(html: string, links = new Map<string, string>()): BuiltPage {
     const title = /<title>([^<]*)<\/title>/u.exec(html)?.[1]
     const description = /<meta name="description" content="([^"]*)"/u.exec(html)?.[1]
     const robots = /<meta name="robots" content="([^"]*)"/u.exec(html)?.[1] ?? ''
-    const links = [...html.matchAll(/<a\b[^>]*?\shref="([^"]*)"/gu)].map((match) =>
-        decoded(match[1] ?? '')
-    )
     return {
-        title: title === undefined ? undefined : decoded(title),
-        description: description === undefined ? undefined : decoded(description),
+        title: title === undefined ? undefined : decoded(ownCopy(title)),
+        description: description === undefined ? undefined : decoded(ownCopy(description)),
         indexable: !robots.split(',').some((part) => part.trim() === 'noindex'),
-        links
+        links: [...html.matchAll(/<a\b[^>]*?\shref="([^"]*)"/gu)].map((match) =>
+            keptLink(match[1] ?? '', links)
+        )
     }
 }
 
@@ -275,11 +294,19 @@ export function siteChecks(): AstroIntegration {
                 ) as ResolverMap
                 const pages = new Map<string, BuiltPage>()
                 const signals = new Map<string, PageSignals>()
-                for (const file of new Set(Object.values(map.pages).map(pageFileOf))) {
-                    const html = await readFile(join(output, file), 'utf8')
-                    pages.set(file, readBuiltPage(html))
-                    signals.set(file, readPageSignals(html))
-                }
+                // Issue 232: the pages are read 8 at once and taken in their
+                // order; each kept text is a copy, and each link is kept once
+                // for all pages, so no page stays in memory.
+                const links = new Map<string, string>()
+                await eachInPool(
+                    [...new Set(Object.values(map.pages).map(pageFileOf))],
+                    async (file) => ({ file, html: await readFile(join(output, file), 'utf8') }),
+                    ({ file, html }) => {
+                        pages.set(file, readBuiltPage(html, links))
+                        signals.set(file, readPageSignals(html))
+                    },
+                    READS_AT_ONCE
+                )
                 // The sitemap index names each sitemap file of the map (issue 54).
                 const sitemaps = new Map<string, string[]>()
                 const index = locsOf(
@@ -313,7 +340,7 @@ export function siteChecks(): AstroIntegration {
                 if (map.notFound !== undefined) {
                     pages.set(
                         map.notFound,
-                        readBuiltPage(await readFile(join(output, map.notFound), 'utf8'))
+                        readBuiltPage(await readFile(join(output, map.notFound), 'utf8'), links)
                     )
                 }
                 // The pages of the notes and of the canvases (issue 173): each

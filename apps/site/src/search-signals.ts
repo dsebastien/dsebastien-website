@@ -23,17 +23,28 @@ export interface PageSignals {
     readonly twitterCard: string | undefined
 }
 
-function attribute(html: string, pattern: RegExp): string | undefined {
-    return pattern.exec(html)?.[1]?.replaceAll('&amp;', '&')
+/**
+ * A copy of a text of a page that keeps nothing else alive (issue 232). A
+ * capture of a regular expression is a slice of its page, and the runtime
+ * keeps the whole page while the slice lives: the texts that the checks kept
+ * of the pages of a real build held 3 GB. A UTF-8 round trip makes a new text.
+ */
+export function ownCopy(text: string): string {
+    return Buffer.from(text, 'utf8').toString('utf8')
 }
 
-/** Reads the signals of a built page. */
+function attribute(html: string, pattern: RegExp): string | undefined {
+    const value = pattern.exec(html)?.[1]
+    return value === undefined ? undefined : ownCopy(value).replaceAll('&amp;', '&')
+}
+
+/** Reads the signals of a built page, as copies (issue 232). */
 export function readPageSignals(html: string): PageSignals {
     const robots = attribute(html, /<meta name="robots" content="([^"]*)"/u) ?? ''
     return {
         indexable: !robots.split(',').some((part) => part.trim() === 'noindex'),
         canonicals: [...html.matchAll(/<link rel="canonical" href="([^"]*)"/gu)].map((match) =>
-            (match[1] ?? '').replaceAll('&amp;', '&')
+            ownCopy(match[1] ?? '').replaceAll('&amp;', '&')
         ),
         ogUrl: attribute(html, /<meta property="og:url" content="([^"]*)"/u),
         ogTitle: attribute(html, /<meta property="og:title" content="([^"]*)"/u),
