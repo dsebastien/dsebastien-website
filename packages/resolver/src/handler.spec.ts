@@ -1474,7 +1474,8 @@ describe('the Content Signals', () => {
     const signals = resolverMapOf(
         [
             { path: 'Mine.md', aliases: [] },
-            { path: 'Verses/Ode.md', aliases: [], contentClass: 'third-party' }
+            { path: 'Verses/Ode.md', aliases: [], contentClass: 'third-party' },
+            { path: 'Docs/Manual.md', aliases: [], contentClass: 'all-rights-reserved' }
         ],
         {
             ...FILES,
@@ -1551,6 +1552,48 @@ describe('the Content Signals', () => {
         // The 304 of a form says it too.
         const tagged = await through('/Verses/Ode', { 'if-none-match': '"1b"' })
         expect(signalOf(tagged)).toBe(THIRD_PARTY)
+    })
+
+    // R182, issue 274: the text of the author that he does not license.
+    test('are a double mark on the page and a key on the Markdown entry of an all-rights-reserved note', () => {
+        expect(signals.pages['/Docs/Manual']).toBe('././page/Docs/Manual.md.html')
+        expect(signals.files?.['/-/md/Docs/Manual.md']).toEqual({
+            file: '-/md/Docs/Manual.md',
+            type: 'markdown',
+            contentClass: 'all-rights-reserved'
+        })
+        expect(resolve('/Docs/Manual', signals)).toEqual({
+            kind: 'page',
+            file: 'page/Docs/Manual.md.html',
+            note: true,
+            contentClass: 'all-rights-reserved'
+        })
+        expect(resolve('/-/md/Docs/Manual.md', signals)).toMatchObject({
+            kind: 'file',
+            file: '-/md/Docs/Manual.md',
+            contentClass: 'all-rights-reserved'
+        })
+    })
+
+    test('refuse training on the page of an all-rights-reserved note, the same on both forms', async () => {
+        const page = await through('/Docs/Manual')
+        expect(await page.text()).toBe('file page/Docs/Manual.md.html')
+        expect(signalOf(page)).toBe(THIRD_PARTY)
+        expect(signalOf(await through('/Docs/Manual', MARKDOWN))).toBe(THIRD_PARTY)
+        expect(signalOf(await through('/-/md/Docs/Manual.md'))).toBe(THIRD_PARTY)
+    })
+
+    test('give the reader of before this class the same file and the same signal', () => {
+        // The reader of part A (main 6d87bf05), copied: one mark `./`.
+        const oldFile = (value: string): string => (value.startsWith('./') ? value.slice(2) : value)
+        const oldClass = (value: string): string => (value.startsWith('./') ? 'third-party' : 'own')
+        const path = (name: string): string =>
+            new URL(`/${name.split('/').map(encodeURIComponent).join('/')}`, 'https://x.invalid')
+                .pathname
+        const marked = signals.pages['/Docs/Manual'] ?? ''
+        expect(path(oldFile(marked))).toBe('/page/Docs/Manual.md.html')
+        // The content of other people has the signal of this class.
+        expect(oldClass(marked)).toBe('third-party')
     })
 
     test('allow training on the file of a canvas', async () => {

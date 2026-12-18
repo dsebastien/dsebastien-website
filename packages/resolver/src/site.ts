@@ -40,7 +40,7 @@ export interface SiteNote {
     readonly aliases: readonly string[]
     /** The vault paths that the note had before it moved (decision R66), with the time of each move (R82). */
     readonly formerPaths?: readonly FormerPath[]
-    /** `third-party` for a note of the content of other people (R179): its pages say `ai-train=no`. */
+    /** `third-party` for a note of the content of other people (R179), `all-rights-reserved` for one that the author does not license (R182): its pages say `ai-train=no`. */
     readonly contentClass?: ContentClass
 }
 
@@ -367,7 +367,7 @@ export function resolverMapOf(
         siteFiles[markdownPath(note.path)] = {
             file: files.markdown(note.path),
             type: 'markdown',
-            ...(contentClass === 'third-party' ? { contentClass } : {})
+            ...(contentClass === 'own' ? {} : { contentClass })
         }
         fold(note.path.slice(0, -'.md'.length), path)
     }

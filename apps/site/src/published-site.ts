@@ -6,12 +6,12 @@ import type { Product } from './ads/catalog.ts'
 import { adProductsOf } from './ads/matching.ts'
 import { backlinkList, BACKLINKS_ON_PAGE, type ShownBacklink } from './backlink-list.ts'
 import {
+    readClassLists,
     readCleanedNote,
     readHomeTopics,
     readNoindexFolders,
     readPublication,
     readStoredCanvas,
-    readThirdPartyNoteTypes,
     type PublishedCanvas,
     type PublishedNote,
     type RemovedCanvas,
@@ -251,8 +251,8 @@ async function read(): Promise<PublishedSite> {
     const noindexFolders = await readNoindexFolders()
     // The topics of the home page that the author chose (R153).
     const homeTopics = await readHomeTopics()
-    // The note types of the content of other people (R179, issue 274).
-    const thirdPartyNoteTypes = await readThirdPartyNoteTypes()
+    // The lists of the content classes (R179, R182, issue 274).
+    const classLists = await readClassLists()
     // The stats page exists only when the content store has stats (issue 58).
     const withStats = (await buildVaultStats()) !== undefined
     for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
@@ -743,8 +743,7 @@ async function read(): Promise<PublishedSite> {
             noteOf(vaultPath)
             return properties.get(vaultPath) ?? {}
         },
-        contentClassOf: (vaultPath) =>
-            contentClassOf(noteOf(vaultPath).noteType?.name, thirdPartyNoteTypes),
+        contentClassOf: (vaultPath) => contentClassOf(noteOf(vaultPath).noteType?.name, classLists),
         headerOf,
         titleOf: (vaultPath) => {
             noteOf(vaultPath)

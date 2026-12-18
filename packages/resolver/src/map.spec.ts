@@ -80,6 +80,29 @@ describe('the reader of a resolver map', () => {
         ).toThrow()
     })
 
+    // R182: the class of a note that is all rights reserved.
+    test('takes the class of an all-rights-reserved note, and no other name of a class', () => {
+        const value = {
+            pages: { '/Manual': '././page/Manual.html' },
+            files: {
+                '/-/md/Manual.md': {
+                    file: '-/md/Manual.md',
+                    type: 'markdown',
+                    contentClass: 'all-rights-reserved'
+                }
+            }
+        }
+        expect(resolverMapFrom(value)).toEqual(value as never)
+        expect(() =>
+            resolverMapFrom({
+                pages: {},
+                files: {
+                    '/-/md/Manual.md': { file: 'x.md', type: 'markdown', contentClass: 'reserved' }
+                }
+            })
+        ).toThrow()
+    })
+
     // The reader of main before the marks (59e90bee), copied: it must take an entry with the extra key.
     test('is taken by the reader of before the marks, which ignores the key contentClass', () => {
         const oldIsSiteFile = (value: unknown): boolean =>

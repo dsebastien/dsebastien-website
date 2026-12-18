@@ -52,7 +52,9 @@ const isRedirectMap = (value: unknown): boolean =>
 const isSiteFile = (value: unknown): value is SiteFile =>
     isRecord(value) &&
     isText(value['file']) &&
-    (value['contentClass'] === undefined || value['contentClass'] === 'third-party') &&
+    (value['contentClass'] === undefined ||
+        value['contentClass'] === 'third-party' ||
+        value['contentClass'] === 'all-rights-reserved') &&
     (value['type'] === 'markdown' ||
         value['type'] === 'text' ||
         value['type'] === 'icon' ||

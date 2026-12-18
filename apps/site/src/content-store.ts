@@ -17,6 +17,7 @@ import {
 import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
 import { isNoteType, type NoteType } from '../../plugin/src/publishing/note-types.ts'
 import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/originals.ts'
+import type { ClassLists } from './content-class.ts'
 
 // The content store as the build reads it (BUILD-01 of the spec). The build
 // never reads the vault: the content store holds the cleaned notes and the
@@ -24,8 +25,9 @@ import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/or
 // (`redirects.json`, issue 44), which only the resolver map uses, and the
 // configuration of the publishing tool, of which the build reads only the
 // noindex folders (`noindexFolders`, R103), the home topics (`homeTopics`,
-// R153) and the note types of the content of other people
-// (`thirdPartyNoteTypes`, R179).
+// R153), the note types of the content of other people
+// (`thirdPartyNoteTypes`, R179) and the note types that are all rights
+// reserved (`allRightsReservedNoteTypes`, R182).
 //
 // The variable CONTENT_STORE names the folder of a copy of the content store.
 // Without it the site has no note, which is the state of the public CI: the
@@ -707,15 +709,20 @@ export async function readHomeTopics(
 }
 
 /**
- * The note types of the content of other people in the configuration of the
- * content store (R179): canonical names. An empty list when the build has no
+ * The lists of the content classes in the configuration of the content store
+ * (R179, R182): the note types of the content of other people and the note
+ * types that are all rights reserved. Empty lists when the build has no
  * content store, or the store has no `configuration.json` or no list: every
  * note is then the text of the author.
  *
  * @throws when the file cannot be read as a configuration: the build stops
  */
-export async function readThirdPartyNoteTypes(
+export async function readClassLists(
     store: string | undefined = contentStoreFolder()
-): Promise<readonly string[]> {
-    return (await readConfiguration(store))?.thirdPartyNoteTypes ?? []
+): Promise<ClassLists> {
+    const configuration = await readConfiguration(store)
+    return {
+        thirdParty: configuration?.thirdPartyNoteTypes ?? [],
+        allRightsReserved: configuration?.allRightsReservedNoteTypes ?? []
+    }
 }

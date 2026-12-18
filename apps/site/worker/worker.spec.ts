@@ -49,7 +49,8 @@ const ODD = '20 Library/100% rain + sun? #1 & more.md'
 const map = resolverMapOf(
     [
         { path: 'Welcome.md', aliases: [] },
-        { path: ODD, aliases: [], contentClass: 'third-party' }
+        { path: ODD, aliases: [], contentClass: 'third-party' },
+        { path: 'Docs/Manual.md', aliases: [], contentClass: 'all-rights-reserved' }
     ],
     FILES,
     { [SONG]: KEY, [COVER]: KEY }
@@ -608,6 +609,18 @@ describe('the Worker', () => {
         const response = await site.get('/20+Library/100%25+rain+%2B+sun%3F+%231+%26+more')
         expect(response.status).toBe(200)
         expect(await response.text()).toBe('<h1>Rain</h1>')
+        expect(response.headers.get('content-signal')).toBe('search=yes, ai-input=yes, ai-train=no')
+        expect(site.files.asked).toContain(page)
+        expect(site.files.asked.some((path) => path.includes('./'))).toBe(false)
+    })
+
+    // R182: the double mark of a page that is all rights reserved, dropped the same way.
+    test('reads the file of an all-rights-reserved page by its plain path, and says ai-train=no for it', async () => {
+        const page = `/-/note/${String('Docs/Manual.md'.length)}.html`
+        const site = host({ ...SITE, [page]: '<h1>Manual</h1>' })
+        const response = await site.get('/Docs/Manual')
+        expect(response.status).toBe(200)
+        expect(await response.text()).toBe('<h1>Manual</h1>')
         expect(response.headers.get('content-signal')).toBe('search=yes, ai-input=yes, ai-train=no')
         expect(site.files.asked).toContain(page)
         expect(site.files.asked.some((path) => path.includes('./'))).toBe(false)

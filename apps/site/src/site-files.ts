@@ -21,7 +21,7 @@ import {
     type SiteFolder,
     type SiteNote
 } from '@dsebastien-website/resolver'
-import { contentClassOf } from './content-class.ts'
+import { contentClassOf, NO_CLASS_LISTS, type ClassLists } from './content-class.ts'
 import type { PublishedCanvas, PublishedNote, RemovedCanvas, RemovedNote } from './content-store.ts'
 import type { NoteList } from './generated-pages.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
@@ -142,14 +142,15 @@ export function rootFilesOf(
 /** The site notes of the resolver: the vault path and the aliases of each published note. */
 function siteNotesOf(
     notes: readonly PublishedNote[],
-    thirdPartyNoteTypes: readonly string[] = []
+    classLists: ClassLists = NO_CLASS_LISTS
 ): SiteNote[] {
     return notes.map((note) => ({
         path: note.vaultPath,
         aliases: note.aliases,
         formerPaths: note.formerPaths,
-        // The content of other people says `ai-train=no` (R179).
-        contentClass: contentClassOf(note.noteType?.name, thirdPartyNoteTypes)
+        // The content of other people and the text that is all rights
+        // reserved say `ai-train=no` (R179, R182).
+        contentClass: contentClassOf(note.noteType?.name, classLists)
     }))
 }
 
@@ -221,7 +222,7 @@ export function tagIndexFile(path: string): string {
  * @param llmsIndexes the paths of the indexes for agents (issue 10)
  * @param canvases the published and the unpublished canvases (issue 165)
  * @param stats true when the build has stats: the stats page (issue 58)
- * @param thirdPartyNoteTypes the note types of the content of other people (R179)
+ * @param classLists the note types of the content of other people (R179) and of the text that is all rights reserved (R182)
  */
 export function resolverMapFor(
     notes: readonly PublishedNote[],
@@ -234,7 +235,7 @@ export function resolverMapFor(
         readonly removed: readonly RemovedCanvas[]
     } = { published: [], removed: [] },
     stats = false,
-    thirdPartyNoteTypes: readonly string[] = []
+    classLists: ClassLists = NO_CLASS_LISTS
 ): ResolverMap {
     const attachments: Record<string, string> = {}
     for (const note of [...notes, ...canvases.published]) {
@@ -266,7 +267,7 @@ export function resolverMapFor(
         }
     }
     return resolverMapOf(
-        siteNotesOf(notes, thirdPartyNoteTypes),
+        siteNotesOf(notes, classLists),
         siteFilesOf(notes, llmsIndexes, canvases.published),
         attachments,
         generated,

@@ -51,6 +51,8 @@ const GUARDED = [
     '90 Locked Shed/Shed inventory.md'
 ]
 const BARREL = '10 Garden/Rain barrel.md'
+/** A recipe: its type is on the list of all rights reserved in the second build (R182). */
+const SOURDOUGH = '20 Library/20.02 Recipes/Sourdough v2.1 notes.md'
 const FILM = '20 Library/20.01 Films/The Lantern Keeper (2019).md'
 /** The note with `publish_noindex: true` (IDX-20). */
 const NOINDEX = '10 Garden/Seed swap draft.md'
@@ -218,7 +220,9 @@ beforeAll(async () => {
     if (exitCode !== 0) return
     map = JSON.parse(await readFile(join(outDir, '-', 'resolver-map.json'), 'utf8')) as ResolverMap
     // R179: the author ticks the note types of other people, and nothing else
-    // changes in the content store: a new build reads the new list.
+    // changes in the content store: a new build reads the new list. R182: he
+    // ticks the recipes as all rights reserved, and the films too, which the
+    // first list also names: the content of other people wins.
     const types = (await Bun.file(FIXTURE_NOTE_TYPES).json()) as { noteTypes: { name: string }[] }
     const first = JSON.parse(
         await readFile(join(contentStore, 'configuration.json'), 'utf8')
@@ -227,7 +231,10 @@ beforeAll(async () => {
         join(contentStore, 'configuration.json'),
         JSON.stringify({
             ...first,
-            thirdPartyNoteTypes: types.noteTypes.map((type) => type.name)
+            thirdPartyNoteTypes: types.noteTypes
+                .map((type) => type.name)
+                .filter((name) => name !== 'recipes'),
+            allRightsReservedNoteTypes: ['recipes', 'movies']
         })
     )
     classedDir = await mkdtemp(join(cache, 'search-spec-classed-'))
@@ -267,7 +274,7 @@ describe('build of the fixture vault with the search', () => {
 // content store as it is then, with no skip when no note changed: a build after
 // a change of configuration.json alone reads the new list.
 describe('a build after a change of configuration.json alone (R179)', () => {
-    test('picks up the third-party note types: only the class of the pages changes', () => {
+    test('picks up the lists of the content classes: only the class of the pages changes', () => {
         expect(classedExit).toBe(0)
         const before = map?.pages ?? {}
         const after = classedMap?.pages ?? {}
@@ -277,21 +284,30 @@ describe('a build after a change of configuration.json alone (R179)', () => {
         // Every page keeps its file: the mark is the only change.
         expect(Object.keys(after)).toEqual(Object.keys(before))
         for (const [path, file] of Object.entries(after)) {
-            expect(file.startsWith('./') ? file.slice(2) : file, path).toBe(before[path] ?? '')
+            expect(pageFileOf(file), path).toBe(before[path] ?? '')
         }
         const entries = Object.values(classedMap?.files ?? {}).filter(
-            (file) => file.contentClass === 'third-party'
+            (file) => file.contentClass !== undefined
         )
         expect(entries).toHaveLength(marked.length)
         expect(
             Object.values(map?.files ?? {}).some((file) => file.contentClass !== undefined)
         ).toBe(false)
+        // R182: the recipes are all rights reserved; the films stay third-party.
+        const classOf = (vaultPath: string): string | undefined => {
+            const resolution = resolve(canonicalPath(vaultPath), classedMap ?? { pages: {} })
+            return resolution.kind === 'page' ? (resolution.contentClass ?? 'own') : undefined
+        }
+        expect(classOf(SOURDOUGH)).toBe('all-rights-reserved')
+        expect(classOf(FILM)).toBe('third-party')
+        expect(classOf(BARREL)).toBe('third-party')
     })
 })
 
 // Issue 274 (AGENT-02, LIC-05): the header block of the Markdown form and the
 // license line, in each class. The first build has no list: every note is own
-// text; the second lists every note type: the barrel note is third-party.
+// text; the second lists every note type but the recipes as third-party, and
+// the recipes as all rights reserved (R182).
 describe('the header block and the license line (issue 274)', () => {
     const LICENSE_URL = 'https://creativecommons.org/licenses/by-nc-sa/4.0/'
     const BARREL_URL = 'https://notes.dsebastien.net/10+Garden/Rain+barrel'
@@ -362,6 +378,43 @@ describe('the header block and the license line (issue 274)', () => {
         ).toBe(true)
     })
 
+    // R182: the first bytes of a note of the third class.
+    test('the Markdown form of an all-rights-reserved note starts with its block', async () => {
+        expect(
+            (await markdownForm(SOURDOUGH, true)).startsWith(
+                [
+                    '---',
+                    'note:',
+                    '  title: "Sourdough v2.1 notes"',
+                    '  url: "https://notes.dsebastien.net/20+Library/20.02+Recipes/Sourdough+v2.1+notes"',
+                    '  author: "Sébastien Dubois"',
+                    '  type: "recipes"',
+                    '  license: "all-rights-reserved"',
+                    '  content_class: "all-rights-reserved"',
+                    'tags:',
+                    '  - type/recipe',
+                    ''
+                ].join('\n')
+            )
+        ).toBe(true)
+    })
+
+    test('the Content-Signal header of an all-rights-reserved note forbids training on both forms (R182)', async () => {
+        const { dir } = dirOf(true)
+        const server = await startServer({ dist: dir, port: 0 })
+        try {
+            for (const path of [canonicalPath(SOURDOUGH), markdownPath(SOURDOUGH)]) {
+                const response = await fetch(`${server.url}${path}`)
+                expect(response.status, path).toBe(200)
+                expect(response.headers.get('content-signal'), path).toBe(
+                    'search=yes, ai-input=yes, ai-train=no'
+                )
+            }
+        } finally {
+            await server.stop()
+        }
+    })
+
     test('the download form serves the same bytes as the Markdown form', async () => {
         const { dir } = built()
         const server = await startServer({ dist: dir, port: 0 })
@@ -390,11 +443,19 @@ describe('the header block and the license line (issue 274)', () => {
         ).toEqual([LICENSE_URL])
     })
 
-    test('a third-party note page says that it has no license from the author', async () => {
+    // The decision of the author of 2026-12-18: no copyright of the author on it.
+    test('a third-party note page says that it has no license from the author, with no copyright', async () => {
         const root = await page(canonicalPath(BARREL), true)
-        expect(licenseLine(root)).toMatch(
-            /^© \d{4} Sébastien Dubois\. This note is about the work of other people: no license from the author\.$/u
+        expect(licenseLine(root)).toBe(
+            'This note is about the work of other people: no license from the author.'
         )
+        expect(select('footer [data-license-line] a', root)).toBeUndefined()
+        expect(select('link[rel="license"]', root)).toBeUndefined()
+    })
+
+    test('an all-rights-reserved note page keeps the copyright and says all rights reserved (R182)', async () => {
+        const root = await page(canonicalPath(SOURDOUGH), true)
+        expect(licenseLine(root)).toMatch(/^© \d{4} Sébastien Dubois\. All rights reserved\.$/u)
         expect(select('footer [data-license-line] a', root)).toBeUndefined()
         expect(select('link[rel="license"]', root)).toBeUndefined()
     })

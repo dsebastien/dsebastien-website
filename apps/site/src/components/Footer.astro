@@ -28,8 +28,9 @@ import { buildVaultStats, STATS_PATH } from '../stats.ts'
 // The stats page has its link only in a build whose content store has stats
 // (issue 58).
 // The license line (LIC-05, issue 274): on a note page, the line of the
-// content class of the note (`CLASS_LICENSES`); every other page keeps the
-// line of the site.
+// content class of the note (`CLASS_LICENSES`), after the copyright of the
+// author unless the class is the work of other people; every other page keeps
+// the line of the site.
 interface Props {
     page: string
     /** The content class of a note page: none for a page that is no note. */
@@ -223,7 +224,7 @@ const year = new Date().getUTCFullYear()
         </div>
         <div class='mt-12 flex flex-col gap-4 border-t border-border pt-6 md:flex-row md:items-center md:justify-between'>
             <p data-license-line>
-                © {year} {AUTHOR}.{' '}
+                {license?.copyright !== false && `© ${String(year)} ${AUTHOR}. `}
                 {license === undefined ? (
                     `Text under ${LICENSE}, unless a note says otherwise.`
                 ) : 'url' in license ? (

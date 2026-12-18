@@ -20,8 +20,9 @@ export interface SiteFile {
     readonly type: SiteFileType
     /**
      * `third-party` for the Markdown file of a note of the content of other
-     * people (R179). No key: own text. A reader that does not know the key
-     * ignores it.
+     * people (R179), `all-rights-reserved` for a note of the text of the
+     * author that he does not license (R182). No key: own text. A reader that
+     * does not know the key ignores it.
      */
     readonly contentClass?: ContentClass
 }
@@ -35,25 +36,39 @@ export interface SiteFile {
  */
 export const THIRD_PARTY_PAGE_MARK = './'
 
+/**
+ * The mark of the page of a note that is all rights reserved (R182): the mark
+ * of the content of other people two times. A host drops both parts `.`, and
+ * a reader of before this class reads the page as the content of other
+ * people, which has the same `Content-Signal`.
+ */
+export const ALL_RIGHTS_RESERVED_PAGE_MARK = `${THIRD_PARTY_PAGE_MARK}${THIRD_PARTY_PAGE_MARK}`
+
+/** The mark of each class that has one, the longest first. */
+const PAGE_MARKS: readonly (readonly [string, ContentClass])[] = [
+    [ALL_RIGHTS_RESERVED_PAGE_MARK, 'all-rights-reserved'],
+    [THIRD_PARTY_PAGE_MARK, 'third-party']
+]
+
 /** The value of `pages` for a file, with the mark of its class. */
 export function pageValueOf(file: string, contentClass: ContentClass): string {
-    // A real name never starts with the mark: a name that does would read as marked.
+    // A real name never starts with a mark: a name that does would read as marked.
     if (file.startsWith(THIRD_PARTY_PAGE_MARK)) {
         throw new Error(`the file name of a page starts with "${THIRD_PARTY_PAGE_MARK}"`)
     }
-    return contentClass === 'third-party' ? `${THIRD_PARTY_PAGE_MARK}${file}` : file
+    const mark = PAGE_MARKS.find(([, marked]) => marked === contentClass)?.[0] ?? ''
+    return `${mark}${file}`
 }
 
 /** The file of a value of `pages`, without the mark of its class. */
 export function pageFileOf(value: string): string {
-    return value.startsWith(THIRD_PARTY_PAGE_MARK)
-        ? value.slice(THIRD_PARTY_PAGE_MARK.length)
-        : value
+    const mark = PAGE_MARKS.find(([marked]) => value.startsWith(marked))?.[0] ?? ''
+    return value.slice(mark.length)
 }
 
 /** The class of the page of a value of `pages`. */
 export function pageClassOf(value: string): ContentClass {
-    return value.startsWith(THIRD_PARTY_PAGE_MARK) ? 'third-party' : 'own'
+    return PAGE_MARKS.find(([marked]) => value.startsWith(marked))?.[1] ?? 'own'
 }
 
 /** What the build knows about the paths of the site. The build writes it, and the resolver reads it. */
@@ -223,7 +238,7 @@ export type Resolution =
           note?: true
           folder?: true
           markdown?: string
-          /** `third-party` for a note of the content of other people (R179). No key: own text. */
+          /** The class of a note of the content of other people (R179) or all rights reserved (R182). No key: own text. */
           contentClass?: ContentClass
       }
     | { kind: 'file'; file: string; type: SiteFileType; contentClass?: ContentClass }
@@ -377,14 +392,17 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
         if (own(map.folderLists, path) === true) {
             return { kind: 'page', file: page, folder: true }
         }
-        return pageClassOf(value) === 'third-party'
-            ? { kind: 'page', file: page, note: true, contentClass: 'third-party' }
-            : { kind: 'page', file: page, note: true }
+        const contentClass = pageClassOf(value)
+        return contentClass === 'own'
+            ? { kind: 'page', file: page, note: true }
+            : { kind: 'page', file: page, note: true, contentClass }
     }
     const file = own(map.files, path)
     if (file !== undefined) {
-        return file.type === 'markdown' && file.contentClass === 'third-party'
-            ? { kind: 'file', file: file.file, type: file.type, contentClass: 'third-party' }
+        return file.type === 'markdown' &&
+            file.contentClass !== undefined &&
+            file.contentClass !== 'own'
+            ? { kind: 'file', file: file.file, type: file.type, contentClass: file.contentClass }
             : { kind: 'file', file: file.file, type: file.type }
     }
     const key = own(map.attachments, path)

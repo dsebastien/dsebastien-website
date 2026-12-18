@@ -35,13 +35,17 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
  * of the author allows search, AI input and AI training; the content of other
  * people (a page of a note type that the configuration lists) and every
  * attached file allow search and AI input, and keep AI training for the
- * owner of the content.
+ * owner of the content. The text of the author that he does not license
+ * (all rights reserved, R182: a page of a note type of the second list) says
+ * the same as the content of other people.
  */
-export type ContentClass = 'own' | 'third-party'
+export type ContentClass = 'own' | 'third-party' | 'all-rights-reserved'
 
 const CONTENT_SIGNALS: Readonly<Record<ContentClass, string>> = {
     'own': 'search=yes, ai-input=yes, ai-train=yes',
-    'third-party': 'search=yes, ai-input=yes, ai-train=no'
+    'third-party': 'search=yes, ai-input=yes, ai-train=no',
+    // The text of the author that he does not license (R182, issue 274).
+    'all-rights-reserved': 'search=yes, ai-input=yes, ai-train=no'
 }
 
 /**

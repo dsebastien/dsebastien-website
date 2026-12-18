@@ -4,10 +4,12 @@ import type { PublishedCanvas, PublishedNote } from './content-store.ts'
 import { contentClassOf } from './content-class.ts'
 import { resolverMapFor } from './site-files.ts'
 
-// The content class of a page (AI-02, R179, issue 273). The note types are
-// invented names.
+// The content class of a page (AI-02, R179, issue 273; R182, issue 274). The
+// note types are invented names.
 
-const TYPES = ['verses', 'quotes']
+const TYPES = { thirdParty: ['verses', 'quotes'], allRightsReserved: [] }
+/** A list of each class, and a type on both lists. */
+const BOTH = { thirdParty: ['verses', 'quotes'], allRightsReserved: ['manuals', 'quotes'] }
 
 function note(vaultPath: string, noteType?: string): PublishedNote {
     const id = vaultPath.replaceAll(/\W/gu, '').toLowerCase().padEnd(16, '0').slice(0, 16)
@@ -57,7 +59,17 @@ describe('the content class of a note', () => {
     })
 
     test('is the text of the author when the list is empty', () => {
-        expect(contentClassOf('verses', [])).toBe('own')
+        expect(contentClassOf('verses', { thirdParty: [], allRightsReserved: [] })).toBe('own')
+    })
+
+    test.each([
+        ['a type of the second list', 'manuals', 'all-rights-reserved'],
+        ['a type of both lists: the content of other people wins', 'quotes', 'third-party'],
+        ['a type of the first list only', 'verses', 'third-party'],
+        ['a type of no list', 'essays', 'own'],
+        ['no type', undefined, 'own']
+    ] as const)('with both lists, is %s: %s (R182)', (_name, type, expected) => {
+        expect(contentClassOf(type, BOTH)).toBe(expected)
     })
 })
 
@@ -106,6 +118,42 @@ describe('the content class in the resolver map', () => {
         )
         expect(JSON.stringify(some).length - JSON.stringify(none).length).toBe(
             './'.length + ',"contentClass":"third-party"'.length
+        )
+    })
+
+    test('marks a note of the second list with its own class, on its page and on its Markdown entry (R182)', () => {
+        const both = resolverMapFor(
+            [note('Manual.md', 'manuals'), note('Quote.md', 'quotes')],
+            [],
+            [],
+            [],
+            [],
+            undefined,
+            false,
+            BOTH
+        )
+        expect(resolve('/Manual', both)).toMatchObject({
+            kind: 'page',
+            contentClass: 'all-rights-reserved'
+        })
+        expect(resolve('/-/md/Manual.md', both)).toMatchObject({
+            kind: 'file',
+            contentClass: 'all-rights-reserved'
+        })
+        expect(resolve('/Quote', both)).toMatchObject({ kind: 'page', contentClass: 'third-party' })
+        const none = resolverMapFor([note('Manual.md', 'manuals')])
+        const one = resolverMapFor(
+            [note('Manual.md', 'manuals')],
+            [],
+            [],
+            [],
+            [],
+            undefined,
+            false,
+            BOTH
+        )
+        expect(JSON.stringify(one).length - JSON.stringify(none).length).toBe(
+            '././'.length + ',"contentClass":"all-rights-reserved"'.length
         )
     })
 

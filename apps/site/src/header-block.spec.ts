@@ -83,6 +83,27 @@ describe('the header block of a note of each class', () => {
         ).toBe(true)
     })
 
+    // R182: the text of the author that he does not license.
+    test('all rights reserved: the class as the license, and no address of a license', async () => {
+        const form = withHeaderBlock(await barrel(), facts({ contentClass: 'all-rights-reserved' }))
+        expect(
+            form.startsWith(
+                [
+                    '---',
+                    'note:',
+                    '  title: "Rain barrel"',
+                    `  url: "${BARREL_URL}"`,
+                    '  author: "Sébastien Dubois"',
+                    '  type: "permanent-notes"',
+                    '  license: "all-rights-reserved"',
+                    '  content_class: "all-rights-reserved"',
+                    'tags:',
+                    ''
+                ].join('\n')
+            )
+        ).toBe(true)
+    })
+
     test('keeps every byte of the note after its first line', async () => {
         const text = await barrel()
         const form = withHeaderBlock(text, facts())

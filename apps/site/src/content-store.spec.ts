@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url'
 import { attachmentPath } from '@dsebastien-website/resolver'
 import { rejectionOf } from '@dsebastien-website/testing'
 import {
+    readClassLists,
     readHomeTopics,
     readImportRun,
     readNoindexFolders,
     readPublication,
     readPublishedNotes,
-    readRedirectList,
-    readThirdPartyNoteTypes
+    readRedirectList
 } from './content-store.ts'
 
 // How the build reads the content store. A content store that cannot be
@@ -661,27 +661,35 @@ describe('the home topics of a content store', () => {
     })
 })
 
-// The note types of the content of other people (R179): the optional list of
+// The lists of the content classes (R179, R182): the optional lists of
 // configuration.json, with the rules of the other lists.
-describe('the third-party note types of a content store', () => {
-    test('are the list thirdPartyNoteTypes of configuration.json, in its order', async () => {
+describe('the lists of the content classes of a content store', () => {
+    test('are the lists thirdPartyNoteTypes and allRightsReservedNoteTypes of configuration.json, in their order', async () => {
         await contentStore({})
         await Bun.write(
             join(folder ?? '', 'configuration.json'),
-            JSON.stringify({ denyList: [], thirdPartyNoteTypes: ['verses', 'quotes'] })
+            JSON.stringify({
+                denyList: [],
+                thirdPartyNoteTypes: ['verses', 'quotes'],
+                allRightsReservedNoteTypes: ['manuals', 'verses']
+            })
         )
-        expect(await readThirdPartyNoteTypes()).toEqual(['verses', 'quotes'])
+        expect(await readClassLists()).toEqual({
+            thirdParty: ['verses', 'quotes'],
+            allRightsReserved: ['manuals', 'verses']
+        })
     })
 
-    test('are empty without the list, without the file, and without a content store', async () => {
-        expect(await readThirdPartyNoteTypes()).toEqual([])
+    test('are empty without the lists, without the file, and without a content store', async () => {
+        const none = { thirdParty: [], allRightsReserved: [] }
+        expect(await readClassLists()).toEqual(none)
         await contentStore({})
-        expect(await readThirdPartyNoteTypes()).toEqual([])
+        expect(await readClassLists()).toEqual(none)
         await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify({ denyList: [] }))
-        expect(await readThirdPartyNoteTypes()).toEqual([])
+        expect(await readClassLists()).toEqual(none)
     })
 
-    test('stop the build when the list is wrong, with no name in the message', async () => {
+    test('stop the build when a list is wrong, with no name in the message', async () => {
         await contentStore({})
         const wrong: [unknown, string][] = [
             [
@@ -695,11 +703,19 @@ describe('the third-party note types of a content store', () => {
             [
                 { denyList: [], thirdPartyNoteTypes: 'shed-secret' },
                 'configuration.json: the third-party note types must be a list of note type names'
+            ],
+            [
+                { denyList: [], allRightsReservedNoteTypes: ['Shed-Secret'] },
+                'configuration.json: an entry of the all-rights-reserved note types is not a note type name'
+            ],
+            [
+                { denyList: [], allRightsReservedNoteTypes: ['shed-secret', 'shed-secret'] },
+                'configuration.json: the all-rights-reserved note types name an entry two times'
             ]
         ]
         for (const [value, kind] of wrong) {
             await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify(value))
-            const message = await rejectionOf(readThirdPartyNoteTypes())
+            const message = await rejectionOf(readClassLists())
             expect(message).toBe(kind)
             expect(message.toLowerCase()).not.toContain('shed-secret')
         }
