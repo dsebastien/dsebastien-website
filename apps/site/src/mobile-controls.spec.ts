@@ -298,6 +298,12 @@ describe('the mobile rules (issue 91)', () => {
                         const header = await page.evaluate(HEADER_BOXES)
                         const where = `${path} in the reader mode at ${String(width)} px, ${mode}`
                         checkPhoneHeader(header, width, where, true)
+                        // The site name stays the accessible name of the home link.
+                        const home = page
+                            .locator('header')
+                            .getByRole('link', { name: 'Sébastien’s Notes', exact: true })
+                        expect(await home.count(), where).toBe(1)
+                        expect(await home.isVisible(), where).toBe(true)
                     }
                 } finally {
                     await context.close()
@@ -980,13 +986,23 @@ function checkPhoneHeader(
         if (before === undefined) continue
         expect(control.left, `${where}: ${control.name}`).toBeGreaterThanOrEqual(before.right)
     }
-    // Issue 286: the whole name on one line, not cut.
     expect(header.name.text, where).toBe('Sébastien’s Notes')
+    // Issue 286: in the reader mode below 360 px, five buttons of 44 px leave 72 px: the flower
+    // of 20 px shows alone, and the name is for screen readers only (no cut text).
+    if (reader && width < 360) {
+        expect(header.name.width, where).toBeLessThanOrEqual(1)
+        expect(header.mark?.width, where).toBe(20)
+        expect(header.mark?.height, where).toBe(20)
+        expect(header.mark?.right ?? width, where).toBeLessThanOrEqual(
+            header.controls[1]?.left ?? 0
+        )
+        expect(header.pageWidth, where).toBeLessThanOrEqual(width)
+        return
+    }
+    // Issue 286: the whole name on one line, not cut.
     expect(header.name.right, where).toBeLessThanOrEqual(header.controls[1]?.left ?? 0)
     expect(header.name.lines, where).toBe(1)
-    // In the reader mode below 360 px, five buttons of 44 px leave 72 px: the name keeps its
-    // ellipsis there until the author chooses what gives way (issue 286).
-    if (!reader || width >= 360) expect(header.name.cut, where).toBe(false)
+    expect(header.name.cut, where).toBe(false)
     // The flower is 20 px on a phone, from 350 px; below, and in the reader mode, the name takes
     // its room.
     if (width < 350 || reader) {
@@ -1003,7 +1019,14 @@ function checkPhoneHeader(
 function HEADER_BOXES(): {
     row: { height: number }
     mark: { left: number; right: number; width: number; height: number } | null
-    name: { text: string; left: number; right: number; lines: number; cut: boolean }
+    name: {
+        text: string
+        left: number
+        right: number
+        width: number
+        lines: number
+        cut: boolean
+    }
     controls: {
         name: string
         top: number
@@ -1072,6 +1095,7 @@ function HEADER_BOXES(): {
             text: name.textContent.trim(),
             left: box.left,
             right: box.right,
+            width: box.width,
             lines: Math.round(box.height / lineHeight),
             cut: name.scrollWidth > name.clientWidth
         },

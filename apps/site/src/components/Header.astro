@@ -31,9 +31,9 @@ import { SITE_NAME } from '../site.ts'
 // last button are 16 px from them, as the text of the page. Below 350 px the
 // flower gives its room to the name, in 14 px. In the reader mode the toggle
 // of the header is a fifth button: the flower gives its room to the name, in
-// 13 px below 376 px (`components.css`, with the toggle). The ellipsis stays
-// as the last resort (the font of the system before the web font, the reader
-// mode below 360 px).
+// 13 px below 376 px, and below 360 px the flower shows alone, with the name
+// for screen readers only (`components.css`, with the toggle). The ellipsis
+// stays as the last resort (the font of the system before the web font).
 // The switch of the theme (DES-10, R107) comes before the switch of the
 // mode, invisible until its script runs, as that switch. On a phone, below the
 // small breakpoint, one Appearance button takes the place of both and opens a

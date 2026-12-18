@@ -1284,6 +1284,18 @@
     }
 }
 
+/* Below 360 px five buttons leave too little room for the name: the flower
+   shows alone, and the name stays the accessible name of the home link. */
+@media (width < 22.5rem) {
+    :root[data-reader] .site-header a[href='/'] > span:first-child {
+        display: block;
+    }
+
+    :root[data-reader] .site-header a[href='/'] > .display {
+        @apply sr-only;
+    }
+}
+
 :root[data-reader] .reader-end {
     display: block;
     /* The size of the text, so that its width in characters is the width of
