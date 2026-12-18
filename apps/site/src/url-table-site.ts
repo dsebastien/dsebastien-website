@@ -26,8 +26,9 @@ export interface BuiltUrlTableSite {
     /** The copy of the content store. */
     readonly contentStore: string
     /**
-     * The cleaned note of the content store by its vault path, or the
-     * Markdown form of a canvas of the table as the build wrote it (issue 172).
+     * The Markdown form of a note or of a canvas of the table by its vault
+     * path, as the build wrote it: the cleaned note or the text of the canvas
+     * (issue 172), after the header block (issue 274).
      */
     readonly markdownOf: (path: string) => Promise<string>
     /** Removes the stores and the vault of the build. The output stays: the caller made its folder. */
@@ -132,10 +133,7 @@ export async function buildUrlTableSite(
             exitCode: await child.exited,
             contentStore,
             markdownOf: async (path) => {
-                if (!path.endsWith('.canvas')) {
-                    return await readFile(join(contentStore, 'notes', path), 'utf8')
-                }
-                // The Markdown form of a canvas is made by the build: its file `-/md/<id>.md`.
+                // The Markdown form is made by the build: its file `-/md/<id>.md`.
                 const manifest = join(contentStore, 'manifest')
                 for (const file of await readdir(manifest)) {
                     const entry = JSON.parse(await readFile(join(manifest, file), 'utf8')) as {
@@ -146,7 +144,7 @@ export async function buildUrlTableSite(
                         return await readFile(join(outDir, '-', 'md', `${entry.id}.md`), 'utf8')
                     }
                 }
-                throw new Error(`the canvas "${path}" is not in the manifest`)
+                throw new Error(`"${path}" is not in the manifest`)
             },
             remove: () => stores.remove()
         }

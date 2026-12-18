@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -73,10 +73,10 @@ async function build(out: string): Promise<void> {
         if (site.exitCode !== 0) {
             throw new Error(`the build of the site ended with the code ${String(site.exitCode)}`)
         }
-        await cp(join(site.contentStore, 'notes'), join(folder, 'notes'), { recursive: true })
-        // The Markdown form of each canvas of the table (issue 172), beside the
-        // cleaned notes: the check compares the answer of the host with it.
-        for (const path of table.canvases ?? []) {
+        // The Markdown form of each note and each canvas of the table (issue
+        // 172), with its header block (issue 274): the check compares the
+        // answer of the host with it.
+        for (const path of [...table.notes.map((note) => note.path), ...(table.canvases ?? [])]) {
             await mkdir(dirname(join(folder, 'notes', path)), { recursive: true })
             await writeFile(join(folder, 'notes', path), await site.markdownOf(path))
         }

@@ -9,6 +9,7 @@ import {
     TYPES_PATH
 } from '@dsebastien-website/resolver'
 import { ctaAttributes, FOOTER_POSITION } from '../ads/cta.ts'
+import { CLASS_LICENSES, type ContentClass } from '../content-class.ts'
 import { MEMBERS_SITE } from '../newsletter/signup.ts'
 import { AUTHOR, LICENSE, SITE_NAME, STORE_CATALOG_URL } from '../site.ts'
 import { buildVaultStats, STATS_PATH } from '../stats.ts'
@@ -26,11 +27,17 @@ import { buildVaultStats, STATS_PATH } from '../stats.ts'
 // `page` of that event: the vault path of a note, else the path of the page.
 // The stats page has its link only in a build whose content store has stats
 // (issue 58).
+// The license line (LIC-05, issue 274): on a note page, the line of the
+// content class of the note (`CLASS_LICENSES`); every other page keeps the
+// line of the site.
 interface Props {
     page: string
+    /** The content class of a note page: none for a page that is no note. */
+    contentClass?: ContentClass | undefined
 }
 
-const { page } = Astro.props
+const { page, contentClass } = Astro.props
+const license = contentClass === undefined ? undefined : CLASS_LICENSES[contentClass]
 /** The main site: the host of the members API of the newsletter. */
 const MAIN = MEMBERS_SITE
 /** The store: the host of its catalog. */
@@ -215,8 +222,21 @@ const year = new Date().getUTCFullYear()
             </nav>
         </div>
         <div class='mt-12 flex flex-col gap-4 border-t border-border pt-6 md:flex-row md:items-center md:justify-between'>
-            <p>
-                © {year} {AUTHOR}. Text under {LICENSE}, unless a note says otherwise.
+            <p data-license-line>
+                © {year} {AUTHOR}.{' '}
+                {license === undefined ? (
+                    `Text under ${LICENSE}, unless a note says otherwise.`
+                ) : 'url' in license ? (
+                    <>
+                        Text under{' '}
+                        <a class='underline hover:text-primary' href={license.url}>
+                            {license.name}
+                        </a>
+                        .
+                    </>
+                ) : (
+                    license.line
+                )}
             </p>
             <ul class='flex gap-6'>
                 <li>

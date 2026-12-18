@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -408,12 +408,14 @@ describe.each(HOSTS)('the files for agents on %s', (host: Host) => {
 describe('the command that checks a host', () => {
     test('finds nothing on the plain local server', async () => {
         // The folder of the Markdown that the check expects, as the command
-        // `build` writes it: the cleaned notes, and the Markdown form of each
-        // canvas of the table (issue 172).
+        // `build` writes it: the Markdown form of each note and each canvas of
+        // the table (issues 172 and 274).
         const notes = await mkdtemp(join(SITE, '.cache', 'urls-check-notes-'))
         try {
-            await cp(join(store(), 'notes'), notes, { recursive: true })
-            for (const path of table.canvases ?? []) {
+            for (const path of [
+                ...table.notes.map((note) => note.path),
+                ...(table.canvases ?? [])
+            ]) {
                 await mkdir(dirname(join(notes, path)), { recursive: true })
                 await writeFile(join(notes, path), await built().markdownOf(path))
             }

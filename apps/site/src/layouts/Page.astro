@@ -3,6 +3,7 @@ import '../styles/global.css'
 import { AGENT_SEARCH_PATH, MANIFEST_PATH } from '@dsebastien-website/resolver'
 import { analyticsOfEnvironment, analyticsTag, type PageViewKind } from '../analytics/analytics.ts'
 import Footer from '../components/Footer.astro'
+import { CLASS_LICENSES, type ContentClass } from '../content-class.ts'
 import Header from '../components/Header.astro'
 import touchIcon from '../icons/apple-touch-icon.png?url&no-inline'
 import vectorIcon from '../icons/icon.svg?url&no-inline'
@@ -37,6 +38,9 @@ import { BAR_COLORS } from '../styles/themes/aurora-bar.ts'
 // Issue 232: the scripts that need not run before the first paint are parts
 // of one shared file (`page-script.ts`), deferred, in the head before the
 // analytics tag; the page names its parts. Only the mode stays inline here.
+// Issue 274 (LIC-05): a note page gives its content class; the footer shows
+// the license line of that class, and the head of a page of a class with a
+// license names it (`<link rel="license">`).
 interface Props {
     title: string
     /** The description of the page (IDX-05). Every indexable page has one. */
@@ -84,6 +88,8 @@ interface Props {
      * the mode), issue 232.
      */
     parts?: readonly PagePart[]
+    /** The content class of a note page (issue 274): its license line and its license link. */
+    contentClass?: ContentClass
 }
 
 const {
@@ -102,8 +108,11 @@ const {
     markdown,
     vaultPath,
     safeAreas = false,
-    parts = []
+    parts = [],
+    contentClass
 } = Astro.props
+const license = contentClass === undefined ? undefined : CLASS_LICENSES[contentClass]
+const licenseUrl = license !== undefined && 'url' in license ? license.url : undefined
 const canonical = path === undefined ? undefined : (original ?? new URL(path, Astro.site).href)
 const modes: readonly Mode[] = ['dark', 'light']
 const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
@@ -151,6 +160,7 @@ const eventPage = vaultPath ?? path ?? Astro.url.pathname.replace(/\.html$/u, ''
         {canonical !== undefined && <link rel='canonical' href={canonical} />}
         {markdown !== undefined && <link rel='alternate' type='text/markdown' href={markdown} />}
         <meta name='author' content={AUTHOR} />
+        {licenseUrl !== undefined && <link rel='license' href={licenseUrl} />}
         {!scriptless && (
             <meta
                 name='agent:endpoint'
@@ -199,6 +209,6 @@ const eventPage = vaultPath ?? path ?? Astro.url.pathname.replace(/\.html$/u, ''
         >
             <slot />
         </main>
-        <Footer page={eventPage} />
+        <Footer page={eventPage} contentClass={contentClass} />
     </body>
 </html>

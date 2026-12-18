@@ -11,11 +11,13 @@ import {
     readNoindexFolders,
     readPublication,
     readStoredCanvas,
+    readThirdPartyNoteTypes,
     type PublishedCanvas,
     type PublishedNote,
     type RemovedCanvas,
     type RemovedNote
 } from './content-store.ts'
+import { contentClassOf, type ContentClass } from './content-class.ts'
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
 import {
     generatedTexts,
@@ -140,6 +142,11 @@ export interface PublishedSite {
     /** The properties of a published note. */
     propertiesOf(vaultPath: string): Readonly<Record<string, unknown>>
     /**
+     * The content class of a published note (AI-02, R179): its header block
+     * and its license line follow it (issue 274). A canvas is own text.
+     */
+    contentClassOf(vaultPath: string): ContentClass
+    /**
      * The title band of a published note: its display title, its type badge
      * and its dates. When two pages share a title, the fallback of the title
      * is its `title`, and its `heading` stays the display title (issue 94).
@@ -244,6 +251,8 @@ async function read(): Promise<PublishedSite> {
     const noindexFolders = await readNoindexFolders()
     // The topics of the home page that the author chose (R153).
     const homeTopics = await readHomeTopics()
+    // The note types of the content of other people (R179, issue 274).
+    const thirdPartyNoteTypes = await readThirdPartyNoteTypes()
     // The stats page exists only when the content store has stats (issue 58).
     const withStats = (await buildVaultStats()) !== undefined
     for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
@@ -734,6 +743,8 @@ async function read(): Promise<PublishedSite> {
             noteOf(vaultPath)
             return properties.get(vaultPath) ?? {}
         },
+        contentClassOf: (vaultPath) =>
+            contentClassOf(noteOf(vaultPath).noteType?.name, thirdPartyNoteTypes),
         headerOf,
         titleOf: (vaultPath) => {
             noteOf(vaultPath)

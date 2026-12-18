@@ -581,7 +581,9 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
             expect(answer.type, answer.accept).toBe('text/markdown; charset=utf-8')
             expect(answer.vary, answer.accept).toBeNull()
             expectNoMark(answer.body, answer.accept)
-            expect(answer.body).toStartWith('# Bed layout\n')
+            // The header block comes first (issue 274), then the text of the canvas.
+            expect(answer.body).toStartWith('---\nnote:\n  title: Bed layout\n')
+            expect(answer.body).toContain('\n  content_class: own\n---\n# Bed layout\n')
             expect(answer.body).toContain('\n## North of the plot\n')
             expect(answer.body).toContain(`\n${CANVAS_TEXT}\n`)
             expect(answer.body).toContain(`](https://notes.dsebastien.net${CANVAS_IMAGE_URL})`)

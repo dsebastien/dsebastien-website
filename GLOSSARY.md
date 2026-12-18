@@ -214,7 +214,7 @@ The tags of the list `homeTopics` of the configuration of the content store (R15
 _Avoid_: featured tags, pinned topics, home tags
 
 **Content class**:
-Who wrote the text of a page (R179): own text, or the content of other people (the third-party class). A note of a note type on the list `thirdPartyNoteTypes` of the configuration of the content store is third-party; every other note, a note with no type, a generated page and a canvas is own text. The class decides the `Content-Signal` header of the page and of its Markdown form: `ai-train=yes` for own text and `ai-train=no` for the third-party class. Every attached file says `ai-train=no`. The author sets the types in the card "Content of other people" of the Settings tab.
+Who wrote the text of a page (R179): own text, or the content of other people (the third-party class). A note of a note type on the list `thirdPartyNoteTypes` of the configuration of the content store is third-party; every other note, a note with no type, a generated page and a canvas is own text. The class decides the `Content-Signal` header of the page and of its Markdown form: `ai-train=yes` for own text and `ai-train=no` for the third-party class. It also decides the license in the header block and the license line of a note page (issue 274). Every attached file says `ai-train=no`. The author sets the types in the card "Content of other people" of the Settings tab.
 _Avoid_: license class, copyright class
 
 **Excluded note type**:
@@ -245,8 +245,20 @@ The check of the parity rule on cases that a seed makes: a small vault, a deny l
 The one URL under which a note is served. Every other form redirects to it.
 
 **Markdown form**:
-The cleaned note of a published note, the text that the build makes of a shown canvas (its cards, groups and edges), or the text that the build makes of the home page (its links), as the site gives it as Markdown: at its Markdown path, and at the address of its page for a request whose `Accept` header prefers Markdown (Markdown on request). The other generated pages have no Markdown form.
+The cleaned note of a published note, the text that the build makes of a shown canvas (its cards, groups and edges), or the text that the build makes of the home page (its links), as the site gives it as Markdown: at its Markdown path, and at the address of its page for a request whose `Accept` header prefers Markdown (Markdown on request). The Markdown form of a note and of a canvas starts with its header block. The other generated pages have no Markdown form.
 _Avoid_: raw view, source view
+
+**Header block**:
+The YAML front matter at the start of the Markdown form of a note or a canvas (AGENT-02, issue 274): the facts of the site under the one key `note` (the title, the canonical URL, the author, the note type, the license and the content class), then the properties of the note as they are. A property `note` of the note keeps its value under `note_property`. The dates are the `created` and `updated` properties of the note.
+_Avoid_: metadata header, site header
+
+**Download form**:
+The Markdown form of a note as a file to save: its Markdown path with the query `download`, which gives the same bytes, header block included, with a file name.
+_Avoid_: export, raw download
+
+**License line**:
+The line of the footer that says the license of the text of a page (LIC-05, issue 274). On a note page it follows the content class of the note: "Text under CC BY-NC-SA 4.0" with a link to the license for own text, "This note is about the work of other people: no license from the author." for the third-party class. Every other page keeps the line of the site.
+_Avoid_: license badge, copyright notice
 
 **Original**:
 The URL that a page names to search engines as the one to rank. For a note that also exists on the main site, the original is the post there.

@@ -1373,8 +1373,12 @@ test.describe('the footer (issue 201)', () => {
                     /^https:\/\/www\.dsebastien\.net\//u
                 )
             }
+            // The license line (issue 274): a note page says the license of
+            // its class (the site of the suite has no third-party list).
             await expect(footer).toContainText(
-                'Sébastien Dubois. Text under CC BY-NC-SA 4.0, unless a note says otherwise.'
+                type === 'short' || type === 'hub'
+                    ? 'Sébastien Dubois. Text under CC BY-NC-SA 4.0.'
+                    : 'Sébastien Dubois. Text under CC BY-NC-SA 4.0, unless a note says otherwise.'
             )
             // Every link has a name; no emoji (business rule 11).
             for (const link of await footer.getByRole('link').all()) {

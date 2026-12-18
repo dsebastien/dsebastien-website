@@ -141,6 +141,7 @@ const parts: PagePart[] = [
     lang={languageOf(data)}
     markdown={markdownPath(note.vaultPath)}
     vaultPath={note.vaultPath}
+    contentClass={site.contentClassOf(note.vaultPath)}
     bare
     reader
     here={{ folder: folderOf(note.vaultPath), note: note.path }}

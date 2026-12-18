@@ -201,7 +201,23 @@ describe('a built site with one published canvas', () => {
     test('the Markdown form of the stale canvas shows what the page shows, and nothing of a withheld card', async () => {
         const markdown =
             (await outputFiles()).find((file) => file.name === `-/md/${CANVAS_ID}.md`)?.text ?? ''
-        expect(markdown).toStartWith('# Bed layout\n')
+        // The header block of the Markdown form (issue 274): a canvas is own
+        // text and has no note type.
+        expect(markdown).toStartWith(
+            [
+                '---',
+                'note:',
+                '  title: Bed layout',
+                '  url: https://notes.dsebastien.net/50+Field+guide/Bed+layout.canvas',
+                '  author: Sébastien Dubois',
+                '  license: CC-BY-NC-SA-4.0',
+                '  license_url: https://creativecommons.org/licenses/by-nc-sa/4.0/',
+                '  content_class: own',
+                '---',
+                '# Bed layout',
+                ''
+            ].join('\n')
+        )
         expect(markdown).toContain(`\n${TEXT}\n`)
         expect(markdown).toContain(
             '[Garden plan](https://notes.dsebastien.net/10+Garden/Garden+plan)'

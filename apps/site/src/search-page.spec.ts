@@ -18,7 +18,9 @@ import {
 } from '@dsebastien-website/testing'
 import {
     canonicalPath,
+    markdownDownloadPath,
     markdownPath,
+    pageFileOf,
     resolve,
     type ResolverMap
 } from '@dsebastien-website/resolver'
@@ -284,6 +286,127 @@ describe('a build after a change of configuration.json alone (R179)', () => {
         expect(
             Object.values(map?.files ?? {}).some((file) => file.contentClass !== undefined)
         ).toBe(false)
+    })
+})
+
+// Issue 274 (AGENT-02, LIC-05): the header block of the Markdown form and the
+// license line, in each class. The first build has no list: every note is own
+// text; the second lists every note type: the barrel note is third-party.
+describe('the header block and the license line (issue 274)', () => {
+    const LICENSE_URL = 'https://creativecommons.org/licenses/by-nc-sa/4.0/'
+    const BARREL_URL = 'https://notes.dsebastien.net/10+Garden/Rain+barrel'
+
+    function dirOf(classed: boolean): { dir: string; map: ResolverMap } {
+        if (!classed) return built()
+        if (classedDir === undefined || classedMap === undefined) {
+            throw new Error('the second site was not built')
+        }
+        return { dir: classedDir, map: classedMap }
+    }
+
+    async function markdownForm(vaultPath: string, classed: boolean): Promise<string> {
+        const { dir, map: resolver } = dirOf(classed)
+        const resolution = resolve(markdownPath(vaultPath), resolver)
+        if (resolution.kind !== 'file') throw new Error(`no Markdown form of ${vaultPath}`)
+        return await readFile(join(dir, resolution.file), 'utf8')
+    }
+
+    async function page(path: string, classed: boolean): Promise<Root> {
+        const { dir, map: resolver } = dirOf(classed)
+        const resolution = resolve(path, resolver)
+        if (resolution.kind !== 'page') throw new Error(`"${path}" is no page`)
+        return fromHtml(await readFile(join(dir, pageFileOf(resolution.file)), 'utf8'))
+    }
+
+    const licenseLine = (root: Root): string =>
+        toText(select('footer [data-license-line]', root) ?? root, { whitespace: 'normal' })
+
+    test('the Markdown form of a note of own text starts with its block', async () => {
+        expect(
+            (await markdownForm(BARREL, false)).startsWith(
+                [
+                    '---',
+                    'note:',
+                    '  title: Rain barrel',
+                    `  url: ${BARREL_URL}`,
+                    '  author: Sébastien Dubois',
+                    '  type: permanent-notes',
+                    '  license: CC-BY-NC-SA-4.0',
+                    `  license_url: ${LICENSE_URL}`,
+                    '  content_class: own',
+                    'tags:',
+                    '  - type/note',
+                    ''
+                ].join('\n')
+            )
+        ).toBe(true)
+    })
+
+    test('the Markdown form of a third-party note starts with its block', async () => {
+        expect(
+            (await markdownForm(BARREL, true)).startsWith(
+                [
+                    '---',
+                    'note:',
+                    '  title: Rain barrel',
+                    `  url: ${BARREL_URL}`,
+                    '  author: Sébastien Dubois',
+                    '  type: permanent-notes',
+                    '  license: none',
+                    '  content_class: third-party',
+                    'tags:',
+                    '  - type/note',
+                    ''
+                ].join('\n')
+            )
+        ).toBe(true)
+    })
+
+    test('the download form serves the same bytes as the Markdown form', async () => {
+        const { dir } = built()
+        const server = await startServer({ dist: dir, port: 0 })
+        try {
+            const plain = await fetch(`${server.url}${markdownPath(BARREL)}`)
+            const download = await fetch(
+                `${server.url}${markdownDownloadPath(BARREL, 'Rain barrel')}`
+            )
+            expect(download.headers.get('content-disposition')).toContain('attachment')
+            const bytes = await download.text()
+            expect(bytes).toBe(await plain.text())
+            expect(bytes).toBe(await markdownForm(BARREL, false))
+        } finally {
+            await server.stop()
+        }
+    })
+
+    test('a note page of own text links to its license, in the footer and in the head', async () => {
+        const root = await page(canonicalPath(BARREL), false)
+        expect(licenseLine(root)).toMatch(
+            /^© \d{4} Sébastien Dubois\. Text under CC BY-NC-SA 4\.0\.$/u
+        )
+        expect(select('footer [data-license-line] a', root)?.properties['href']).toBe(LICENSE_URL)
+        expect(
+            selectAll('link[rel="license"]', root).map((link) => link.properties['href'])
+        ).toEqual([LICENSE_URL])
+    })
+
+    test('a third-party note page says that it has no license from the author', async () => {
+        const root = await page(canonicalPath(BARREL), true)
+        expect(licenseLine(root)).toMatch(
+            /^© \d{4} Sébastien Dubois\. This note is about the work of other people: no license from the author\.$/u
+        )
+        expect(select('footer [data-license-line] a', root)).toBeUndefined()
+        expect(select('link[rel="license"]', root)).toBeUndefined()
+    })
+
+    test('a page that is no note keeps the line of the site', async () => {
+        for (const classed of [false, true]) {
+            const root = await page('/-/search', classed)
+            expect(licenseLine(root)).toMatch(
+                /^© \d{4} Sébastien Dubois\. Text under CC BY-NC-SA 4\.0, unless a note says otherwise\.$/u
+            )
+            expect(select('link[rel="license"]', root)).toBeUndefined()
+        }
     })
 })
 
