@@ -29,8 +29,11 @@ import { SITE_NAME } from '../site.ts'
 // name is on one line, in 15 px: the flower is 20 px, the gaps are 4 px, and
 // the row starts 4 px from the edges, so that the icons of the first and the
 // last button are 16 px from them, as the text of the page. Below 350 px the
-// flower gives its room to the name, in 14 px. The ellipsis stays as the last
-// resort (the font of the system before the web font, the reader toggle).
+// flower gives its room to the name, in 14 px. In the reader mode the toggle
+// of the header is a fifth button: the flower gives its room to the name, in
+// 13 px below 376 px (`components.css`, with the toggle). The ellipsis stays
+// as the last resort (the font of the system before the web font, the reader
+// mode below 360 px).
 // The switch of the theme (DES-10, R107) comes before the switch of the
 // mode, invisible until its script runs, as that switch. On a phone, below the
 // small breakpoint, one Appearance button takes the place of both and opens a

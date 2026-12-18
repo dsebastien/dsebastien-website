@@ -1270,6 +1270,18 @@
     :root[data-reader] [data-reader-toggle='header'] {
         display: inline-flex;
     }
+
+    /* Issue 286: the toggle is a fifth button of the header of a phone, so the
+       flower gives its room to the site name, which stays whole on one line. */
+    :root[data-reader] .site-header a[href='/'] > span:first-child {
+        display: none;
+    }
+}
+
+@media (width < 23.5rem) {
+    :root[data-reader] .site-header a[href='/'] > .display {
+        font-size: 0.8125rem;
+    }
 }
 
 :root[data-reader] .reader-end {

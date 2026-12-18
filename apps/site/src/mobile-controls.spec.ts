@@ -28,6 +28,7 @@ import {
     visit,
     withPhone
 } from './mobile-phones.ts'
+import { READER_KEY } from './reader.ts'
 
 // The mobile rules on the controls of the built fixture site (issue 91): the
 // command palette, the bar of the current section, the reading progress, the
@@ -281,7 +282,22 @@ describe('the mobile rules (issue 91)', () => {
                         await page.locator('[data-appearance-button]').waitFor()
                         const header = await page.evaluate(HEADER_BOXES)
                         const where = `${path} at ${String(width)} px, ${mode}`
-                        checkPhoneHeader(header, width, where)
+                        checkPhoneHeader(header, width, where, false)
+                    }
+                    // A note in the reader mode: the toggle of the header is a fifth button.
+                    await page.evaluate((key) => {
+                        localStorage.setItem(key, 'on')
+                    }, READER_KEY)
+                    for (const path of [
+                        canonicalPath(WIDE),
+                        `${canonicalPath(WIDE)}?design=signal`
+                    ]) {
+                        await visit(page, path)
+                        await page.locator('[data-reader-toggle="header"]').waitFor()
+                        await page.locator('[data-appearance-button]').waitFor()
+                        const header = await page.evaluate(HEADER_BOXES)
+                        const where = `${path} in the reader mode at ${String(width)} px, ${mode}`
+                        checkPhoneHeader(header, width, where, true)
                     }
                 } finally {
                     await context.close()
@@ -932,12 +948,17 @@ function READING_PROGRESS(): ReadingProgress {
 function checkPhoneHeader(
     header: ReturnType<typeof HEADER_BOXES>,
     width: number,
-    where: string
+    where: string,
+    reader: boolean
 ): void {
     expect(
         header.controls.map((control) => control.name),
         where
-    ).toEqual(['menu', 'appearance', 'graph', 'search'])
+    ).toEqual(
+        reader
+            ? ['menu', 'reader', 'appearance', 'graph', 'search']
+            : ['menu', 'appearance', 'graph', 'search']
+    )
     expect(header.row.height, where).toBe(64)
     // Issue 252: the button of the folder drawer is at the far left, before the logo.
     // Issue 286: 4 px from the edge, so that its icon is 16 px from it, as the text of the page.
@@ -963,9 +984,12 @@ function checkPhoneHeader(
     expect(header.name.text, where).toBe('Sébastien’s Notes')
     expect(header.name.right, where).toBeLessThanOrEqual(header.controls[1]?.left ?? 0)
     expect(header.name.lines, where).toBe(1)
-    expect(header.name.cut, where).toBe(false)
-    // The flower is 20 px on a phone, from 350 px; below, the name takes its room.
-    if (width < 350) {
+    // In the reader mode below 360 px, five buttons of 44 px leave 72 px: the name keeps its
+    // ellipsis there until the author chooses what gives way (issue 286).
+    if (!reader || width >= 360) expect(header.name.cut, where).toBe(false)
+    // The flower is 20 px on a phone, from 350 px; below, and in the reader mode, the name takes
+    // its room.
+    if (width < 350 || reader) {
         expect(header.mark, where).toBeNull()
     } else {
         expect(header.mark?.width, where).toBe(20)
@@ -1000,6 +1024,8 @@ function HEADER_BOXES(): {
     const named: [string, string][] = [
         // The button of the folder drawer of a phone (issue 252).
         ['menu', '[data-folders-menu]'],
+        // The toggle of the reader mode, in the header of a phone in the reader mode (issue 4).
+        ['reader', '[data-reader-toggle="header"]'],
         ['appearance', '[data-appearance-button]'],
         ['theme', '[data-design-switch]'],
         ['mode', '[data-mode-switch]'],
