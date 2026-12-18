@@ -218,7 +218,7 @@ The tags of the list `homeTopics` of the configuration of the content store (R15
 _Avoid_: featured tags, pinned topics, home tags
 
 **Content class**:
-Who wrote the text of a page (R179): own text, or the content of other people (the third-party class). A note of a note type on the list `thirdPartyNoteTypes` of the configuration of the content store is third-party; every other note, a note with no type, a generated page and a canvas is own text. The class decides the `Content-Signal` header of the page and of its Markdown form: `ai-train=yes` for own text and `ai-train=no` for the third-party class. It also decides the license in the header block and the license line of a note page (issue 274). Every attached file says `ai-train=no`. The author sets the types in the card "Content of other people" of the Settings tab.
+Who wrote the text of a page and who may reuse it (R179, R182): own text, the content of other people (the third-party class), or text of the author that is all rights reserved (product documentation, transcripts). A note of a note type on the list `thirdPartyNoteTypes` of the configuration of the content store is third-party; a note of a note type on the list `allRightsReservedNoteTypes` is all rights reserved, unless the first list names the type too: a note type is in one class, and the content of other people wins. Every other note, a note with no type, a generated page and a canvas is own text. The class decides the `Content-Signal` header of the page and of its Markdown form: `ai-train=yes` for own text and `ai-train=no` for the two other classes. It also decides the license in the header block and the license line of a note page (issue 274). Every attached file says `ai-train=no`. The author sets the types in the cards "Content of other people" and "All rights reserved" of the Settings tab.
 _Avoid_: license class, copyright class
 
 **Excluded note type**:
@@ -261,7 +261,7 @@ The Markdown form of a note as a file to save: its Markdown path with the query 
 _Avoid_: export, raw download
 
 **License line**:
-The line of the footer that says the license of the text of a page (LIC-05, issue 274). On a note page it follows the content class of the note: "Text under CC BY-NC-SA 4.0" with a link to the license for own text, "This note is about the work of other people: no license from the author." for the third-party class. Every other page keeps the line of the site.
+The line of the footer that says the license of the text of a page (LIC-05, issue 274). On a note page it follows the content class of the note: "Text under CC BY-NC-SA 4.0" with a link to the license for own text, "This note is about the work of other people: no license from the author." for the third-party class, "All rights reserved." for the third class. The copyright of the author comes first, except on a page of the third-party class. Every other page keeps the line of the site.
 _Avoid_: license badge, copyright notice
 
 **Original**:
