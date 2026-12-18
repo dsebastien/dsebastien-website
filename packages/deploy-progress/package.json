@@ -1,7 +1,7 @@
 {
     "name": "@dsebastien-website/deploy-progress",
     "private": true,
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "The progress events of a deploy and the time left, shared by the deploy script and the plugin",
     "license": "MIT",
     "type": "module",
