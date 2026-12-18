@@ -259,65 +259,36 @@ describe('the mobile rules (issue 91)', () => {
 
     // Issue 100, points 3 and 13: on a phone the controls of the header (the
     // Appearance button of issue 138, the search link) are 44 px high, as the
-    // rows of the results; they stay on one line with the site name, which
-    // gives way with an ellipsis, and nothing goes past the edge. With a mouse
-    // on a wide screen the switch of the theme, the switch of the mode and the
-    // search link are 36 px, the look of the mockups.
+    // rows of the results; they stay on one line with the site name, and
+    // nothing goes past the edge. Issue 286: the whole name is on one line, in
+    // each mode and each theme, beside a flower of 20 px where it has the room
+    // (from 350 px). With a mouse on a wide screen the switch of the theme,
+    // the switch of the mode and the search link are 36 px, the look of the
+    // mockups.
     test('the header keeps its controls whole on one line at 320, 360 and 390 px', async () => {
         for (const width of [320, 360, 390]) {
-            const context = await phone(width, 'dark')
-            try {
-                const page = await context.newPage()
-                for (const path of ['/', canonicalPath(WIDE), `${SEARCH_PATH}?q=garden`]) {
-                    await visit(page, path)
-                    await page.locator('[data-appearance-button]').waitFor()
-                    const header = await page.evaluate(HEADER_BOXES)
-                    const where = `${path} at ${String(width)} px`
-                    expect(
-                        header.controls.map((control) => control.name),
-                        where
-                    ).toEqual(['menu', 'appearance', 'graph', 'search'])
-                    expect(header.row.height, where).toBe(64)
-                    // Issue 252: the button of the folder drawer is at the far left, before the
-                    // logo.
-                    expect(header.controls[0]?.left, where).toBe(16)
-                    expect(header.name.left, where).toBeGreaterThanOrEqual(
-                        header.controls[0]?.right ?? width
-                    )
-                    for (const control of header.controls) {
-                        expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
-                            44
-                        )
-                        expect(control.width, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
-                            44
-                        )
-                        expect(control.top, `${where}: ${control.name}`).toBeGreaterThanOrEqual(0)
-                        expect(control.bottom, `${where}: ${control.name}`).toBeLessThanOrEqual(64)
-                        expect(control.right, `${where}: ${control.name}`).toBeLessThanOrEqual(
-                            width
-                        )
+            for (const mode of MODES) {
+                const context = await phone(width, mode)
+                try {
+                    const page = await context.newPage()
+                    for (const path of [
+                        '/',
+                        '/?design=signal',
+                        canonicalPath(WIDE),
+                        `${SEARCH_PATH}?q=garden`
+                    ]) {
+                        await visit(page, path)
+                        await page.locator('[data-appearance-button]').waitFor()
+                        const header = await page.evaluate(HEADER_BOXES)
+                        const where = `${path} at ${String(width)} px, ${mode}`
+                        checkPhoneHeader(header, width, where)
                     }
-                    // No control covers the next one.
-                    for (const [index, control] of header.controls.entries()) {
-                        const before = header.controls[index - 1]
-                        if (before === undefined) continue
-                        expect(control.left, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
-                            before.right
-                        )
-                    }
-                    expect(header.name.text, where).toBe('Sébastien’s Notes')
-                    expect(header.name.right, where).toBeLessThanOrEqual(
-                        header.controls[1]?.left ?? 0
-                    )
-                    // Option A of the header: the name takes two lines on a phone (one word each).
-                    expect(header.name.lines, where).toBe(2)
-                    expect(header.pageWidth, where).toBeLessThanOrEqual(width)
+                } finally {
+                    await context.close()
                 }
-            } finally {
-                await context.close()
             }
         }
-    }, 120_000)
+    }, 180_000)
 
     // Issue 138: on a phone the mode button is hidden, and the command of the
     // palette that clicks it still switches the mode.
@@ -957,10 +928,58 @@ function READING_PROGRESS(): ReadingProgress {
     return { read: Math.round((1 - scale) * 1000) / 1000, header: height }
 }
 
-/** The boxes of the header of the page: its row, the site name, and each shown control. */
+/** The header of a phone (issues 100, 252 and 286). */
+function checkPhoneHeader(
+    header: ReturnType<typeof HEADER_BOXES>,
+    width: number,
+    where: string
+): void {
+    expect(
+        header.controls.map((control) => control.name),
+        where
+    ).toEqual(['menu', 'appearance', 'graph', 'search'])
+    expect(header.row.height, where).toBe(64)
+    // Issue 252: the button of the folder drawer is at the far left, before the logo.
+    // Issue 286: 4 px from the edge, so that its icon is 16 px from it, as the text of the page.
+    expect(header.controls[0]?.left, where).toBe(4)
+    expect(header.mark?.left ?? header.name.left, where).toBeGreaterThanOrEqual(
+        header.controls[0]?.right ?? width
+    )
+    for (const control of header.controls) {
+        const named = `${where}: ${control.name}`
+        expect(control.height, named).toBeGreaterThanOrEqual(44)
+        expect(control.width, named).toBeGreaterThanOrEqual(44)
+        expect(control.top, named).toBeGreaterThanOrEqual(0)
+        expect(control.bottom, named).toBeLessThanOrEqual(64)
+        expect(control.right, named).toBeLessThanOrEqual(width)
+    }
+    // No control covers the next one.
+    for (const [index, control] of header.controls.entries()) {
+        const before = header.controls[index - 1]
+        if (before === undefined) continue
+        expect(control.left, `${where}: ${control.name}`).toBeGreaterThanOrEqual(before.right)
+    }
+    // Issue 286: the whole name on one line, not cut.
+    expect(header.name.text, where).toBe('Sébastien’s Notes')
+    expect(header.name.right, where).toBeLessThanOrEqual(header.controls[1]?.left ?? 0)
+    expect(header.name.lines, where).toBe(1)
+    expect(header.name.cut, where).toBe(false)
+    // The flower is 20 px on a phone, from 350 px; below, the name takes its room.
+    if (width < 350) {
+        expect(header.mark, where).toBeNull()
+    } else {
+        expect(header.mark?.width, where).toBe(20)
+        expect(header.mark?.height, where).toBe(20)
+        expect(header.mark?.right ?? width, where).toBeLessThanOrEqual(header.name.left - 6)
+    }
+    expect(header.pageWidth, where).toBeLessThanOrEqual(width)
+}
+
+/** The boxes of the header of the page: its row, the flower, the site name, and each shown control. */
 function HEADER_BOXES(): {
     row: { height: number }
-    name: { text: string; left: number; right: number; lines: number }
+    mark: { left: number; right: number; width: number; height: number } | null
+    name: { text: string; left: number; right: number; lines: number; cut: boolean }
     controls: {
         name: string
         top: number
@@ -1007,13 +1026,28 @@ function HEADER_BOXES(): {
     }
     const box = name.getBoundingClientRect()
     const lineHeight = parseFloat(getComputedStyle(name).lineHeight)
+    const flower = row.querySelector('a[href="/"] svg')
+    const markBox =
+        flower instanceof SVGElement && flower.checkVisibility()
+            ? flower.getBoundingClientRect()
+            : null
     return {
         row: { height: row.getBoundingClientRect().height },
+        mark:
+            markBox === null
+                ? null
+                : {
+                      left: markBox.left,
+                      right: markBox.right,
+                      width: markBox.width,
+                      height: markBox.height
+                  },
         name: {
             text: name.textContent.trim(),
             left: box.left,
             right: box.right,
-            lines: Math.round(box.height / lineHeight)
+            lines: Math.round(box.height / lineHeight),
+            cut: name.scrollWidth > name.clientWidth
         },
         controls,
         pageWidth: document.documentElement.scrollWidth

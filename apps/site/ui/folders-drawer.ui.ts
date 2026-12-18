@@ -222,7 +222,8 @@ test.describe('the drawer of the folders on a phone', () => {
             const menu = page.locator('header [data-folders-menu]')
             await expect(menu).toHaveAccessibleName('Folders')
             const box = await menu.boundingBox()
-            expect(box?.x).toBe(16)
+            // Issue 286: 4 px from the edge, so that its icon is 16 px from it.
+            expect(box?.x).toBe(4)
             expect(box?.width).toBe(44)
             expect(box?.height).toBe(44)
             const logo = await page.locator('header a[href="/"]').boundingBox()

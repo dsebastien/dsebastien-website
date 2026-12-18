@@ -222,7 +222,7 @@ describe('design base', () => {
             const link =
                 /<header[^>]*>[\s\S]*?(<a href="\/"[^>]*>[\s\S]*?<\/a>)/u.exec(html)?.[1] ?? ''
             const logo = /<svg\b[^>]*>/u.exec(link)?.[0] ?? ''
-            // The flower alone (no tile, no circle), at 28 px, in the brand color.
+            // The flower alone (no tile, no circle), at 28 px (20 px on a phone), in the brand color.
             expect(logo).toContain('viewBox="4 4 56 56"')
             expect(logo).toContain('width="28" height="28"')
             expect(logo).toContain('fill-brand')

@@ -161,7 +161,7 @@ test.describe('the layout', () => {
 })
 
 test.describe('the folders button of the header (issue 205)', () => {
-    test('shows on a tablet and a desktop; a phone has the menu button at the left instead, and the site name truncates', async ({
+    test('shows on a tablet and a desktop; a phone has the menu button at the left instead, and the whole site name on one line', async ({
         page
     }, info) => {
         await openPage(page, 'home', 'light')
@@ -169,23 +169,20 @@ test.describe('the folders button of the header (issue 205)', () => {
         const menu = page.locator('header [data-folders-menu]')
         if (info.project.name.endsWith('-phone')) {
             await expect(link).toBeHidden()
-            // Issue 252 (R154): the site name gives way with its ellipsis, and nothing scrolls
-            // sideways.
+            // Issue 252 (R154): the menu button at the left, and nothing scrolls sideways.
+            // Issue 286: the whole name on one line, not cut, beside a flower of 20 px.
             await expect(menu).toBeVisible()
             const name = page.locator('header .display.truncate')
-            expect(await name.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
-                'ellipsis'
-            )
-            // The name takes two lines on a phone and no word is cut.
-            const words = await name.locator('span').evaluateAll((spans) =>
-                spans.map((span) => ({
-                    cut: span.scrollWidth > span.clientWidth,
-                    top: Math.round(span.getBoundingClientRect().top)
-                }))
-            )
-            expect(words).toHaveLength(2)
-            expect(words.every((word) => !word.cut)).toBe(true)
-            expect(words[1]?.top).toBeGreaterThan(words[0]?.top ?? 0)
+            const shown = await name.evaluate((element) => ({
+                cut: element.scrollWidth > element.clientWidth,
+                lines: Math.round(
+                    element.getBoundingClientRect().height /
+                        parseFloat(getComputedStyle(element).lineHeight)
+                )
+            }))
+            expect(shown).toEqual({ cut: false, lines: 1 })
+            const flower = await page.locator('header a[href="/"] svg').boundingBox()
+            expect([flower?.width, flower?.height]).toEqual([20, 20])
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
             ).toBe(true)
