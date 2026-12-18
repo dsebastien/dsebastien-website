@@ -7,6 +7,7 @@ import {
     LOCAL_DURATIONS,
     MAXIMUM_JOBS,
     SERIAL,
+    TEST_LIMIT_MS,
     bunTest,
     normalizedPattern,
     parseArguments,
@@ -178,6 +179,7 @@ describe('the commands of bun test', () => {
             `--timings=${LOCAL_DURATIONS}`,
             `--timings=${COMMITTED_DURATIONS}`,
             '--update-timings',
+            `--timeout=${String(TEST_LIMIT_MS)}`,
             './a.spec.ts'
         ])
     })
@@ -188,10 +190,21 @@ describe('the commands of bun test', () => {
             `--timings=${LOCAL_DURATIONS}`,
             `--timings=${COMMITTED_DURATIONS}`,
             '--update-timings',
+            `--timeout=${String(TEST_LIMIT_MS)}`,
             '--bail',
             './s.spec.ts'
         ])
         expect(bunTest(run(['--jobs', '1']), ['a.spec.ts'], true, 'bun')[2]).toBe('--isolate')
+    })
+
+    // Issue 282: the tests that start git passed the 5 s of bun test on a busy runner.
+    test('a test has the limit of the runner, far above 5 s, unless the run gives one', () => {
+        expect(TEST_LIMIT_MS).toBeGreaterThanOrEqual(30_000)
+        for (const flags of [['--timeout', '900'], ['--timeout=900']]) {
+            const command = bunTest(run(flags), ['a.spec.ts'], true, 'bun')
+            expect(command.filter((arg) => arg.startsWith('--timeout'))).toEqual([flags[0] ?? ''])
+            expect(command.slice(-1 - flags.length, -1)).toEqual(flags)
+        }
     })
 
     test('--record-durations writes the committed file only', () => {

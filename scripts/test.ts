@@ -25,6 +25,8 @@ import { isSpec } from './affected-specs.ts'
 // The files of SERIAL cannot run next to the others: they run after the
 // workers, one after the other, in one more process. A process that runs
 // longer than RUN_LIMIT_MS is stopped with its children, and fails the run.
+// A test with no time limit of its own has TEST_LIMIT_MS, not the 5 s of
+// `bun test`; a `--timeout` of the run replaces it.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 export const COMMITTED_DURATIONS = 'scripts/test-durations.json'
@@ -57,6 +59,16 @@ export const MAXIMUM_JOBS = 8
  * a process that never ends, far above a whole run (about 7 minutes).
  */
 export const RUN_LIMIT_MS = 20 * 60_000
+
+/**
+ * The time limit of one test when the run gives none (`--timeout` of bun
+ * test; its own default is 5 s), and when the test sets none. Many tests start
+ * git or other programs: with all workers busy, a test of about 1 s alone
+ * passed 5 s and failed (issue 282). A hang still fails at this limit: bun
+ * test then stops the processes of the test, and the error of the helper that
+ * waits for one names its command.
+ */
+export const TEST_LIMIT_MS = 60_000
 
 const USAGE =
     'Usage: bun run test [<spec or folder>...] [--jobs N] [--shard i/n] [--record-durations] [<flags of bun test>]'
@@ -325,12 +337,14 @@ export function bunTest(
     bun = process.execPath
 ): string[] {
     const durations = run.record ? [COMMITTED_DURATIONS] : [LOCAL_DURATIONS, COMMITTED_DURATIONS]
+    const limited = run.flags.some((flag) => flag === '--timeout' || flag.startsWith('--timeout='))
     return [
         bun,
         'test',
         parallel && run.jobs > 1 ? `--parallel=${String(run.jobs)}` : '--isolate',
         ...durations.map((file) => `--timings=${file}`),
         '--update-timings',
+        ...(limited ? [] : [`--timeout=${String(TEST_LIMIT_MS)}`]),
         ...run.flags,
         ...files.map((file) => `./${file}`)
     ]
