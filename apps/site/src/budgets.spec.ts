@@ -210,7 +210,7 @@ describe('the budget of the bytes of a note page', () => {
 
         expect(result.measure.sharedScript).toBeGreaterThan(PAGE_BUDGET.sharedScriptBrotli)
         expect(result.failures).toEqual([
-            `shared script: ${String(result.measure.sharedScript)} bytes with Brotli, the budget is 5500`
+            `shared script: ${String(result.measure.sharedScript)} bytes with Brotli, the budget is 7000`
         ])
     })
 

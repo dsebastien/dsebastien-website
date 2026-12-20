@@ -42,9 +42,11 @@ export const PAGE_BUDGET = {
     /**
      * The shared script file of the pages (`page-script.ts`, the script with
      * `data-parts`), with Brotli: counted once, as the browser keeps it
-     * between pages (R141).
+     * between pages (R141). 7,000 since R185 (issue 229): the file is
+     * `defer`, so it does not block the first paint, and it was at 5,426 of
+     * 5,500.
      */
-    sharedScriptBrotli: 5_500,
+    sharedScriptBrotli: 7_000,
     /** The bytes of the one preloaded font file (WOFF2 is compressed already). */
     fontBytes: 40_000,
     /** The requests before the page shows: the page, its style sheet, its font. */
