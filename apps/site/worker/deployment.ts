@@ -28,6 +28,7 @@ import {
     type AnalyticsSettings
 } from '../src/analytics/analytics.ts'
 import { readPublishedCanvases, readPublishedNotes } from '../src/content-store.ts'
+import { FULL_TEXT_BASE, TITLES_FOLDER } from '../src/search/paths.ts'
 import { HOST_NAME } from '../src/host-name.ts'
 import { AGENT_SEARCH_RATE, SEARCH_LIMITER_BINDING } from './agent-search.ts'
 
@@ -267,9 +268,28 @@ function reportSiteIdOf(target: DeployTarget): string | undefined {
 }
 
 /**
+ * The rules of the files that are kept for a year, because their names hold a
+ * hash of their content: the files of the pages, the link previews, and the
+ * search files that are named by their hash (the parts of the title index
+ * under `titles/`, and the fragments, the index parts, the filters and the
+ * meta file of Pagefind). A search file with a fixed name (the keys file
+ * `titles.json`, `pagefind-entry.json`, the scripts and the engines) is not
+ * here: it keeps its check at each use.
+ */
+export const LONG_CACHE_PATHS: readonly string[] = [
+    '/_astro/*',
+    '/-/link-previews/*',
+    `${TITLES_FOLDER}/*`,
+    `${FULL_TEXT_BASE}fragment/*`,
+    `${FULL_TEXT_BASE}index/*`,
+    `${FULL_TEXT_BASE}filter/*`,
+    `${FULL_TEXT_BASE}pagefind.*.pf_meta`
+]
+
+/**
  * The whole `_headers` file of the static files: the deployment writes it
  * into the output, over any file of that name. On every host, the files of
- * `/_astro/` and of `/-/link-previews/` are kept for a year: they are named
+ * `LONG_CACHE_PATHS` are kept for a year: they are named
  * with a hash of their bytes, and the host gives them `max-age=0,
  * must-revalidate` by default. On a preview host, it marks every static file
  * noindex; that is what covers the files that the host gives without the
@@ -278,9 +298,9 @@ function reportSiteIdOf(target: DeployTarget): string | undefined {
  * the Worker gives to its answers (SEC-01).
  */
 export function headersFile(target: DeployTarget): string {
-    const immutable = ['/_astro/*', '/-/link-previews/*']
-        .map((path) => `${path}\n  Cache-Control: public, max-age=31536000, immutable\n`)
-        .join('')
+    const immutable = LONG_CACHE_PATHS.map(
+        (path) => `${path}\n  Cache-Control: public, max-age=31536000, immutable\n`
+    ).join('')
     const every = [
         '/*',
         ...Object.entries(SECURITY_HEADERS).map(([name, value]) => `  ${name}: ${value}`),

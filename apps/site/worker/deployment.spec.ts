@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as pagefind from 'pagefind'
 import { SECURITY_HEADERS } from '@dsebastien-website/resolver'
 import {
     ASSETS_IGNORE,
@@ -21,6 +22,8 @@ import {
     withoutTokens,
     workerConfiguration
 } from './deployment.ts'
+import { titleFilesOf } from '../src/search/title-files.ts'
+import { titleIndexOf } from '../src/search/titles.ts'
 
 // The deployment of a release to a host (issue 30): the configuration of the
 // Worker that wrangler deploys, and the `_headers` file of the static files.
@@ -225,7 +228,12 @@ describe('the configuration of the Worker', () => {
 describe('the headers file of the static files', () => {
     const IMMUTABLE =
         '/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n' +
-        '/-/link-previews/*\n  Cache-Control: public, max-age=31536000, immutable\n'
+        '/-/link-previews/*\n  Cache-Control: public, max-age=31536000, immutable\n' +
+        '/-/search/titles/*\n  Cache-Control: public, max-age=31536000, immutable\n' +
+        '/-/search/pagefind/fragment/*\n  Cache-Control: public, max-age=31536000, immutable\n' +
+        '/-/search/pagefind/index/*\n  Cache-Control: public, max-age=31536000, immutable\n' +
+        '/-/search/pagefind/filter/*\n  Cache-Control: public, max-age=31536000, immutable\n' +
+        '/-/search/pagefind/pagefind.*.pf_meta\n  Cache-Control: public, max-age=31536000, immutable\n'
     const SECURED = [
         '/*',
         ...Object.entries(SECURITY_HEADERS).map(([name, value]) => `  ${name}: ${value}`)
@@ -248,6 +256,110 @@ describe('the headers file of the static files', () => {
     // The files of `/_astro/` and `/-/search/` do not run the Worker.
     test('also marks every file noindex on a preview host', () => {
         expect(headersFile(PREVIEW)).toBe(`${IMMUTABLE}${SECURED}\n  X-Robots-Tag: noindex\n`)
+    })
+})
+
+describe('the long cache of the search files (issue 278)', () => {
+    const LONG = 'public, max-age=31536000, immutable'
+
+    /** The `Cache-Control` of a path in the `_headers` file, the way the host reads its rules. */
+    function cacheOf(path: string): string | undefined {
+        let found: string | undefined
+        let applies = false
+        for (const line of headersFile({ ...PREVIEW, noindex: false }).split('\n')) {
+            if (line === '') continue
+            if (!line.startsWith(' ')) {
+                const pattern = line
+                    .split('*')
+                    .map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, '\\$&'))
+                    .join('.*')
+                applies = new RegExp(`^${pattern}$`, 'u').test(path)
+            } else if (applies && line.trim().toLowerCase().startsWith('cache-control:')) {
+                found = line.trim().slice('cache-control:'.length).trim()
+            }
+        }
+        return found
+    }
+
+    /** The search files of a small site: Pagefind's own files, and the title files. */
+    async function searchFiles(folder: string, word = 'beta'): Promise<string[]> {
+        const full = join(folder, '-', 'search', 'pagefind')
+        const { index } = await pagefind.createIndex({ forceLanguage: 'en' })
+        try {
+            await index?.addHTMLFile({
+                url: '/a',
+                content: `<html><body data-pagefind-body data-pagefind-filter="type:Note"><h1>Alpha</h1><p>${word} gamma</p></body></html>`
+            })
+            await index?.writeFiles({ outputPath: full })
+        } finally {
+            await pagefind.close()
+        }
+        const titles = titleFilesOf(
+            titleIndexOf([{ path: '/alpha', title: `Alpha ${word}`, aliases: [], type: 'Note' }]),
+            []
+        )
+        await mkdir(join(folder, '-', 'search', 'titles'), { recursive: true })
+        await writeFile(join(folder, '-', 'search', 'titles.json'), titles.keys)
+        for (const [name, text] of titles.parts) {
+            await writeFile(join(folder, '-', 'search', 'titles', `${name}.json`), text)
+        }
+        const files: string[] = []
+        for (const entry of await readdir(join(folder, '-', 'search'), {
+            recursive: true,
+            withFileTypes: true
+        })) {
+            if (entry.isFile()) {
+                files.push(
+                    `/${relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/')}`
+                )
+            }
+        }
+        return files
+    }
+
+    // A hash of the content in the name: 7 hexadecimal digits at least, set apart by a
+    // dot or an underscore, as Pagefind and the title parts write it.
+    const HASHED = /[._][0-9a-f]{7,}(?:\.|$)/u
+
+    test('keeps every hashed search file for a year and every search file with a fixed name not', async () => {
+        await withFolder(async (folder) => {
+            const files = await searchFiles(folder)
+            const long = files.filter((file) => cacheOf(file) === LONG)
+            const fixed = files.filter((file) => cacheOf(file) !== LONG)
+            expect(long.some((file) => file.endsWith('.pf_fragment'))).toBe(true)
+            expect(long.some((file) => file.endsWith('.pf_index'))).toBe(true)
+            expect(long.some((file) => file.endsWith('.pf_filter'))).toBe(true)
+            expect(long.some((file) => file.endsWith('.pf_meta'))).toBe(true)
+            expect(long.some((file) => file.startsWith('/-/search/titles/'))).toBe(true)
+            for (const file of [
+                '/-/search/titles.json',
+                '/-/search/pagefind/pagefind-entry.json'
+            ]) {
+                expect(fixed).toContain(file)
+            }
+            expect(fixed.some((file) => file.endsWith('.js'))).toBe(true)
+            expect(fixed.some((file) => file.endsWith('.pagefind'))).toBe(true)
+            // Every file under the long cache holds a hash of its content in its name.
+            for (const file of long) expect(file).toMatch(HASHED)
+            // No other search file holds one under its fixed name by a rule: the rest is revalidated.
+            for (const file of fixed) expect(cacheOf(file)).toBeUndefined()
+        })
+    })
+
+    test('names a file by its content: other content, another name', async () => {
+        await withFolder(async (folder) => {
+            const one = (await searchFiles(join(folder, 'one'), 'beta')).filter((f) =>
+                HASHED.test(f)
+            )
+            const two = (await searchFiles(join(folder, 'two'), 'delta')).filter((f) =>
+                HASHED.test(f)
+            )
+            expect(one.length).toBeGreaterThan(0)
+            // The filter file holds the same filter in both: it keeps its name.
+            expect(
+                two.filter((file) => one.includes(file) && !file.endsWith('.pf_filter'))
+            ).toEqual([])
+        })
     })
 })
 
