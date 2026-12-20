@@ -3,11 +3,17 @@ import { readdir, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { brotliCompressSync, constants } from 'node:zlib'
+import { noindexFileOf, titleFilesOf } from './search/title-files.ts'
+import { titleIndexOf } from './search/titles.ts'
 import {
     ANALYTICS_SCRIPT_BROTLI,
     brotliSize,
     checkNotePage,
     FIRST_REQUEST_BUDGET,
+    FIRST_SEARCH_BROTLI,
+    firstSearchFailure,
+    inventedSearchData,
+    LIVE_SEARCH_SIZE,
     judgeFirstRequests,
     judgeTimes,
     oversizedPages,
@@ -1174,6 +1180,46 @@ describe('the first request of a new instance of the Worker (issue 121, PERF-29)
         const sorted = [...times(18, 80), 120, 300]
         expect(judgeFirstRequests([300, ...sorted.slice(0, 19).reverse()], sorted)).toEqual(
             judgeFirstRequests(sorted, sorted)
+        )
+    })
+})
+
+// Issue 275: the check of the first search runs on invented data of the size
+// of the live site, so a list that grows the keys file shows in its bytes.
+describe('the search data of the real size', () => {
+    const data = inventedSearchData(LIVE_SEARCH_SIZE)
+    const index = titleIndexOf(data.titles)
+
+    test('has the notes and the noindex paths of the live site, the same at each run', () => {
+        expect(data.titles).toHaveLength(LIVE_SEARCH_SIZE.entries)
+        expect(data.noindexPaths).toHaveLength(LIVE_SEARCH_SIZE.noindex)
+        expect(new Set(data.noindexPaths).size).toBe(LIVE_SEARCH_SIZE.noindex)
+        const average =
+            data.noindexPaths.reduce((sum, path) => sum + path.length, 0) / data.noindexPaths.length
+        expect(Math.abs(average - LIVE_SEARCH_SIZE.noindexPathLength)).toBeLessThan(2)
+        expect(inventedSearchData(LIVE_SEARCH_SIZE)).toEqual(data)
+        expect(inventedSearchData(LIVE_SEARCH_SIZE, 2)).not.toEqual(data)
+    })
+
+    test('has about the parts of the title index of the live site', () => {
+        const keys = Object.keys(index.keys).length
+        expect(keys).toBeGreaterThan(LIVE_SEARCH_SIZE.titleKeys * 0.85)
+        expect(keys).toBeLessThan(LIVE_SEARCH_SIZE.titleKeys * 1.15)
+    })
+
+    test('keeps the noindex list out of the keys file, and the keys file small', () => {
+        const keys = new TextEncoder().encode(titleFilesOf(index).keys)
+        expect(brotliSize(keys)).toBeLessThan(30_000)
+        const list = new TextEncoder().encode(noindexFileOf(data.noindexPaths))
+        // The list has the size that made the keys file of the live site 850 KB.
+        expect(list.byteLength).toBeGreaterThan(700_000)
+        expect(brotliSize(list)).toBeGreaterThan(60_000)
+    })
+
+    test('fails a first search that is over the budget, and only that one', () => {
+        expect(firstSearchFailure(FIRST_SEARCH_BROTLI)).toBeUndefined()
+        expect(firstSearchFailure(FIRST_SEARCH_BROTLI + 1)).toBe(
+            `a first search loads ${String(FIRST_SEARCH_BROTLI + 1)} bytes, the budget is ${String(FIRST_SEARCH_BROTLI)} (R57)`
         )
     })
 })

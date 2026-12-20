@@ -9,7 +9,7 @@ import { titleFilesOf } from '../../../../search/title-files.ts'
 // part under the name that an open page of an older build reads.
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
-    return [...titleFilesOf(site.titleIndex, site.noindexPaths).parts].map(([name, text]) => ({
+    return [...titleFilesOf(site.titleIndex).parts].map(([name, text]) => ({
         params: { part: name },
         props: { text }
     }))

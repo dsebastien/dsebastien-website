@@ -811,7 +811,9 @@ describe('the title index (SRCH-02)', () => {
     // verified original (IDX-13, R90).
     test('names the notes that search engines must not index, and no other', async () => {
         expect([...notVerified].sort()).toEqual(NOT_VERIFIED)
-        const index = (await json('-/search/titles.json')) as { noindex: string[] }
+        // The list has its own file, which only the random note reads (issue 275).
+        expect(Object.keys((await json('-/search/titles.json')) as object)).not.toContain('noindex')
+        const index = (await json('-/search/noindex.json')) as { noindex: string[] }
         expect(index.noindex).toEqual(
             [NOINDEX, ...NOT_VERIFIED, ...IN_NOINDEX_FOLDER].map(canonicalPath).sort()
         )

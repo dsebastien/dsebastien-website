@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { brotliCompress, brotliCompressSync, constants } from 'node:zlib'
 import { init as initLexer, parse as parseModule } from 'es-module-lexer'
 import type { AnalyticsSettings } from './analytics/analytics.ts'
+import type { TitleEntry } from './search/titles.ts'
 
 // The budgets of the default note page (PERF-20 to PERF-25, R57,
 // `documentation/research/2026-11-20-note-page-budgets.md`). A KB of the
@@ -67,6 +68,145 @@ export const ANALYTICS_SCRIPT_BROTLI = 1_100
  * host compresses a file. A page loads nothing of the search before it.
  */
 export const FIRST_SEARCH_BROTLI = 350_000
+
+/**
+ * The size of the search data of the live site (issue 275), counted from its
+ * public files on 2026-12-20: the pages of the full-text index, the notes
+ * that say noindex and the length of their paths. Only numbers: the check of
+ * the first search (`bun run budgets:search`) invents the names.
+ */
+export const LIVE_SEARCH_SIZE = {
+    /** The pages of the full-text index, and the rows of the title index without its aliases. */
+    entries: 21_701,
+    /** The notes that say noindex. */
+    noindex: 10_516,
+    /** The characters of the path of a noindex note, on average. */
+    noindexPathLength: 73,
+    /** The parts of the title index (the keys of its keys file). */
+    titleKeys: 1_811
+} as const
+
+/** The size of the search data that `inventedSearchData()` makes. */
+export interface SearchDataSize {
+    readonly entries: number
+    readonly noindex: number
+    readonly noindexPathLength: number
+}
+
+/** The search data of an invented site: the rows of the title index and the noindex paths. */
+export interface InventedSearchData {
+    readonly titles: TitleEntry[]
+    readonly noindexPaths: string[]
+}
+
+/** A generator of numbers in [0, 1) that gives the same numbers for the same seed. */
+function seeded(seed: number): () => number {
+    let state = seed | 0
+    return () => {
+        state = (state + 0x6d2b79f5) | 0
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296
+    }
+}
+
+/** The words of the vocabulary of the invented titles, and the share of its draws (Zipf's law). */
+const VOCABULARY_WORDS = 250_000
+const VOCABULARY_EXPONENT = 0.9
+const CONSONANTS = 'tnsrhdlcmfpgwybvkjxqz'
+const CONSONANT_WEIGHTS = [
+    9, 8, 8, 7, 6, 4, 4, 3, 3, 2.5, 2.5, 2, 2, 2, 1.5, 1, 0.8, 0.2, 0.2, 0.1, 0.1
+]
+/** The phrases that the noindex paths draw from, and the folders among them. */
+const NOINDEX_PHRASES = 250
+const NOINDEX_FOLDERS = 40
+const VOWELS = 'eaoiu'
+const VOWEL_WEIGHTS = [5, 4, 4, 4, 2]
+
+/**
+ * Invented search data of a size (issue 275): titles of invented words whose
+ * first letters are spread as the live title index spreads them (about the
+ * same number of parts and of split parts, `LIVE_SEARCH_SIZE.titleKeys`), a
+ * path for each, an alias for most, and the paths of the noindex notes. The
+ * same seed gives the same data. No word is a real one: the live names stay
+ * out of this repository.
+ */
+export function inventedSearchData(size: SearchDataSize, seed = 1): InventedSearchData {
+    const chance = seeded(seed)
+    const pick = (weights: readonly number[]): number => {
+        let left = chance() * weights.reduce((sum, weight) => sum + weight, 0)
+        for (const [index, weight] of weights.entries()) {
+            left -= weight
+            if (left < 0) return index
+        }
+        return 0
+    }
+    const words: string[] = []
+    for (let index = 0; index < VOCABULARY_WORDS; index += 1) {
+        const length = 3 + Math.floor(chance() * chance() * 8)
+        let word = ''
+        for (let letter = 0; letter < length; letter += 1) {
+            word +=
+                chance() < 0.4
+                    ? (VOWELS[pick(VOWEL_WEIGHTS)] ?? 'e')
+                    : (CONSONANTS[pick(CONSONANT_WEIGHTS)] ?? 't')
+        }
+        words.push(word)
+    }
+    const upTo: number[] = []
+    let total = 0
+    for (let index = 0; index < VOCABULARY_WORDS; index += 1) {
+        total += 1 / Math.pow(index + 1, VOCABULARY_EXPONENT)
+        upTo.push(total)
+    }
+    const word = (): string => {
+        const target = chance() * total
+        let low = 0
+        let high = VOCABULARY_WORDS - 1
+        while (low < high) {
+            const middle = (low + high) >> 1
+            if ((upTo[middle] ?? 0) < target) low = middle + 1
+            else high = middle
+        }
+        return words[low] ?? 'a'
+    }
+    const phrase = (count: number): string => Array.from({ length: count }, word).join(' ')
+    const titles: TitleEntry[] = []
+    for (let index = 0; index < size.entries; index += 1) {
+        const count = 2 + Math.floor(chance() * 6) + (chance() < 0.3 ? 1 : 0)
+        const title = phrase(count)
+        titles.push({
+            path: `/${word()}/${title.replaceAll(' ', '-')}-${String(index)}`,
+            title,
+            aliases: chance() < 0.7 ? [phrase(count)] : [],
+            type: 'Note'
+        })
+    }
+    // The paths of the noindex notes share their folders and long runs of words, as the
+    // live ones do (73 characters on average, a tenth of them in Brotli): a folder, a few
+    // phrases of a small set, then a number that sets the notes apart.
+    const phrases = Array.from({ length: NOINDEX_PHRASES }, () =>
+        Array.from({ length: 2 + Math.floor(chance() * 3) }, word).join('-')
+    )
+    const noindexPaths: string[] = []
+    for (let index = 0; index < size.noindex; index += 1) {
+        const length = Math.round(size.noindexPathLength * (0.55 + 0.9 * chance()))
+        const number = `-${String(index)}`
+        let path = `/${phrases[Math.floor(chance() * chance() * NOINDEX_FOLDERS)] ?? 'a'}`
+        while (path.length < length - number.length) {
+            path += `/${phrases[Math.floor(NOINDEX_PHRASES * chance() ** 3)] ?? 'a'}`
+        }
+        noindexPaths.push(`${path.slice(0, length - number.length)}${number}`)
+    }
+    return { titles, noindexPaths: noindexPaths.sort() }
+}
+
+/** Why a first search is over its budget (R57), or `undefined` when it is not. */
+export function firstSearchFailure(bytes: number): string | undefined {
+    return bytes > FIRST_SEARCH_BROTLI
+        ? `a first search loads ${String(bytes)} bytes, the budget is ${String(FIRST_SEARCH_BROTLI)} (R57)`
+        : undefined
+}
 
 /**
  * The budget of the first opening of the command palette (issue 122, R93, R137):

@@ -4,13 +4,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import * as pagefind from 'pagefind'
+import { generateCorpus } from './corpus.ts'
 import { sourceOf } from '../apps/plugin/src/publishing/clean.ts'
 import { aliasesOf } from '../apps/plugin/src/publishing/frontmatter.ts'
-import { brotliSize, FIRST_SEARCH_BROTLI } from '../apps/site/src/budgets.ts'
+import {
+    brotliSize,
+    FIRST_SEARCH_BROTLI,
+    firstSearchFailure,
+    inventedSearchData,
+    LIVE_SEARCH_SIZE
+} from '../apps/site/src/budgets.ts'
 import { createSearch } from '../apps/site/src/search/engine.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
 import { createSession, type SearchView } from '../apps/site/src/search/session.ts'
-import { titleFilesOf } from '../apps/site/src/search/title-files.ts'
+import { noindexFileOf, titleFilesOf } from '../apps/site/src/search/title-files.ts'
 import {
     foldedWords,
     partFileName,
@@ -39,11 +46,14 @@ interface TitleKeys {
 //
 //   bun run budgets:search [--vault <folder>]
 //
-// The default vault is the invented corpus of `bun run corpus`. The script
-// prints numbers only, never a word or a name of a note: it can run on the
-// export of the published notes of the author (`.cache/published/vault`),
-// whose numbers stay out of this repository. It stops with an error when one
-// search is above the budget.
+// Without a vault, the data is invented and of the size of the live site
+// (issue 275, `LIVE_SEARCH_SIZE`): its notes for the full text, titles of
+// invented words with about its parts, and its noindex list, which the
+// random note reads from a file of its own that no search loads. With a vault
+// (the export of the published notes of the author, `.cache/published/vault`)
+// the titles are the ones of its notes. The script prints numbers only, never
+// a word or a name of a note, so its numbers can stay out of this repository.
+// It stops with an error when one search is above the budget.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -152,6 +162,27 @@ async function measureQuery(folder: string, query: string, typing: boolean): Pro
     return bytes
 }
 
+/** A note of the data of the measure: its path in a vault and its source. */
+interface MeasuredNote {
+    path: string
+    source: string
+}
+
+/** The notes of a vault folder, or the invented notes of the size of the live site. */
+async function* measuredNotes(vault: string | undefined): AsyncGenerator<MeasuredNote> {
+    if (vault === undefined) {
+        for (const file of generateCorpus({ seed: 1, notes: LIVE_SEARCH_SIZE.entries })) {
+            if (file.path.endsWith('.md')) {
+                yield { path: file.path, source: new TextDecoder().decode(file.bytes) }
+            }
+        }
+        return
+    }
+    for (const path of await notePaths(vault)) {
+        yield { path, source: await readFile(join(vault, path), 'utf8') }
+    }
+}
+
 async function notePaths(vault: string): Promise<string[]> {
     const entries = await readdir(vault, { recursive: true, withFileTypes: true })
     return entries
@@ -169,7 +200,7 @@ async function main(): Promise<void> {
     const { values } = parseArgs({
         args: Bun.argv.slice(2),
         options: {
-            vault: { type: 'string', default: join(ROOT, '.cache', 'corpus', 'vault') },
+            vault: { type: 'string' },
             folder: { type: 'string' },
             query: { type: 'string' },
             typing: { type: 'boolean', default: false }
@@ -182,7 +213,7 @@ async function main(): Promise<void> {
         )
         return
     }
-    const vault = resolvePath(values.vault)
+    const vault = values.vault === undefined ? undefined : resolvePath(values.vault)
     const output = join(ROOT, '.cache', 'search-budget')
     await rm(output, { recursive: true, force: true })
     await mkdir(output, { recursive: true })
@@ -192,11 +223,17 @@ async function main(): Promise<void> {
     if (index === undefined) {
         throw new Error('Pagefind did not start')
     }
-    for (const path of await notePaths(vault)) {
-        const source = sourceOf(await readFile(join(vault, path), 'utf8'))
+    const invented = inventedSearchData(LIVE_SEARCH_SIZE)
+    let position = 0
+    for await (const note of measuredNotes(vault)) {
+        const source = sourceOf(note.source)
+        const path = note.path
         const title = path.slice(path.lastIndexOf('/') + 1, -'.md'.length)
         const url = canonicalPath(path)
-        entries.push({ path: url, title, aliases: aliasesOf(source).aliases, type: 'Note' })
+        // The titles of the invented data have the spread of the live ones; a vault keeps its own.
+        const row = vault === undefined ? invented.titles[position] : undefined
+        position += 1
+        entries.push(row ?? { path: url, title, aliases: aliasesOf(source).aliases, type: 'Note' })
         const body = bodyOf(source)
         for (const word of new Set(foldedWords(body))) {
             if (/^\p{L}{4,}$/u.test(word)) counts.set(word, (counts.get(word) ?? 0) + 1)
@@ -213,9 +250,12 @@ async function main(): Promise<void> {
     await pagefind.close()
 
     // The files of the title index, as the build writes them.
-    const titles = titleFilesOf(titleIndexOf(entries), [])
+    const titles = titleFilesOf(titleIndexOf(entries))
     const keysText = titles.keys
     await writeFile(join(output, 'titles.json'), keysText)
+    // The noindex list of the live size, in its own file: a search never loads it.
+    const noindexText = noindexFileOf(invented.noindexPaths)
+    await writeFile(join(output, 'noindex.json'), noindexText)
     await mkdir(join(output, 'titles'))
     const partSize: number[] = []
     for (const [name, text] of titles.parts) {
@@ -263,6 +303,8 @@ async function main(): Promise<void> {
             {
                 notes: entries.length,
                 titleParts: titles.parts.size,
+                noindexPaths: invented.noindexPaths.length,
+                noindexFileBrotli: brotliSize(new TextEncoder().encode(noindexText)),
                 titleKeysBrotli: brotliSize(new TextEncoder().encode(keysText)),
                 largestTitlePartBrotli: Math.max(...partSize),
                 queries: queries.length,
@@ -279,11 +321,8 @@ async function main(): Promise<void> {
         )}\n`
     )
     await rm(output, { recursive: true, force: true })
-    if (worst > FIRST_SEARCH_BROTLI) {
-        throw new Error(
-            `a first search loads ${String(worst)} bytes, the budget is ${String(FIRST_SEARCH_BROTLI)} (R57)`
-        )
-    }
+    const failure = firstSearchFailure(worst)
+    if (failure !== undefined) throw new Error(failure)
 }
 
 await main()

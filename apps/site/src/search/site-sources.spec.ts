@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
 import { siteSources, titleSources } from './site-sources.ts'
-import { titleFilesOf } from './title-files.ts'
+import { noindexFileOf, titleFilesOf } from './title-files.ts'
 import { titleIndexOf, type TitleEntry } from './titles.ts'
 
 // The files of the title index as the page reads them (issue 100, point 8):
@@ -34,9 +34,10 @@ function host(files: Map<string, string>): string[] {
 
 /** The files of a build of these entries, under `/t`. */
 function build(entries: readonly TitleEntry[]): Map<string, string> {
-    const files = titleFilesOf(titleIndexOf(entries), ['/Tomato'])
+    const files = titleFilesOf(titleIndexOf(entries))
     return new Map([
         ['/t.json', files.keys],
+        ['/noindex.json', noindexFileOf(['/Tomato'])],
         ...[...files.parts].map(([name, text]): [string, string] => [`/t/${name}.json`, text])
     ])
 }
@@ -47,11 +48,18 @@ describe('the sources of the title index', () => {
         const asked = host(files)
         const sources = siteSources('/t', '/f/')
         expect(await sources.keys()).toEqual({ co: true, to: true })
-        expect(await sources.noindex()).toEqual(['/Tomato'])
         expect((await sources.part('co'))?.map((row) => row[0])).toEqual(['Compost'])
         expect(asked[0]).toBe('/t.json')
         expect(asked[1]).toMatch(/^\/t\/636f\.[0-9a-f]{8}\.json$/u)
+        // A search loads no list of noindex paths (issue 275).
         expect(asked).toHaveLength(2)
+    })
+
+    test('read the noindex list from its own file, only when it is asked for (issue 275)', async () => {
+        const asked = host(build(ENTRIES))
+        const sources = siteSources('/t', '/f/')
+        expect(await sources.noindex()).toEqual(['/Tomato'])
+        expect(asked).toEqual(['/noindex.json'])
     })
 
     test('give no rows for a part that is gone, and read the keys again after it', async () => {

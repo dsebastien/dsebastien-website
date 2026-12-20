@@ -29,7 +29,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** The sources of the site: the search, and the notes that search engines must not index. */
 export interface SiteSources extends SearchSources {
-    /** The canonical paths of the notes that say noindex (R85, R103), from the keys file of the title index. */
+    /** The canonical paths of the notes that say noindex (R85, R103), from their own file (issue 275). */
     noindex(): Promise<readonly string[]>
 }
 
@@ -66,7 +66,11 @@ export function titleSources(titles: string, get: Get = hostFetch): TitleSources
     const readOf = new WeakMap<object, Promise<unknown>>()
     return {
         async noindex() {
-            const index = await keysFile()
+            // Its own file, read when it is asked for: no search asks for it.
+            const index = await fetchJson(
+                get,
+                `${titles.slice(0, titles.lastIndexOf('/'))}/noindex.json`
+            )
             const paths = isRecord(index) ? index['noindex'] : undefined
             return Array.isArray(paths)
                 ? paths.filter((path): path is string => typeof path === 'string')

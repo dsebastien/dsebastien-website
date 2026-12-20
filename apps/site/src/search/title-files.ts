@@ -30,9 +30,8 @@ export interface TitleFiles {
 /**
  * The files of a title index.
  *
- * @param noindex the canonical paths of the notes that say noindex, which the keys file names (R85)
  */
-export function titleFilesOf(index: TitleIndex, noindex: readonly string[]): TitleFiles {
+export function titleFilesOf(index: TitleIndex): TitleFiles {
     const hashes: Record<string, string> = {}
     const parts = new Map<string, string>()
     for (const key of [...index.parts.keys()].sort(compareCodePoints)) {
@@ -51,7 +50,20 @@ export function titleFilesOf(index: TitleIndex, noindex: readonly string[]): Tit
         keys[key] = index.keys[key] === true
     }
     return {
-        keys: JSON.stringify({ v: TITLE_KEYS_VERSION, keys, parts: hashes, noindex }),
+        keys: JSON.stringify({ v: TITLE_KEYS_VERSION, keys, parts: hashes }),
         parts
     }
+}
+
+/** The version of the file of the noindex list. */
+const NOINDEX_FILE_VERSION = 1
+
+/**
+ * The file of the notes that search engines must not index (R85, R103,
+ * issue 275): the canonical paths, in the order that they are given. It is
+ * apart from the keys file, which every search loads: its only reader is the
+ * random note of the command palette (issue 122).
+ */
+export function noindexFileOf(noindex: readonly string[]): string {
+    return JSON.stringify({ v: NOINDEX_FILE_VERSION, noindex })
 }

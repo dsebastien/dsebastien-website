@@ -331,8 +331,7 @@ describe('the Worker', () => {
     // Issue 218: the search endpoint for agents answers before the release is read.
     test('answers the search endpoint for agents from the title index, without the resolver map', async () => {
         const files = titleFilesOf(
-            titleIndexOf([{ path: '/Welcome', title: 'Welcome', aliases: [], type: '' }]),
-            []
+            titleIndexOf([{ path: '/Welcome', title: 'Welcome', aliases: [], type: '' }])
         )
         const index: Record<string, string> = { '/-/search/titles.json': files.keys }
         for (const [name, text] of files.parts) index[`/-/search/titles/${name}.json`] = text

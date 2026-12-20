@@ -30,7 +30,7 @@ const ENTRIES: TitleEntry[] = [
 
 /** The static files of a release with this title index, and the bytes that were read. */
 function release(entries: readonly TitleEntry[]): StaticFiles & { asked: string[]; bytes: number } {
-    const files = titleFilesOf(titleIndexOf(entries), [])
+    const files = titleFilesOf(titleIndexOf(entries))
     const bodies = new Map<string, string>([
         ['/-/search/titles.json', files.keys],
         ...[...files.parts].map(([name, text]): [string, string] => [
