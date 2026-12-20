@@ -304,8 +304,8 @@ describe('the search finds a published canvas (D18)', () => {
     })
 
     test('the random note leaves out the canvas of the noindex folder', async () => {
-        const keys = JSON.parse(await output('-/search/titles.json')) as { noindex: string[] }
-        expect(keys.noindex.filter((path) => path.endsWith('.canvas'))).toEqual([FILM_BOARD_PATH])
+        const list = JSON.parse(await output('-/search/noindex.json')) as { noindex: string[] }
+        expect(list.noindex.filter((path) => path.endsWith('.canvas'))).toEqual([FILM_BOARD_PATH])
     })
 })
 
@@ -465,8 +465,8 @@ describe('the lists (D20)', () => {
                 '-/resolver-map.json',
                 '-/resolver-map/<part>',
                 '-/search/pagefind/<file>',
-                // The keys file names the canvas of the noindex folder for the random note.
-                '-/search/titles.json',
+                // The file of the noindex list names the canvas of the noindex folder for the random note.
+                '-/search/noindex.json',
                 '-/search/titles/<part>',
                 'llms.txt',
                 'sitemap-notes.xml'
