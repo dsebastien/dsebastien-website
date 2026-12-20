@@ -295,8 +295,7 @@ describe('the long cache of the search files (issue 278)', () => {
             await pagefind.close()
         }
         const titles = titleFilesOf(
-            titleIndexOf([{ path: '/alpha', title: `Alpha ${word}`, aliases: [], type: 'Note' }]),
-            []
+            titleIndexOf([{ path: '/alpha', title: `Alpha ${word}`, aliases: [], type: 'Note' }])
         )
         await mkdir(join(folder, '-', 'search', 'titles'), { recursive: true })
         await writeFile(join(folder, '-', 'search', 'titles.json'), titles.keys)
