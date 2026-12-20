@@ -15,8 +15,8 @@ import {
     WIDTH_DEFAULT,
     WIDTH_KEY,
     WIDTH_MAX,
-    WIDTH_MIN,
-    WIDTH_PROPERTY
+    WIDTH_ATTRIBUTE,
+    WIDTH_MIN
 } from './pin.ts'
 
 // What a page keeps for the pinned drawer from the first paint (issue 211,
@@ -91,27 +91,41 @@ describe('the pin of the drawer from the first paint (issue 211, slice 2)', () =
         )
     })
 
-    test('the head gives the page the width that the reader chose, in rem (issue 292)', () => {
-        for (const width of [String(WIDTH_MIN), '24.5', String(WIDTH_MAX)]) {
-            const page = run(pinnedHeadScript, { [WIDTH_KEY]: width })
-            expect(page.documentElement.style.getPropertyValue(WIDTH_PROPERTY)).toBe(`${width}rem`)
-            expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
-        }
+    test('the head gives a pinned page the width that the reader chose (issue 292)', () => {
+        const page = run(pinnedHeadScript, { [WIDTH_KEY]: '24' })
+        expect(page.documentElement.getAttribute(WIDTH_ATTRIBUTE)).toBe('24')
+        expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
         // The width counts for a pinned drawer only: an unpin keeps it for the next pin.
         const unpinned = run(pinnedHeadScript, { [PIN_KEY]: PIN_OFF, [WIDTH_KEY]: '20' })
         expect(unpinned.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
+        expect(unpinned.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
+        const denied = run(pinnedHeadScript, 'broken')
+        expect(denied.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
     })
 
-    test('the head gives no width for a reader who never chose, nor for a stored value it cannot use', () => {
-        const bad = ['', 'wide', '13.9', '32.1', '-20', 'Infinity', '1e9']
-        for (const storage of [{}, ...bad.map((width) => ({ [WIDTH_KEY]: width }))]) {
+    test('the style sheet turns each width that a reader can choose into a length, and no other value (issue 292)', () => {
+        const rules = [
+            ...COMPONENTS.matchAll(
+                /:root\[data-folders-width='([^']*)'\] \{\s*--folders-width: ([^;]*);\s*\}/gu
+            )
+        ]
+        const widths = Array.from({ length: WIDTH_MAX - WIDTH_MIN + 1 }, (_, at) =>
+            String(WIDTH_MIN + at)
+        )
+        expect(rules.map(([, value]) => value)).toEqual(widths)
+        for (const [, value, length] of rules) expect(length).toBe(`${value ?? ''}rem`)
+        // A page with no stored width gets the text "null", a stored value of another form its text:
+        // neither has a rule, so the default holds.
+        for (const [storage, text] of [
+            [{}, 'null'],
+            [{ [WIDTH_KEY]: '20.5' }, '20.5'],
+            [{ [WIDTH_KEY]: 'wide' }, 'wide']
+        ] as const) {
             const page = run(pinnedHeadScript, storage)
-            expect(page.documentElement.style.getPropertyValue(WIDTH_PROPERTY)).toBe('')
-            // A width that cannot be used never costs the pin.
+            expect(page.documentElement.getAttribute(WIDTH_ATTRIBUTE)).toBe(text)
+            expect(widths).not.toContain(text)
             expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
         }
-        const denied = run(pinnedHeadScript, 'broken')
-        expect(denied.documentElement.style.getPropertyValue(WIDTH_PROPERTY)).toBe('')
     })
 
     test('the style sheet reads the chosen width once, clamps it to the free space, and gives it to the page (issue 292)', () => {
@@ -121,7 +135,7 @@ describe('the pin of the drawer from the first paint (issue 211, slice 2)', () =
         const flat = block.replaceAll(/\s+/gu, ' ').replaceAll('( ', '(').replaceAll(' )', ')')
         // From the wide width the drawer can only get narrower; one rem more of screen, one more of drawer.
         expect(flat).toContain(
-            `--folders-drawer: clamp(${String(WIDTH_MIN)}rem, var(${WIDTH_PROPERTY}, ${String(WIDTH_DEFAULT)}rem), min(${String(WIDTH_MAX)}rem, ${String(WIDTH_DEFAULT)}rem + (100vw - ${wide}rem)));`
+            `--folders-drawer: clamp(${String(WIDTH_MIN)}rem, var(--folders-width, ${String(WIDTH_DEFAULT)}rem), min(${String(WIDTH_MAX)}rem, ${String(WIDTH_DEFAULT)}rem + (100vw - ${wide}rem)));`
         )
         // The reserved place, its column and the rails all read it: nothing moves, nothing overflows.
         expect(block).toMatch(/body \{\s*padding-left: var\(--folders-drawer\);/u)

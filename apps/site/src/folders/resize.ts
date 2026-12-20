@@ -1,10 +1,10 @@
 import {
     WIDE_WIDTH,
+    WIDTH_ATTRIBUTE,
     WIDTH_DEFAULT,
     WIDTH_KEY,
     WIDTH_MAX,
-    WIDTH_MIN,
-    WIDTH_PROPERTY
+    WIDTH_MIN
 } from './pin.ts'
 
 // The handle that resizes the pinned drawer of the folders (issue 292, R186): a window splitter
@@ -12,10 +12,11 @@ import {
 // changes the width; the arrow keys change it by 1 rem, Home and End go to the minimum and to the
 // maximum, and Enter and a double click give the default back. The width comes from the free
 // space of the screen only (`widthLimits()`, repeated in `components.css`), so the text column
-// never shrinks. The chosen width is kept on the device in rem (`WIDTH_KEY`), and the page holds
-// it as `WIDTH_PROPERTY`, which the head sets before the first paint (`pinnedHeadScript`): the
-// reserved place, the drawer and the rails read it, so nothing moves at load. The drawer shows
-// the handle when it is pinned only (`drawer.ts`).
+// never shrinks. The chosen width is a whole number of rem, kept on the device (`WIDTH_KEY`), and
+// the page holds it in `WIDTH_ATTRIBUTE`, which the head sets before the first paint
+// (`pinnedHeadScript`): the style sheet turns it into the width that the reserved place, the
+// drawer and the rails read, so nothing moves at load. The drawer shows the handle when it is
+// pinned only (`drawer.ts`).
 
 /** The smallest and the largest width of the pinned drawer, in rem. */
 export interface WidthLimits {
@@ -56,17 +57,17 @@ export interface ResizeHandle {
     update(): void
 }
 
-/** The width of the step of an arrow key, in rem. */
+/** The step of an arrow key and of a drag, in rem: the style sheet has a rule for each. */
 const STEP = 1
 
-/** A width of rem with two decimals at most, as the storage keeps it. */
-function rounded(width: number): number {
-    return Math.round(width * 100) / 100
+/** A width for the attributes of the splitter: two decimals at most. */
+function shortened(width: number): string {
+    return String(Math.round(width * 100) / 100)
 }
 
-/** The stored width, when it is a number of rem that a pinned drawer can have. */
+/** The stored width, when it is a width that a reader can choose (a rule of the style sheet). */
 function storedWidth(text: string | null): number | undefined {
-    if (text === null || text.trim() === '') return undefined
+    if (text === null || !/^\d+$/u.test(text)) return undefined
     const width = Number(text)
     return width >= WIDTH_MIN && width <= WIDTH_MAX ? width : undefined
 }
@@ -97,27 +98,24 @@ export function createResizeHandle(document: Document, options: ResizeOptions): 
         chosen = undefined
     }
 
-    const limits = (): WidthLimits => widthLimits(measure().screen / measure().rem)
-    /** The width that shows: the choice, clamped to the free space of this screen. */
+    const limits = (): WidthLimits => {
+        const { screen, rem } = measure()
+        return widthLimits(screen / rem)
+    }
+    /** The width that shows: the choice, clamped to the free space of this screen, as the CSS does. */
     const shown = (): number => {
         const { min, max } = limits()
-        return rounded(Math.min(max, Math.max(min, chosen ?? WIDTH_DEFAULT)))
+        return Math.min(max, Math.max(min, chosen ?? WIDTH_DEFAULT))
     }
 
+    /** Gives the page the chosen width and the splitter the width that shows. */
     const update = (): void => {
+        if (chosen === undefined) root.removeAttribute(WIDTH_ATTRIBUTE)
+        else root.setAttribute(WIDTH_ATTRIBUTE, String(chosen))
         const { min, max } = limits()
-        element.setAttribute('aria-valuemin', String(min))
-        element.setAttribute('aria-valuemax', String(rounded(max)))
-        element.setAttribute('aria-valuenow', String(shown()))
-    }
-
-    /** Gives the page a width, clamped to this screen; the storage keeps it when `keep` is true. */
-    const choose = (width: number, keep: boolean): void => {
-        const { min, max } = limits()
-        chosen = rounded(Math.min(max, Math.max(min, width)))
-        root.style.setProperty(WIDTH_PROPERTY, `${String(chosen)}rem`)
-        update()
-        if (keep) save()
+        element.setAttribute('aria-valuemin', shortened(min))
+        element.setAttribute('aria-valuemax', shortened(max))
+        element.setAttribute('aria-valuenow', shortened(shown()))
     }
 
     const save = (): void => {
@@ -129,9 +127,19 @@ export function createResizeHandle(document: Document, options: ResizeOptions): 
         }
     }
 
+    /**
+     * Chooses a width: whole rem, within the limits of this screen. A maximum that is not a
+     * whole rem is reached with the next whole rem, which the style sheet clamps to it.
+     */
+    const choose = (width: number, keep: boolean): void => {
+        const { min, max } = limits()
+        chosen = Math.min(Math.ceil(max), Math.max(min, Math.round(width)))
+        update()
+        if (keep) save()
+    }
+
     const reset = (): void => {
         chosen = undefined
-        root.style.removeProperty(WIDTH_PROPERTY)
         update()
         save()
     }
@@ -140,10 +148,10 @@ export function createResizeHandle(document: Document, options: ResizeOptions): 
     const widthOfKey = (name: string): number | 'default' | undefined => {
         const { min, max } = limits()
         const keys: Record<string, number | 'default'> = {
-            ArrowLeft: shown() - STEP,
-            ArrowRight: shown() + STEP,
+            ArrowLeft: Math.ceil(shown()) - STEP,
+            ArrowRight: Math.floor(shown()) + STEP,
             Home: min,
-            End: max,
+            End: Math.ceil(max),
             Enter: 'default'
         }
         return keys[name]
@@ -169,7 +177,8 @@ export function createResizeHandle(document: Document, options: ResizeOptions): 
     })
     element.addEventListener('pointermove', (event) => {
         if (drag?.pointer !== event.pointerId) return
-        choose(drag.width + (event.clientX - drag.x) / measure().rem, false)
+        const width = drag.width + (event.clientX - drag.x) / measure().rem
+        if (Math.round(width) !== chosen) choose(width, false)
     })
     const end = (event: PointerEvent): void => {
         if (drag?.pointer !== event.pointerId) return

@@ -1342,11 +1342,90 @@
    shows (CLS, R57). The wide rail counts the screen without the drawer. The
    folders page has its own tree and reserves nothing.
    The width (issue 292, R186): 18rem, or the width that the reader chose with
-   the handle of the drawer, which the head sets as `--folders-width` before
-   any style (`pinnedHeadScript`). It comes from the free space only: 14rem at
-   least, and at most 32rem and what the screen has past 104rem, so the text
-   column never shrinks and the rails get what is left. A stored width that
-   this screen cannot hold is clamped here. */
+   the handle of the drawer, a whole number of rem that the head copies into
+   `data-folders-width` before any style (`pinnedHeadScript`). One rule for
+   each width that a reader can choose turns it into `--folders-width`; any
+   other value keeps the default. The width comes from the free space only:
+   14rem at least, and at most 32rem and what the screen has past 104rem
+   (`widthLimits()` of `folders/resize.ts`), so the text column never shrinks
+   and the rails get what is left. A stored width that this screen cannot hold
+   is clamped here. */
+:root[data-folders-width='14'] {
+    --folders-width: 14rem;
+}
+
+:root[data-folders-width='15'] {
+    --folders-width: 15rem;
+}
+
+:root[data-folders-width='16'] {
+    --folders-width: 16rem;
+}
+
+:root[data-folders-width='17'] {
+    --folders-width: 17rem;
+}
+
+:root[data-folders-width='18'] {
+    --folders-width: 18rem;
+}
+
+:root[data-folders-width='19'] {
+    --folders-width: 19rem;
+}
+
+:root[data-folders-width='20'] {
+    --folders-width: 20rem;
+}
+
+:root[data-folders-width='21'] {
+    --folders-width: 21rem;
+}
+
+:root[data-folders-width='22'] {
+    --folders-width: 22rem;
+}
+
+:root[data-folders-width='23'] {
+    --folders-width: 23rem;
+}
+
+:root[data-folders-width='24'] {
+    --folders-width: 24rem;
+}
+
+:root[data-folders-width='25'] {
+    --folders-width: 25rem;
+}
+
+:root[data-folders-width='26'] {
+    --folders-width: 26rem;
+}
+
+:root[data-folders-width='27'] {
+    --folders-width: 27rem;
+}
+
+:root[data-folders-width='28'] {
+    --folders-width: 28rem;
+}
+
+:root[data-folders-width='29'] {
+    --folders-width: 29rem;
+}
+
+:root[data-folders-width='30'] {
+    --folders-width: 30rem;
+}
+
+:root[data-folders-width='31'] {
+    --folders-width: 31rem;
+}
+
+:root[data-folders-width='32'] {
+    --folders-width: 32rem;
+}
+
 @media (width >= 104rem) {
     :root[data-folders-pinned]:not([data-folders-page]) {
         --folders-drawer: clamp(

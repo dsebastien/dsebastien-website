@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { Window } from 'happy-dom'
-import { WIDTH_DEFAULT, WIDTH_KEY, WIDTH_MAX, WIDTH_MIN, WIDTH_PROPERTY } from './pin.ts'
+import { WIDTH_ATTRIBUTE, WIDTH_DEFAULT, WIDTH_KEY, WIDTH_MAX, WIDTH_MIN } from './pin.ts'
 import { createResizeHandle, widthLimits, type ResizeHandle } from './resize.ts'
 
 // The handle that resizes the pinned drawer of the folders (issue 292, R186): a window splitter on
@@ -44,9 +44,9 @@ function made(): ResizeHandle {
     return handle
 }
 
-/** The width that the page gives the drawer, as the property of the head sets it. */
+/** The width that the page gives the drawer, as the head sets it; '' for the default. */
 function chosen(): string {
-    return document.documentElement.style.getPropertyValue(WIDTH_PROPERTY)
+    return document.documentElement.getAttribute(WIDTH_ATTRIBUTE) ?? ''
 }
 
 function value(handle: ResizeHandle, name: 'now' | 'min' | 'max'): number {
@@ -116,11 +116,25 @@ describe('the handle of the pinned drawer (issue 292)', () => {
         expect(value(narrow, 'max')).toBe(24)
     })
 
+    test('ignores a stored width that a reader cannot choose, and takes back what the head copied of it', () => {
+        for (const text of ['20.5', 'wide', '13', '33', ' 20']) {
+            storage?.setItem(WIDTH_KEY, text)
+            document.documentElement.setAttribute(WIDTH_ATTRIBUTE, text)
+            expect(value(made(), 'now')).toBe(WIDTH_DEFAULT)
+            expect(document.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
+        }
+        // The head copies no stored width as the text "null": it goes too.
+        storage?.removeItem(WIDTH_KEY)
+        document.documentElement.setAttribute(WIDTH_ATTRIBUTE, 'null')
+        made()
+        expect(document.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
+    })
+
     test('the arrow keys change the width by 1 rem, stored on the device, within the limits', () => {
         const handle = made()
         expect(key(handle, 'ArrowRight')).toBe(true)
         expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 1)
-        expect(chosen()).toBe(`${String(WIDTH_DEFAULT + 1)}rem`)
+        expect(chosen()).toBe(String(WIDTH_DEFAULT + 1))
         expect(storage?.getItem(WIDTH_KEY)).toBe(String(WIDTH_DEFAULT + 1))
         key(handle, 'ArrowLeft')
         key(handle, 'ArrowLeft')
@@ -140,6 +154,17 @@ describe('the handle of the pinned drawer (issue 292)', () => {
         expect(storage?.getItem(WIDTH_KEY)).toBe('26')
         expect(key(handle, 'Home')).toBe(true)
         expect(value(handle, 'now')).toBe(WIDTH_MIN)
+        // A maximum between two whole rem: the next whole rem, which the style sheet clamps to it.
+        screen = 112.5
+        handle.update()
+        key(handle, 'End')
+        expect(value(handle, 'now')).toBe(26.5)
+        expect(value(handle, 'max')).toBe(26.5)
+        expect(chosen()).toBe('27')
+        key(handle, 'ArrowLeft')
+        expect(value(handle, 'now')).toBe(26)
+        key(handle, 'ArrowRight')
+        expect(value(handle, 'now')).toBe(26.5)
     })
 
     test('Enter and a double click give the default width back, and forget the choice', () => {
@@ -166,18 +191,19 @@ describe('the handle of the pinned drawer (issue 292)', () => {
         expect(handle.element.hasAttribute('data-dragging')).toBe(true)
         pointer(handle, 'pointermove', start + 3 * REM)
         expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 3)
-        expect(chosen()).toBe(`${String(WIDTH_DEFAULT + 3)}rem`)
-        pointer(handle, 'pointermove', start + 2.5 * REM)
-        expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 2.5)
+        expect(chosen()).toBe(String(WIDTH_DEFAULT + 3))
+        // Whole rem only: the style sheet has a rule for each.
+        pointer(handle, 'pointermove', start + 2.4 * REM)
+        expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 2)
         // Nothing is stored before the drag ends.
         expect(storage?.getItem(WIDTH_KEY)).toBeNull()
-        pointer(handle, 'pointerup', start + 2.5 * REM)
-        expect(storage?.getItem(WIDTH_KEY)).toBe(String(WIDTH_DEFAULT + 2.5))
+        pointer(handle, 'pointerup', start + 2.4 * REM)
+        expect(storage?.getItem(WIDTH_KEY)).toBe(String(WIDTH_DEFAULT + 2))
         expect(handle.element.hasPointerCapture(7)).toBe(false)
         expect(handle.element.hasAttribute('data-dragging')).toBe(false)
         // A move after the end is no drag.
         pointer(handle, 'pointermove', start)
-        expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 2.5)
+        expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 2)
     })
 
     test('a drag stops at the limits of the screen', () => {
@@ -226,7 +252,7 @@ describe('the handle of the pinned drawer (issue 292)', () => {
         expect(value(handle, 'now')).toBe(WIDTH_DEFAULT)
         key(handle, 'ArrowRight')
         expect(value(handle, 'now')).toBe(WIDTH_DEFAULT + 1)
-        expect(chosen()).toBe(`${String(WIDTH_DEFAULT + 1)}rem`)
+        expect(chosen()).toBe(String(WIDTH_DEFAULT + 1))
         key(handle, 'Enter')
         expect(chosen()).toBe('')
         storage = null
