@@ -612,9 +612,11 @@ export function withoutTokens(
 /**
  * The heap limit of Node for the build of the site, in MB (issue 209): the
  * build of a full content store goes past the default limit of about 4 GB.
- * Node takes only the memory that it needs: this is a ceiling.
+ * Node takes only the memory that it needs: this is a ceiling. 6144 keeps a
+ * margin of 2 GB over 4096, the lowest limit that passed a full build, and
+ * fits a build machine of 8 GB (issue 232, R184).
  */
-export const BUILD_HEAP_MB = 8192
+export const BUILD_HEAP_MB = 6144
 
 const HEAP_OPTION = /--max[-_]old[-_]space[-_]size\b/
 
