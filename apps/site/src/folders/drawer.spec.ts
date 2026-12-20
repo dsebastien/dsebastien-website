@@ -4,7 +4,7 @@ import { Window } from 'happy-dom'
 import { createDrawer, type DrawerWide } from './drawer.ts'
 import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
 import type { DrawerHandle } from './loader.ts'
-import { PIN_KEY, PIN_OFF, PIN_ON } from './pin.ts'
+import { PIN_KEY, PIN_OFF, PIN_ON, WIDTH_KEY } from './pin.ts'
 
 // The folder drawer (issue 211, slice 2): an overlay from the left, opened at
 // the folder of the current page, closed by Escape, the backdrop or a note;
@@ -579,6 +579,66 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
         wide.set(true)
         expect(dialog().open).toBe(true)
         expect(dialog().hasAttribute('data-pinned')).toBe(true)
+    })
+})
+
+describe('the handle that resizes the pinned drawer (issue 292)', () => {
+    function handle(): HTMLElement {
+        const found = dialog().querySelector<HTMLElement>('[role="separator"]')
+        if (found === null) throw new Error('no handle')
+        return found
+    }
+
+    test('shows on the right edge of a pinned drawer only, for the panel of the drawer', async () => {
+        const { drawer, wide } = made(wideQuery(true))
+        drawer.showPinned()
+        await settle()
+        expect(handle().hidden).toBe(false)
+        expect(handle().previousElementSibling?.classList.contains('folders-panel')).toBe(true)
+        const panel = dialog().querySelector('.folders-panel')
+        expect(panel?.id).not.toBe('')
+        expect(handle().getAttribute('aria-controls')).toBe(panel?.id ?? '')
+        // The overlay of a narrower screen has no handle.
+        wide.set(false)
+        drawer.open(control())
+        await settle()
+        expect(dialog().open).toBe(true)
+        expect(handle().hidden).toBe(true)
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        wide.set(true)
+        expect(handle().hidden).toBe(false)
+        pinButton().click()
+        expect(handle().hidden).toBe(true)
+    })
+
+    test('has no handle in the overlay of a phone, nor on the folders page', async () => {
+        const { drawer } = made(wideQuery(false), true)
+        drawer.open(control())
+        await settle()
+        expect(handle().hidden).toBe(true)
+        dialog().remove()
+        document.documentElement.setAttribute('data-folders-page', '')
+        const own = made(wideQuery(true))
+        own.drawer.open(control())
+        await settle()
+        expect(handle().hidden).toBe(true)
+    })
+
+    test('a window that resizes clamps the width that the handle shows', async () => {
+        let screen = 120
+        window.localStorage.setItem(WIDTH_KEY, '30')
+        const drawer = createDrawer(document, {
+            load,
+            wide: wideQuery(true),
+            measure: () => ({ screen: screen * 16, rem: 16 })
+        })
+        drawer.showPinned()
+        await settle()
+        expect(handle().getAttribute('aria-valuenow')).toBe('30')
+        screen = 108
+        window.dispatchEvent(new window.Event('resize'))
+        expect(handle().getAttribute('aria-valuenow')).toBe('22')
+        expect(handle().getAttribute('aria-valuemax')).toBe('22')
     })
 })
 

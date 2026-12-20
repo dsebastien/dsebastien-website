@@ -2,6 +2,7 @@ import { mountFolderTree, type FolderTreeHere } from './folder-view.ts'
 import type { DrawerHandle } from './loader.ts'
 import { isPlainClick, panelHistory, type PanelHistory } from '../sheet-mode.ts'
 import { PHONE_QUERY, PIN_KEY, PIN_OFF, PIN_ON, WIDE_QUERY } from './pin.ts'
+import { createResizeHandle, type ResizeMeasure } from './resize.ts'
 
 // The drawer of the folders (issue 211, slice 2, R147): the folder tree in
 // one native dialog that slides in from the left over the page, with the
@@ -22,7 +23,8 @@ import { PHONE_QUERY, PIN_KEY, PIN_OFF, PIN_ON, WIDE_QUERY } from './pin.ts'
 // On a wide screen the drawer has a Pin button: a pinned drawer stands beside the text on every
 // page, as a non-modal dialog. It is pinned by default (issue 255): an unpin keeps `PIN_OFF` on the
 // device, and a pin keeps `PIN_ON`. The page keeps its place from the first paint (`pin.ts`, the
-// style sheet), so nothing moves when the drawer shows.
+// style sheet), so nothing moves when the drawer shows. A pinned drawer has a handle on its right
+// edge that resizes it (issue 292, R186, `resize.ts`); the overlay has none.
 //
 // On a phone (below the small breakpoint) the overlay fills the screen (issue
 // 253, `drawer.css`), and Back closes it: its opening adds an entry to the
@@ -50,6 +52,8 @@ export interface DrawerOptions {
     readonly phone?: { readonly matches: boolean }
     /** Opens an address in place of the current entry of the history. */
     readonly replace?: (href: string) => void
+    /** Measures the screen for the handle of the pinned drawer (`resize.ts`). */
+    readonly measure?: () => ResizeMeasure
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -111,6 +115,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const dialog = element(document, 'dialog', 'folders-drawer')
     dialog.setAttribute('aria-label', 'Folders')
     const panel = element(document, 'div', 'folders-panel')
+    panel.id = 'folders-drawer-panel'
     const bar = element(document, 'div', 'folders-bar')
     const title = element(document, 'h2', 'folders-title', 'Folders')
     const reveal = element(document, 'button', 'button-quiet folders-reveal')
@@ -162,7 +167,13 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     // The filter stays above the rows, which scroll to the note of the page (review of issue 253).
     nav.append(ready, body, foot)
     panel.append(bar, nav)
-    dialog.append(panel)
+    const resizer = createResizeHandle(document, {
+        storage: stored,
+        ...(options.measure === undefined ? {} : { measure: options.measure })
+    })
+    resizer.element.setAttribute('aria-controls', panel.id)
+    resizer.element.hidden = true
+    dialog.append(panel, resizer.element)
 
     /** The folder list is loaded, or loading: a failed load is tried again at the next showing. */
     let mounted = false
@@ -240,6 +251,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const markPin = (): void => {
         const on = pinned()
         pin.setAttribute('aria-pressed', String(on))
+        // Only a pinned drawer can be resized: the overlay keeps its width.
+        resizer.element.hidden = !on
+        if (on) resizer.update()
     }
 
     /**
@@ -336,6 +350,11 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             tracked = false
             closeOverlay()
         }
+    })
+
+    // The width that shows follows the free space of the screen.
+    view?.addEventListener('resize', () => {
+        if (pinned()) resizer.update()
     })
 
     wide.addEventListener('change', () => {

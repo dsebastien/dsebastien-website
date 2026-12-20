@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { PIN_KEY, PIN_OFF } from '../src/folders/pin.ts'
+import { PIN_KEY, PIN_OFF, WIDTH_KEY } from '../src/folders/pin.ts'
 import { PAGES, openPage } from './pages.ts'
 
 // The drawer of the folders in real engines (issue 211, slice 2, R147): the
@@ -497,6 +497,102 @@ test.describe('the pinned drawer on a wide screen', () => {
         await expect(drawer).toHaveAttribute('open', '')
         await expect(drawer).not.toHaveAttribute('data-pinned')
         await expect(drawer.getByRole('button', { name: 'Pin' })).toBeHidden()
+    })
+
+    test('resizes with a drag of its handle: the text keeps its column, and the width stays for the next load with no shift (issue 292)', async ({
+        page
+    }) => {
+        // 112.5 rem: the drawer gets 8.5 rem of free space past 104 rem, so 26.5 rem at most.
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await openPage(page, 'long', 'dark')
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        const handle = page.getByRole('separator', { name: 'Resize the folders' })
+        await expect(handle).toBeVisible()
+        await expect(handle).toHaveAttribute('aria-valuenow', '18')
+        await expect(handle).toHaveAttribute('aria-valuemax', '26.5')
+        const text = page.locator('.note-text').first()
+        const box = await handle.boundingBox()
+        const x = (box?.x ?? 0) + (box?.width ?? 0) / 2
+        const y = (box?.y ?? 0) + 200
+        // The edge of the drawer is in the middle of the handle.
+        expect(Math.round(x)).toBe(288)
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + 32, y, { steps: 4 })
+        await page.mouse.move(x + 64, y, { steps: 4 })
+        await page.mouse.up()
+        await expect(handle).toHaveAttribute('aria-valuenow', '22')
+        expect((await drawer.boundingBox())?.width).toBe(352)
+        await expect(page.locator('body')).toHaveCSS('padding-left', '352px')
+        expect((await text.boundingBox())?.width).toBe(656)
+        expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBe('22')
+        // Past the free space it stops, and the page never scrolls sideways.
+        await page.mouse.move(x + 64, y)
+        await page.mouse.down()
+        await page.mouse.move(x + 400, y, { steps: 4 })
+        await page.mouse.up()
+        await expect(handle).toHaveAttribute('aria-valuenow', '26.5')
+        expect((await text.boundingBox())?.width).toBe(656)
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+            )
+        ).toBe(true)
+        // The next load keeps the width from the first paint: the text does not move.
+        await startShiftCount(page)
+        await page.goto(PAGES.long, { waitUntil: 'commit' })
+        await page.waitForSelector('[data-note-body]', { state: 'attached' })
+        await expect(page.locator('body')).toHaveCSS('padding-left', '424px')
+        const before = await text.boundingBox()
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        expect((await drawer.boundingBox())?.width).toBe(424)
+        expect((await text.boundingBox())?.x).toBe(before?.x)
+        const shifts = await shiftsOf(page)
+        expect(shifts.names.filter((name) => /folders|note-layout|^BODY\./u.test(name))).toEqual([])
+        // A double click gives the default width back.
+        await handle.dblclick()
+        await expect(handle).toHaveAttribute('aria-valuenow', '18')
+        await expect(page.locator('body')).toHaveCSS('padding-left', '288px')
+        expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBeNull()
+    })
+
+    test('resizes with the keyboard: the arrows by 1 rem, Home and End to the limits, Enter to the default (issue 292)', async ({
+        page
+    }) => {
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await openPage(page, 'short', 'dark')
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        const handle = page.getByRole('separator', { name: 'Resize the folders' })
+        await handle.focus()
+        await page.keyboard.press('ArrowRight')
+        await expect(handle).toHaveAttribute('aria-valuenow', '19')
+        expect((await drawer.boundingBox())?.width).toBe(304)
+        await page.keyboard.press('ArrowLeft')
+        await page.keyboard.press('ArrowLeft')
+        await expect(handle).toHaveAttribute('aria-valuenow', '17')
+        await page.keyboard.press('Home')
+        await expect(handle).toHaveAttribute('aria-valuenow', '14')
+        expect((await drawer.boundingBox())?.width).toBe(224)
+        await page.keyboard.press('End')
+        await expect(handle).toHaveAttribute('aria-valuenow', '26.5')
+        // A narrower window clamps the drawer to its free space: the text keeps its column.
+        await page.setViewportSize({ width: 1700, height: 900 })
+        await expect(handle).toHaveAttribute('aria-valuenow', '20.25')
+        expect((await drawer.boundingBox())?.width).toBe(324)
+        await page.keyboard.press('Enter')
+        await expect(handle).toHaveAttribute('aria-valuenow', '18')
+        expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBeNull()
+        await expect(handle).toBeFocused()
+    })
+
+    test('has no handle in the overlay of a screen that is not wide', async ({ page }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openPage(page, 'short', 'dark')
+        await page.locator('header [data-folders-link]').click()
+        await expect(page.locator(DRAWER)).toHaveAttribute('open', '')
+        await expect(page.getByRole('separator', { name: 'Resize the folders' })).toHaveCount(0)
     })
 
     test('reveals the current page in the pinned drawer: only the tree scrolls, the page stays (issue 261)', async ({

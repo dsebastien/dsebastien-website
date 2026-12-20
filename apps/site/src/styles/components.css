@@ -1335,24 +1335,39 @@
 /* The place of the pinned drawer of the folders (issue 211, slice 2). On a screen
    that is wide enough (`WIDE_QUERY` of `folders/pin.ts`: the text column and two
    rails of 18rem, with a drawer of 18rem beside them), the drawer is pinned by
-   default (issue 255): a page keeps 18rem free at its left from the first
-   paint, unless the reader unpinned it, as the head sets
+   default (issue 255): a page keeps the width of the drawer free at its left
+   from the first paint, unless the reader unpinned it, as the head sets
    `data-folders-pinned` before any style. A column with the colors of the
    drawer holds the place until its code has loaded, so nothing moves when it
    shows (CLS, R57). The wide rail counts the screen without the drawer. The
-   folders page has its own tree and reserves nothing. */
+   folders page has its own tree and reserves nothing.
+   The width (issue 292, R186): 18rem, or the width that the reader chose with
+   the handle of the drawer, which the head sets as `--folders-width` before
+   any style (`pinnedHeadScript`). It comes from the free space only: 14rem at
+   least, and at most 32rem and what the screen has past 104rem, so the text
+   column never shrinks and the rails get what is left. A stored width that
+   this screen cannot hold is clamped here. */
 @media (width >= 104rem) {
+    :root[data-folders-pinned]:not([data-folders-page]) {
+        --folders-drawer: clamp(
+            14rem,
+            var(--folders-width, 18rem),
+            min(32rem, 18rem + (100vw - 104rem))
+        );
+    }
+
     :root[data-folders-pinned]:not([data-folders-page]) body {
-        padding-left: 18rem;
+        padding-left: var(--folders-drawer);
     }
 
     :root[data-folders-pinned]:not([data-folders-page]) body::before {
         content: '';
-        @apply fixed inset-y-0 left-0 w-72 border-r border-border bg-surface;
+        @apply fixed inset-y-0 left-0 border-r border-border bg-surface;
+        width: var(--folders-drawer);
     }
 
     :root[data-folders-pinned]:not([data-folders-page]):not([data-reader]) .note-layout {
-        --rail: clamp(18rem, 18rem + (100vw - 108rem) * 0.4, 30rem);
+        --rail: clamp(18rem, 18rem + (100vw - var(--folders-drawer) - 90rem) * 0.4, 30rem);
     }
 }
 

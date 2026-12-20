@@ -34,8 +34,31 @@ html.folders-open {
     }
 }
 
+/* The pinned drawer has the width of the place that the page keeps for it
+   (`--folders-drawer` of `components.css`, issue 292, R186). */
 .folders-drawer[data-pinned] {
-    @apply fixed top-0 left-0 z-30 w-72;
+    @apply fixed top-0 left-0 z-30;
+    width: var(--folders-drawer, 18rem);
+}
+
+/* The handle that resizes the pinned drawer (issue 292, `resize.ts`): a strip
+   across its right edge, wider than the line it shows; 44 px for a finger
+   (R95). It shows the line of the edge on a hover, a focus and a drag. */
+.folders-resize {
+    @apply absolute inset-y-0 -right-1.5 w-3 cursor-col-resize touch-none select-none;
+    @apply any-pointer-coarse:-right-5.5 any-pointer-coarse:w-11;
+}
+
+.folders-resize::after {
+    content: '';
+    @apply absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-transparent;
+    @apply motion-safe:transition-colors;
+}
+
+.folders-resize:hover::after,
+.folders-resize:focus-visible::after,
+.folders-resize[data-dragging]::after {
+    @apply bg-border-strong;
 }
 
 .folders-drawer[data-pinned] .folders-panel {
