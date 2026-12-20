@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# The trial of Workers Builds for full deploys (issue 290). This is the deploy
+# command of the build of the preview Worker at Cloudflare: it clones the
+# content store, then runs the deploy of the preview target. It runs only in
+# Workers Builds, and never for the production host.
+#
+# Build variables: NOTES_TARGET (the JSON of the target file),
+# CONTENT_STORE_REPO (owner/name), NODE_OPTIONS (the heap limit).
+# Build secrets: CONTENT_STORE_TOKEN (read-only, the content store only) and
+# VAULT_PUBLISH_SEAL_KEY. No value is printed.
+set -euo pipefail
+
+stamp() {
+    printf '[trial %(%H:%M:%S)T +%ss] %s\n' -1 "${SECONDS}" "$1"
+}
+
+[[ "${WORKERS_CI:-}" == "1" ]] || { echo 'this script runs only in Workers Builds'; exit 1; }
+for name in NOTES_TARGET CONTENT_STORE_REPO CONTENT_STORE_TOKEN VAULT_PUBLISH_SEAL_KEY; do
+    [[ -n "${!name:-}" ]] || { echo "${name} is not set"; exit 1; }
+done
+node -e 'process.exit(JSON.parse(process.env.NOTES_TARGET).noindex === true ? 0 : 1)' \
+    || { echo 'the target is not a noindex host: the trial is for the preview host only'; exit 1; }
+
+stamp "token of the build: $([[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] && echo set || echo 'not set')"
+stamp "cpus $(nproc), memory $(awk '/MemTotal/ { print int($2 / 1024) " MB" }' /proc/meminfo), free disk $(df -h . | awk 'NR == 2 { print $4 }')"
+
+work="$(mktemp -d)"
+printf '%s' "${NOTES_TARGET}" > "${work}/target.json"
+mkdir "${work}/attachments"
+
+# The peak memory of the build: the cgroup when it tells, else the machine.
+peak_file="${work}/peak"
+(
+    peak=0
+    while true; do
+        if [[ -r /sys/fs/cgroup/memory.current ]]; then
+            used=$(( $(cat /sys/fs/cgroup/memory.current) / 1048576 ))
+        else
+            used=$(awk '/MemTotal/ { t = $2 } /MemAvailable/ { a = $2 } END { print int((t - a) / 1024) }' /proc/meminfo)
+        fi
+        (( used > peak )) && peak=${used} && echo "${peak}" > "${peak_file}"
+        sleep 2
+    done
+) &
+sampler=$!
+trap 'kill "${sampler}" 2> /dev/null || true' EXIT
+
+stamp 'clone of the content store'
+auth="Authorization: Basic $(printf 'x-access-token:%s' "${CONTENT_STORE_TOKEN}" | base64 -w 0)"
+git -c "http.https://github.com/.extraHeader=${auth}" clone --quiet \
+    "https://github.com/${CONTENT_STORE_REPO}.git" "${work}/store"
+# The deploy fetches the copy again: the header stays in the config of the copy.
+git -C "${work}/store" config "http.https://github.com/.extraHeader" "${auth}"
+unset auth CONTENT_STORE_TOKEN
+stamp "content revision $(git -C "${work}/store" rev-parse --short HEAD)"
+
+stamp 'install'
+bun install --frozen-lockfile
+
+stamp 'deploy'
+status=0
+bun run deploy --target "${work}/target.json" --content-store "${work}/store" \
+    --attachments "${work}/attachments" 2>&1 \
+    | while IFS= read -r line; do printf '%(%H:%M:%S)T %s\n' -1 "${line}"; done \
+    || status=$?
+
+stamp "end of the deploy, status ${status}"
+if [[ -r /sys/fs/cgroup/memory.peak ]]; then
+    stamp "peak memory of the cgroup: $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MB"
+fi
+stamp "peak memory sampled: $(cat "${peak_file}" 2> /dev/null || echo '?') MB"
+# The upload step of wrangler, from its debug log (issue 232).
+for log in "${HOME}"/.config/.wrangler/logs/*.log "${XDG_CONFIG_HOME:-/nonexistent}"/.wrangler/logs/*.log; do
+    [[ -r "${log}" ]] || continue
+    grep -E -m 20 'new or modified|Uploaded|Success|Deployed|Current Version' "${log}" || true
+done
+exit "${status}"
