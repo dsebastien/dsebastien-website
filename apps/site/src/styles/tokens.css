@@ -121,7 +121,7 @@
 
 :root {
     /* Trial of issue 290 only: one unused value, so that every page changes. Never merged. */
-    --trial-290: 1;
+    --trial-290: 2;
     /* Paragraphs: left-aligned, no hyphenation (DES-06). */
     --paragraph-align: left;
     --paragraph-hyphens: manual;
