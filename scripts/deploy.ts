@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { MAP_HEAD_FILE, mapHeadFrom, SITE_ORIGIN } from '@dsebastien-website/resolver'
@@ -268,7 +268,10 @@ async function underLock<T>(
     })
     try {
         // A failed claim, or a storage that cannot be reached, stops the run.
-        const claim = shared === undefined ? undefined : await takeSharedLockFor(shared)
+        const claim =
+            shared === undefined
+                ? undefined
+                : await takeSharedLockFor(shared, join(dirname(file), 'claim'))
         try {
             return await task(lock.warning)
         } finally {

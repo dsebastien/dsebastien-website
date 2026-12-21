@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
 import { imageKeyOf, variantKey } from '@dsebastien-website/resolver'
-import { STALE_AFTER_MS } from './deploy-lock.ts'
 import {
     CLAIM_PREFIX,
     CLOUD_EXPIRES_AFTER_MS,
+    MACHINE_EXPIRES_AFTER_MS,
+    type ClaimRecord,
     claimKeyOf,
     isClaimName,
     placeOf,
@@ -80,14 +81,20 @@ function fakeStorage(names: string[] = []): {
 function options(
     storage: ClaimStorage,
     id: string,
-    extra: { place?: 'machine' | 'cloud'; now?: Date; warnings?: string[] } = {}
+    extra: {
+        place?: 'machine' | 'cloud'
+        now?: Date
+        warnings?: string[]
+        record?: ClaimRecord
+    } = {}
 ): Parameters<typeof takeSharedLock>[0] {
     return {
         storage,
         place: extra.place ?? 'machine',
         now: () => extra.now ?? NOW,
         id: () => id,
-        warn: (text) => extra.warnings?.push(text)
+        warn: (text) => extra.warnings?.push(text),
+        ...(extra.record === undefined ? {} : { record: extra.record })
     }
 }
 
@@ -122,6 +129,23 @@ describe('the claim key', () => {
     })
 })
 
+/** A fake record: the key of the claim of this clone. */
+function fakeRecord(key?: string): ClaimRecord & { key: string | undefined } {
+    const record: ClaimRecord & { key: string | undefined } = {
+        key,
+        read: () => Promise.resolve(record.key),
+        write: (value) => {
+            record.key = value
+            return Promise.resolve()
+        },
+        clear: () => {
+            record.key = undefined
+            return Promise.resolve()
+        }
+    }
+    return record
+}
+
 describe('takeSharedLock', () => {
     test('a free lock is taken and released', async () => {
         const fake = fakeStorage()
@@ -155,7 +179,7 @@ describe('takeSharedLock', () => {
         expect(fake.names.size).toBe(0)
     })
 
-    test('a cloud claim expires after 25 minutes and a machine claim after the stale age', async () => {
+    test('a cloud claim expires after 25 minutes and a machine claim after 3 hours', async () => {
         const cloud = fakeStorage()
         await takeSharedLock(options(cloud.storage, 'a', { place: 'cloud' }))
         const at = (ms: number): Date => new Date(NOW.getTime() + ms)
@@ -166,10 +190,10 @@ describe('takeSharedLock', () => {
         const machine = fakeStorage()
         await takeSharedLock(options(machine.storage, 'a'))
         await rejectionOf(
-            takeSharedLock(options(machine.storage, 'b', { now: at(STALE_AFTER_MS - 1) }))
+            takeSharedLock(options(machine.storage, 'b', { now: at(MACHINE_EXPIRES_AFTER_MS - 1) }))
         )
         const lock = await takeSharedLock(
-            options(machine.storage, 'c', { now: at(STALE_AFTER_MS + 1) })
+            options(machine.storage, 'c', { now: at(MACHINE_EXPIRES_AFTER_MS + 1) })
         )
         await lock.release()
     })
@@ -215,5 +239,48 @@ describe('takeSharedLock', () => {
         const lock = await takeSharedLock(options(fake.storage, 'one'))
         await lock.release()
         expect([...fake.names]).toEqual([`${CLAIM_PREFIX}readme`])
+    })
+
+    test('a machine claim lasts 3 hours and a cloud claim 25 minutes', () => {
+        expect(MACHINE_EXPIRES_AFTER_MS).toBe(3 * 60 * 60_000)
+        expect(CLOUD_EXPIRES_AFTER_MS).toBe(25 * 60_000)
+    })
+
+    test('records the claim of the run, and forgets it at the release', async () => {
+        const fake = fakeStorage()
+        const record = fakeRecord()
+        const lock = await takeSharedLock(options(fake.storage, 'one', { record }))
+        expect(record.key).toBe([...fake.names][0])
+        await lock.release()
+        expect(record.key).toBeUndefined()
+    })
+
+    test('a live claim with the recorded key is the leftover of a dead run of this clone: deleted, with a warning', async () => {
+        const fake = fakeStorage()
+        const record = fakeRecord()
+        // The run that dies: it takes the claim and never releases it.
+        await takeSharedLock(options(fake.storage, 'dead', { record }))
+        const warnings: string[] = []
+        const lock = await takeSharedLock(options(fake.storage, 'next', { record, warnings }))
+        expect([...fake.names]).toHaveLength(1)
+        expect([...fake.names][0]).toContain('-machine-next')
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]).toContain('stopped')
+        expect(record.key).toBe([...fake.names][0])
+        await lock.release()
+        expect(fake.names.size).toBe(0)
+    })
+
+    test('a live claim that is not the recorded one still stops the run', async () => {
+        const fake = fakeStorage()
+        // A claim of another place, and a record of a claim that is gone.
+        await takeSharedLock(options(fake.storage, 'other', { place: 'cloud' }))
+        const record = fakeRecord(`${CLAIM_PREFIX}1-2-machine-gone`)
+        const message = await rejectionOf(takeSharedLock(options(fake.storage, 'next', { record })))
+        expect(message).toContain('another deployment of this target runs')
+        expect(fake.names.size).toBe(1)
+        expect([...fake.names][0]).toContain('-cloud-other')
+        // The refused run took its own claim back and kept no record of it.
+        expect(record.key).toBeUndefined()
     })
 })

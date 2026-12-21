@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { STALE_AFTER_MS } from './deploy-lock.ts'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { r2Claims } from './r2.ts'
 
 // One deployment at a time per target across places (issue 290, point 1,
@@ -29,6 +30,44 @@ export const CLAIM_PREFIX = '-/deploy-claims/'
 
 /** The age after which the claim of a build at Cloudflare is the claim of a run that stopped: the limit of a build is 20 minutes. */
 export const CLOUD_EXPIRES_AFTER_MS = 25 * 60_000
+
+/**
+ * The expiry of the claim of a machine run: 3 hours. The longest real deploy
+ * measured took 74 minutes (a first upload of every attachment), and a claim
+ * is not renewed, so its expiry must cover a whole run. A run of another
+ * machine that died blocks the target for 3 hours at most; a run of this
+ * clone that died is found by its record (see {@link ClaimRecord}) at once.
+ */
+export const MACHINE_EXPIRES_AFTER_MS = 3 * 60 * 60_000
+
+/**
+ * The key of the claim that this clone took, kept in a file next to its file
+ * lock. A run holds the file lock when it takes a claim, so a claim with the
+ * recorded key is the leftover of an earlier run of this clone that died.
+ */
+export interface ClaimRecord {
+    read(): Promise<string | undefined>
+    write(key: string): Promise<void>
+    clear(): Promise<void>
+}
+
+/** The record in a file. */
+export function fileRecord(file: string): ClaimRecord {
+    return {
+        async read() {
+            const text = await readFile(file, 'utf8').catch(() => undefined)
+            const key = text?.trim()
+            return key === undefined || key === '' ? undefined : key
+        },
+        async write(key) {
+            await mkdir(dirname(file), { recursive: true })
+            await writeFile(file, `${key}\n`)
+        },
+        async clear() {
+            await rm(file, { force: true })
+        }
+    }
+}
 
 /** Where a deployment runs. */
 export type Place = 'machine' | 'cloud'
@@ -92,8 +131,10 @@ export interface SharedLockOptions {
     readonly now: () => Date
     /** A new id for the claim of this run: letters and digits, a random one by default. */
     readonly id?: () => string
-    /** Where a warning goes (a release that failed). */
+    /** Where a warning goes (a release that failed, a leftover claim that was deleted). */
     readonly warn: (text: string) => void
+    /** The record of the claim of this clone. Only a caller that holds the file lock gives one. */
+    readonly record?: ClaimRecord
 }
 
 /** The shared lock that this run holds. */
@@ -130,14 +171,18 @@ export async function takeSharedLock(options: SharedLockOptions): Promise<Shared
     const now = options.now().getTime()
     const own: Claim = {
         startedAt: now,
-        expiresAt: now + (options.place === 'cloud' ? CLOUD_EXPIRES_AFTER_MS : STALE_AFTER_MS),
+        expiresAt:
+            now + (options.place === 'cloud' ? CLOUD_EXPIRES_AFTER_MS : MACHINE_EXPIRES_AFTER_MS),
         place: options.place,
         id: (options.id ?? (() => randomUUID().replaceAll('-', '')))()
     }
     const key = claimKeyOf(own)
+    // The claim that an earlier run of this clone left, when that run died.
+    const leftover = await options.record?.read().catch(() => undefined)
     const takeBack = async (): Promise<void> => {
         try {
             await storage.remove(key)
+            await options.record?.clear()
         } catch (error) {
             options.warn(
                 `the claim of this run could not be deleted (${error instanceof Error ? error.message : String(error)}): it expires by itself`
@@ -150,6 +195,13 @@ export async function takeSharedLock(options: SharedLockOptions): Promise<Shared
         // The write may have reached the storage before it failed.
         await takeBack()
         throw unreachable(error, options)
+    }
+    try {
+        await options.record?.write(key)
+    } catch (error) {
+        options.warn(
+            `the record of the claim could not be written (${error instanceof Error ? error.message : String(error)}): a run that dies leaves its claim until it expires`
+        )
     }
     let names: string[]
     try {
@@ -174,6 +226,21 @@ export async function takeSharedLock(options: SharedLockOptions): Promise<Shared
             }
             continue
         }
+        if (name === leftover) {
+            // The file lock is held by this run, so the run of that claim is dead.
+            try {
+                await storage.remove(name)
+                options.warn(
+                    `took over the claim of a deployment of this clone that stopped (since ${new Date(other.startedAt).toISOString().slice(0, 19)}Z)`
+                )
+            } catch (error) {
+                options.warn(
+                    `the claim of a deployment of this clone that stopped could not be deleted (${error instanceof Error ? error.message : String(error)})`
+                )
+                live ??= other
+            }
+            continue
+        }
         live ??= other
     }
     if (live !== undefined) {
@@ -184,6 +251,7 @@ export async function takeSharedLock(options: SharedLockOptions): Promise<Shared
         async release() {
             try {
                 await storage.remove(key)
+                await options.record?.clear()
             } catch (error) {
                 options.warn(
                     `the claim of this run could not be deleted (${error instanceof Error ? error.message : String(error)}): it expires after its time`
@@ -207,6 +275,8 @@ export interface SharedLockAccess {
  */
 export function takeSharedLockFor(
     access: SharedLockAccess,
+    /** The file next to the file lock where the key of the claim is recorded. */
+    recordFile: string,
     environment: Record<string, string | undefined> = process.env
 ): Promise<SharedLock> {
     return takeSharedLock({
@@ -215,6 +285,7 @@ export function takeSharedLockFor(
         now: () => new Date(),
         warn: (text) => {
             console.warn(text)
-        }
+        },
+        record: fileRecord(recordFile)
     })
 }

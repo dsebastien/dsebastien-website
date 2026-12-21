@@ -64,11 +64,10 @@ async function main(): Promise<void> {
         const claim =
             token === undefined
                 ? undefined
-                : await takeSharedLockFor({
-                      accountId: target.accountId,
-                      bucket: target.bucket,
-                      token
-                  })
+                : await takeSharedLockFor(
+                      { accountId: target.accountId, bucket: target.bucket, token },
+                      join(ROOT, '.cache', 'deploy', target.worker, 'claim')
+                  )
         try {
             await revert(target, store)
         } finally {

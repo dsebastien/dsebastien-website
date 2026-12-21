@@ -69,11 +69,10 @@ async function main(): Promise<number> {
     // The shared lock after the file lock (issue 290, R191); a refusal lets go of the file lock.
     let claim: SharedLock
     try {
-        claim = await takeSharedLockFor({
-            accountId: target.accountId,
-            bucket: target.bucket,
-            token
-        })
+        claim = await takeSharedLockFor(
+            { accountId: target.accountId, bucket: target.bucket, token },
+            join(ROOT, '.cache', 'deploy', target.worker, 'claim')
+        )
     } catch (error) {
         await lock.release()
         throw error
