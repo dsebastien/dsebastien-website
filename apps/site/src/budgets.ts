@@ -429,10 +429,12 @@ export interface TimeBudget {
 export const TIME_BUDGET = {
     mobile: { lcp: 1_200, tbt: 100, cls: 0.02 },
     /**
-     * A media note: its cover is the largest paint. 2.0 s (R57), with the
-     * variants of the cover in WebP (PERF-25, issue 87, R92; 2.2 s before, R58).
+     * A media note: its cover is the largest paint. 2.2 s (R190): with the
+     * variants of the cover in WebP (PERF-25, R92) its LCP takes only two
+     * values, about 1.95 s or 2.10 s, by chance of the simulation, so 2.0 s
+     * failed one run in two with no change of the site.
      */
-    mobileMedia: { lcp: 2_000, tbt: 100, cls: 0.02 },
+    mobileMedia: { lcp: 2_200, tbt: 100, cls: 0.02 },
     /**
      * A note with music blocks: the drawing of a chord chart in the library
      * blocks the main thread for 38 to 121 ms from one run to the next. 150 ms
