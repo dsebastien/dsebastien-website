@@ -18,6 +18,7 @@ import {
     type SearchProfile
 } from '../apps/site/src/budgets.ts'
 import { createSearch } from '../apps/site/src/search/engine.ts'
+import { capFragments } from '../apps/site/src/search/fragment-cap.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
 import { createSession, type SearchView } from '../apps/site/src/search/session.ts'
 import { noindexFileOf, titleFilesOf } from '../apps/site/src/search/title-files.ts'
@@ -56,8 +57,10 @@ interface TitleKeys {
 // `search-profile.ts`), titles of invented words with about its parts, and
 // its noindex list, which the random note reads from a file of its own that
 // no search loads. The full text indexes each note as the part of a note page
-// that the build marks (`pageOf()`), and the output gives the profile of
-// what it indexed next to the live one. With a vault
+// that the build marks (`pageOf()`), then cuts the long fragments as the
+// build does (`capFragments()`, R189), and the output gives the profile of
+// what it indexed next to the live one, the share of cut fragments and the
+// time of the cut. With a vault
 // (the export of the published notes of the author, `.cache/published/vault`)
 // the titles are the ones of its notes. The script prints numbers only, never
 // a word or a name of a note, so its numbers can stay out of this repository.
@@ -308,6 +311,10 @@ async function main(): Promise<void> {
     }
     await index.writeFiles({ outputPath: join(output, 'pagefind') })
     await pagefind.close()
+    // The cut of the long fragments, as the build does it (R189).
+    const capStart = performance.now()
+    const cap = await capFragments(join(output, 'pagefind'))
+    const capMs = Math.round(performance.now() - capStart)
     const profile = await searchProfileOf(join(output, 'pagefind'))
 
     // The files of the title index, as the build writes them.
@@ -376,6 +383,9 @@ async function main(): Promise<void> {
                 typingSessionWorst: Math.max(...sessions),
                 typingSessionsAboveBudget: sessions.filter((bytes) => bytes > FIRST_SEARCH_BROTLI)
                     .length,
+                fragments: cap.fragments,
+                cutFragments: cap.capped,
+                cutMs: capMs,
                 // What the measure read, next to the live site (`LIVE_SEARCH_PROFILE`).
                 fullText: weightOf(profile),
                 liveFullText: weightOf(LIVE_SEARCH_PROFILE)

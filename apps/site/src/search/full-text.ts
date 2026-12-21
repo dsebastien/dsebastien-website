@@ -23,6 +23,34 @@ function isPagefind(value: unknown): value is PagefindModule {
     )
 }
 
+/** The words of an excerpt of Pagefind (its default length). */
+const EXCERPT_WORDS = 30
+
+/**
+ * The excerpt of a result. The fragment of a long note holds the start of its
+ * text only (issue 275, R189), and Pagefind would show the end of that text
+ * for a word past it: when a word is past the text, the excerpt shows the
+ * first word found in the text, else the start of the note.
+ */
+function excerptOf(data: Record<string, unknown>, excerpt: string): string {
+    const text = data['raw_content']
+    const locations = data['locations']
+    if (typeof text !== 'string' || !Array.isArray(locations)) return excerpt
+    const spaced = !text.includes('\u200B')
+    const words = spaced ? text.split(/[^\S\uFEFF]+/u) : text.split('\u200B')
+    const found = locations.filter(
+        (place): place is number => typeof place === 'number' && place < words.length
+    )
+    if (found.length === locations.length) return excerpt
+    const first = found.length === 0 ? 0 : Math.min(...found) - EXCERPT_WORDS / 2
+    const start = Math.max(0, Math.min(first, words.length - EXCERPT_WORDS))
+    for (const place of found) words[place] = `<mark>${words[place] ?? ''}</mark>`
+    return words
+        .slice(start, start + EXCERPT_WORDS)
+        .join(spaced ? ' ' : '')
+        .trim()
+}
+
 /** A result of Pagefind as a hit of the search; `undefined` when it lacks a part. */
 function hitOf(data: unknown): FullTextHit | undefined {
     if (!isRecord(data) || typeof data['url'] !== 'string' || typeof data['excerpt'] !== 'string') {
@@ -35,7 +63,7 @@ function hitOf(data: unknown): FullTextHit | undefined {
         path: data['url'],
         title,
         ...(type === undefined ? {} : { type }),
-        excerpt: excerptParts(data['excerpt'])
+        excerpt: excerptParts(excerptOf(data, data['excerpt']))
     }
 }
 

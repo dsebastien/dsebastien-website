@@ -5,6 +5,7 @@ import { pageFileOf, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
 import * as pagefind from 'pagefind'
 import { eachInPool } from '../../../plugin/src/publishing/pool.ts'
+import { capFragments } from './fragment-cap.ts'
 import { FULL_TEXT_BASE } from './paths.ts'
 
 // The full-text index of the search (SRCH-01, decision R63), written after
@@ -15,7 +16,8 @@ import { FULL_TEXT_BASE } from './paths.ts'
 // and the footer) and the label of its note type (`data-pagefind-meta="type"`);
 // the page of a canvas marks its title and the list of its cards, not the
 // board (D18). Each page is indexed under its canonical path. One index for
-// all languages (spec v1 9.6.2).
+// all languages (spec v1 9.6.2). The fragment of a long page keeps the start
+// of its text only (`fragment-cap.ts`, issue 275, R189).
 
 /** The folder of the full-text index in the output of the build. */
 const FULL_TEXT_FOLDER = FULL_TEXT_BASE.slice(1, -1)
@@ -77,6 +79,7 @@ export async function writeFullTextIndex(output: string): Promise<number> {
         for (const file of await readdir(folder)) {
             if (UNUSED.test(file)) await rm(join(folder, file))
         }
+        await capFragments(folder)
         return pages.length
     } finally {
         await pagefind.close()
