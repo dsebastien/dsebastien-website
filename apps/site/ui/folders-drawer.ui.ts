@@ -44,6 +44,15 @@ async function startShiftCount(page: Page): Promise<void> {
     })
 }
 
+/** True when the point of the page is on the handle that resizes the pinned drawer. */
+async function handleAt(page: Page, x: number, y: number): Promise<boolean> {
+    return page.evaluate(
+        ([left, top]) =>
+            document.elementFromPoint(left ?? 0, top ?? 0)?.closest('[role="separator"]') != null,
+        [x, y]
+    )
+}
+
 async function shiftsOf(page: Page): Promise<{ value: number; names: string[] }> {
     return page.evaluate(() => Reflect.get(window, 'shifts') as { value: number; names: string[] })
 }
@@ -515,8 +524,9 @@ test.describe('the pinned drawer on a wide screen', () => {
         const box = await handle.boundingBox()
         const x = (box?.x ?? 0) + (box?.width ?? 0) / 2
         const y = (box?.y ?? 0) + 200
-        // The edge of the drawer is in the middle of the handle.
-        expect(Math.round(x)).toBe(288)
+        // The handle starts at the edge of the drawer, outside it: the rows keep their clicks.
+        expect(Math.round(box?.x ?? 0)).toBe(288)
+        expect(await handleAt(page, 284, y)).toBe(false)
         await page.mouse.move(x, y)
         await page.mouse.down()
         await page.mouse.move(x + 32, y, { steps: 4 })
@@ -585,6 +595,42 @@ test.describe('the pinned drawer on a wide screen', () => {
         await expect(handle).toHaveAttribute('aria-valuenow', '18')
         expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBeNull()
         await expect(handle).toBeFocused()
+    })
+
+    test('keeps the rows and the scroll bar of the tree free, also with a touch screen: the handle lies outside the drawer (issue 292)', async ({
+        browser,
+        baseURL
+    }) => {
+        for (const hasTouch of [false, true]) {
+            const context = await browser.newContext({
+                hasTouch,
+                viewport: { width: 1888, height: 900 },
+                ...(baseURL === undefined ? {} : { baseURL })
+            })
+            try {
+                const page = await context.newPage()
+                await page.goto(PAGES.short)
+                await expect(page.locator(DRAWER)).toHaveAttribute('data-pinned', '')
+                const handle = page.getByRole('separator', { name: 'Resize the folders' })
+                await expect(handle).toBeVisible()
+                const box = await handle.boundingBox()
+                const edge = (await page.locator(DRAWER).boundingBox())?.width ?? 0
+                expect(Math.round(box?.x ?? 0)).toBe(Math.round(edge))
+                const coarse = await page.evaluate(
+                    () => matchMedia('(any-pointer: coarse)').matches
+                )
+                // 24 px for a finger: the room between the drawer and the page (R186).
+                expect(box?.width).toBe(coarse ? 24 : 8)
+                for (const inside of [2, 10, 20]) {
+                    expect(await handleAt(page, edge - inside, 300), `${String(inside)} px`).toBe(
+                        false
+                    )
+                }
+                expect(await handleAt(page, edge + 4, 300)).toBe(true)
+            } finally {
+                await context.close()
+            }
+        }
     })
 
     test('has no handle in the overlay of a screen that is not wide', async ({ page }) => {

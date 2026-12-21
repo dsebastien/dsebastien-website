@@ -33,16 +33,17 @@ export const WIDE_QUERY = `(width >= ${String(WIDE_WIDTH)}rem)`
  * The key of the width of the pinned drawer that the reader chose: a whole number of rem
  * (issue 292, R186).
  */
-export const WIDTH_KEY = 'folders-width'
+export const WIDTH_KEY = 'folders-size'
 
 /**
- * The attribute of the page that holds the chosen width (`WIDTH_KEY`), as the head copies it
- * before the first paint. The style sheet has one rule for each whole rem from `WIDTH_MIN` to
- * `WIDTH_MAX` that turns it into a length (`--folders-width` of `components.css`), and clamps
- * that to the free space of the screen (`--folders-drawer`). A value with no rule keeps the
- * default.
+ * The attribute of a page whose drawer is pinned. The head gives it the stored width as its value
+ * (`WIDTH_KEY`), before the first paint: the style sheet has one rule for each whole rem from
+ * `WIDTH_MIN` to `WIDTH_MAX` that turns it into a length (`--folders-width` of
+ * `components.css`), and clamps that to the free space of the screen (`--folders-drawer`). Any
+ * other value (the text `null` of no stored width, the empty value of a pin) keeps the default.
+ * Everything else reads its presence only.
  */
-export const WIDTH_ATTRIBUTE = 'data-folders-width'
+export const PIN_ATTRIBUTE = 'data-folders-pinned'
 
 /** The width of the pinned drawer that no reader chose, in rem. */
 export const WIDTH_DEFAULT = 18
@@ -66,10 +67,10 @@ export const PHONE_QUERY = '(width < 40rem)'
  * The script of the head: shows the pin before the first paint, as the mode and the theme. It
  * marks the page unless the reader unpinned the drawer, at every width. The style sheet reserves
  * the place only on a wide screen, and the loader shows the drawer only there. A storage that
- * cannot be read pins nothing, as an unpin could not be kept. A page that it pins also gets the
- * stored width as it is (`WIDTH_ATTRIBUTE`, issue 292): the style sheet reads only the widths
- * that a reader can choose, so any other text, and no stored width, keeps the default. It is one
- * expression, so it declares no global name, and it reads the storage as the pin does, so it
- * costs the HTML of every page almost nothing (the budget of `/-/recent`, R149).
+ * cannot be read pins nothing, as an unpin could not be kept. The mark holds the stored width as
+ * it is (`PIN_ATTRIBUTE`, issue 292): the style sheet reads only the widths that a reader can
+ * choose, so no stored width (`null`) and any other text keep the default. It is one expression,
+ * so it declares no global name. It reads the storage as the pin does and writes the same
+ * attribute, so it costs the HTML of every page almost nothing (the budget of `/-/recent`, R149).
  */
-export const pinnedHeadScript = `try{localStorage.getItem(${JSON.stringify(PIN_KEY)})!==${JSON.stringify(PIN_OFF)}&&(document.documentElement.dataset.foldersPinned='',document.documentElement.dataset.foldersWidth=localStorage.getItem(${JSON.stringify(WIDTH_KEY)}))}catch{}`
+export const pinnedHeadScript = `try{localStorage.getItem(${JSON.stringify(PIN_KEY)})!==${JSON.stringify(PIN_OFF)}&&(document.documentElement.dataset.foldersPinned=localStorage.getItem(${JSON.stringify(WIDTH_KEY)}))}catch{}`

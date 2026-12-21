@@ -7,6 +7,7 @@ import { Window } from 'happy-dom'
 import { modeScript } from '../mode.ts'
 import { FOLDERS_LIST } from './drawer.ts'
 import {
+    PIN_ATTRIBUTE,
     PIN_KEY,
     PIN_OFF,
     PIN_ON,
@@ -15,7 +16,6 @@ import {
     WIDTH_DEFAULT,
     WIDTH_KEY,
     WIDTH_MAX,
-    WIDTH_ATTRIBUTE,
     WIDTH_MIN
 } from './pin.ts'
 
@@ -93,20 +93,19 @@ describe('the pin of the drawer from the first paint (issue 211, slice 2)', () =
 
     test('the head gives a pinned page the width that the reader chose (issue 292)', () => {
         const page = run(pinnedHeadScript, { [WIDTH_KEY]: '24' })
-        expect(page.documentElement.getAttribute(WIDTH_ATTRIBUTE)).toBe('24')
+        expect(page.documentElement.getAttribute(PIN_ATTRIBUTE)).toBe('24')
         expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
         // The width counts for a pinned drawer only: an unpin keeps it for the next pin.
         const unpinned = run(pinnedHeadScript, { [PIN_KEY]: PIN_OFF, [WIDTH_KEY]: '20' })
         expect(unpinned.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
-        expect(unpinned.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
         const denied = run(pinnedHeadScript, 'broken')
-        expect(denied.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
+        expect(denied.documentElement.hasAttribute(PIN_ATTRIBUTE)).toBe(false)
     })
 
     test('the style sheet turns each width that a reader can choose into a length, and no other value (issue 292)', () => {
         const rules = [
             ...COMPONENTS.matchAll(
-                /:root\[data-folders-width='([^']*)'\] \{\s*--folders-width: ([^;]*);\s*\}/gu
+                /:root\[data-folders-pinned='([^']*)'\] \{\s*--folders-width: ([^;]*);\s*\}/gu
             )
         ]
         const widths = Array.from({ length: WIDTH_MAX - WIDTH_MIN + 1 }, (_, at) =>
@@ -122,7 +121,7 @@ describe('the pin of the drawer from the first paint (issue 211, slice 2)', () =
             [{ [WIDTH_KEY]: 'wide' }, 'wide']
         ] as const) {
             const page = run(pinnedHeadScript, storage)
-            expect(page.documentElement.getAttribute(WIDTH_ATTRIBUTE)).toBe(text)
+            expect(page.documentElement.getAttribute(PIN_ATTRIBUTE)).toBe(text)
             expect(widths).not.toContain(text)
             expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
         }

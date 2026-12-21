@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { Window } from 'happy-dom'
-import { WIDTH_ATTRIBUTE, WIDTH_DEFAULT, WIDTH_KEY, WIDTH_MAX, WIDTH_MIN } from './pin.ts'
+import { PIN_ATTRIBUTE, WIDTH_DEFAULT, WIDTH_KEY, WIDTH_MAX, WIDTH_MIN } from './pin.ts'
 import { createResizeHandle, widthLimits, type ResizeHandle } from './resize.ts'
 
 // The handle that resizes the pinned drawer of the folders (issue 292, R186): a window splitter on
@@ -35,6 +35,9 @@ afterEach(async () => {
 })
 
 function made(): ResizeHandle {
+    if (!document.documentElement.hasAttribute(PIN_ATTRIBUTE)) {
+        document.documentElement.setAttribute(PIN_ATTRIBUTE, '')
+    }
     const handle = createResizeHandle(document, {
         storage: () => storage,
         measure: () => ({ screen: screen * REM, rem: REM })
@@ -44,9 +47,9 @@ function made(): ResizeHandle {
     return handle
 }
 
-/** The width that the page gives the drawer, as the head sets it; '' for the default. */
+/** The width that the pinned page gives the drawer, as the head sets it; '' for the default. */
 function chosen(): string {
-    return document.documentElement.getAttribute(WIDTH_ATTRIBUTE) ?? ''
+    return document.documentElement.getAttribute(PIN_ATTRIBUTE) ?? ''
 }
 
 function value(handle: ResizeHandle, name: 'now' | 'min' | 'max'): number {
@@ -88,9 +91,14 @@ describe('the width of the pinned drawer (issue 292)', () => {
         expect(DRAWER_CSS).toMatch(
             /\.folders-drawer\[data-pinned\] \{[^}]*width: var\(--folders-drawer, 18rem\);/u
         )
-        expect(DRAWER_CSS).toMatch(/\.folders-resize \{[^}]*-right-1\.5[^}]*cursor-col-resize/u)
-        // A finger gets a target of 44 px (R95).
-        expect(DRAWER_CSS).toMatch(/\.folders-resize \{[^}]*any-pointer-coarse:w-11/u)
+        // The handle starts at the edge and lies outside the drawer: it never covers the rows of
+        // the tree or their scroll bar, with a mouse or a finger.
+        const rule = /\.folders-resize \{([^}]*)\}/u.exec(DRAWER_CSS)?.[1] ?? ''
+        expect(rule).toContain('left-full')
+        expect(rule).toContain('cursor-col-resize')
+        expect(rule).not.toMatch(/right-/u)
+        // A finger gets 24 px, the room between the drawer and the page (R186, WCAG 2.5.8).
+        expect(rule).toContain('any-pointer-coarse:w-6')
     })
 })
 
@@ -117,17 +125,19 @@ describe('the handle of the pinned drawer (issue 292)', () => {
     })
 
     test('ignores a stored width that a reader cannot choose, and takes back what the head copied of it', () => {
-        for (const text of ['20.5', 'wide', '13', '33', ' 20']) {
+        // '032' is 32 for a number, but the head copies its text, which has no rule of the style
+        // sheet: the first paint has the default, and a drawer that grows then would move the page.
+        for (const text of ['20.5', 'wide', '13', '33', ' 20', '032', '0020', '20.0']) {
             storage?.setItem(WIDTH_KEY, text)
-            document.documentElement.setAttribute(WIDTH_ATTRIBUTE, text)
+            document.documentElement.setAttribute(PIN_ATTRIBUTE, text)
             expect(value(made(), 'now')).toBe(WIDTH_DEFAULT)
-            expect(document.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
+            expect(chosen()).toBe('')
         }
-        // The head copies no stored width as the text "null": it goes too.
+        // The head copies no stored width as the text "null": it goes too, and the page stays pinned.
         storage?.removeItem(WIDTH_KEY)
-        document.documentElement.setAttribute(WIDTH_ATTRIBUTE, 'null')
+        document.documentElement.setAttribute(PIN_ATTRIBUTE, 'null')
         made()
-        expect(document.documentElement.hasAttribute(WIDTH_ATTRIBUTE)).toBe(false)
+        expect(chosen()).toBe('')
     })
 
     test('the arrow keys change the width by 1 rem, stored on the device, within the limits', () => {
@@ -144,6 +154,24 @@ describe('the handle of the pinned drawer (issue 292)', () => {
         expect(storage?.getItem(WIDTH_KEY)).toBe(String(WIDTH_MIN))
         // Another key is not the handle's: the page keeps it.
         expect(key(handle, 'Tab')).toBe(false)
+    })
+
+    test('leaves a key with Alt, Control or Meta to the browser (Alt+Left is Back)', () => {
+        const handle = made()
+        for (const modifier of ['altKey', 'ctrlKey', 'metaKey'] as const) {
+            for (const name of ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter']) {
+                const event = new window.KeyboardEvent('keydown', {
+                    key: name,
+                    [modifier]: true,
+                    bubbles: true,
+                    cancelable: true
+                })
+                handle.element.dispatchEvent(event as unknown as Event)
+                expect(event.defaultPrevented).toBe(false)
+                expect(value(handle, 'now')).toBe(WIDTH_DEFAULT)
+                expect(storage?.getItem(WIDTH_KEY)).toBeNull()
+            }
+        }
     })
 
     test('Home and End go to the minimum and to the maximum of this screen', () => {

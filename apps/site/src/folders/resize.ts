@@ -1,11 +1,4 @@
-import {
-    WIDE_WIDTH,
-    WIDTH_ATTRIBUTE,
-    WIDTH_DEFAULT,
-    WIDTH_KEY,
-    WIDTH_MAX,
-    WIDTH_MIN
-} from './pin.ts'
+import { PIN_ATTRIBUTE, WIDE_WIDTH, WIDTH_DEFAULT, WIDTH_KEY, WIDTH_MAX, WIDTH_MIN } from './pin.ts'
 
 // The handle that resizes the pinned drawer of the folders (issue 292, R186): a window splitter
 // (the WAI-ARIA pattern) on the right edge of the drawer. A drag with a mouse, a pen or a finger
@@ -13,7 +6,7 @@ import {
 // maximum, and Enter and a double click give the default back. The width comes from the free
 // space of the screen only (`widthLimits()`, repeated in `components.css`), so the text column
 // never shrinks. The chosen width is a whole number of rem, kept on the device (`WIDTH_KEY`), and
-// the page holds it in `WIDTH_ATTRIBUTE`, which the head sets before the first paint
+// the page holds it as the value of `PIN_ATTRIBUTE`, which the head sets before the first paint
 // (`pinnedHeadScript`): the style sheet turns it into the width that the reserved place, the
 // drawer and the rails read, so nothing moves at load. The drawer shows the handle when it is
 // pinned only (`drawer.ts`).
@@ -65,11 +58,14 @@ function shortened(width: number): string {
     return String(Math.round(width * 100) / 100)
 }
 
-/** The stored width, when it is a width that a reader can choose (a rule of the style sheet). */
+/**
+ * The stored width, when it is a width that a reader can choose: the text of a rule of the style
+ * sheet, as the head copies the text itself ('032' is no rule, so the page has the default).
+ */
 function storedWidth(text: string | null): number | undefined {
-    if (text === null || !/^\d+$/u.test(text)) return undefined
+    if (text === null || String(Number(text)) !== text) return undefined
     const width = Number(text)
-    return width >= WIDTH_MIN && width <= WIDTH_MAX ? width : undefined
+    return Number.isInteger(width) && width >= WIDTH_MIN && width <= WIDTH_MAX ? width : undefined
 }
 
 /** Makes the handle that resizes the pinned drawer of this page. */
@@ -108,10 +104,11 @@ export function createResizeHandle(document: Document, options: ResizeOptions): 
         return Math.min(max, Math.max(min, chosen ?? WIDTH_DEFAULT))
     }
 
-    /** Gives the page the chosen width and the splitter the width that shows. */
+    /** Gives a pinned page the chosen width, and the splitter the width that shows. */
     const update = (): void => {
-        if (chosen === undefined) root.removeAttribute(WIDTH_ATTRIBUTE)
-        else root.setAttribute(WIDTH_ATTRIBUTE, String(chosen))
+        if (root.hasAttribute(PIN_ATTRIBUTE)) {
+            root.setAttribute(PIN_ATTRIBUTE, chosen === undefined ? '' : String(chosen))
+        }
         const { min, max } = limits()
         element.setAttribute('aria-valuemin', shortened(min))
         element.setAttribute('aria-valuemax', shortened(max))
@@ -157,6 +154,8 @@ export function createResizeHandle(document: Document, options: ResizeOptions): 
         return keys[name]
     }
     element.addEventListener('keydown', (event) => {
+        // A key with a modifier is the browser's (Alt+Left is Back).
+        if (event.altKey || event.ctrlKey || event.metaKey) return
         const width = widthOfKey(event.key)
         if (width === undefined) return
         event.preventDefault()

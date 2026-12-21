@@ -42,16 +42,18 @@ html.folders-open {
 }
 
 /* The handle that resizes the pinned drawer (issue 292, `resize.ts`): a strip
-   across its right edge, wider than the line it shows; 44 px for a finger
-   (R95). It shows the line of the edge on a hover, a focus and a drag. */
+   that starts at its right edge, outside it, so the rows of the tree and their
+   scroll bar keep their clicks: 8 px for a mouse, 24 px for a finger, the room
+   between the drawer and the page (R186). It shows the line of the edge on a
+   hover, a focus and a drag. */
 .folders-resize {
-    @apply absolute inset-y-0 -right-1.5 w-3 cursor-col-resize touch-none select-none;
-    @apply any-pointer-coarse:-right-5.5 any-pointer-coarse:w-11;
+    @apply absolute inset-y-0 left-full w-2 cursor-col-resize touch-none select-none;
+    @apply any-pointer-coarse:w-6;
 }
 
 .folders-resize::after {
     content: '';
-    @apply absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-transparent;
+    @apply absolute inset-y-0 left-0 w-0.5 bg-transparent;
     @apply motion-safe:transition-colors;
 }
 
