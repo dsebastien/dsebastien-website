@@ -66,8 +66,10 @@ export const ANALYTICS_SCRIPT_BROTLI = 1_100
  * The budget of the first search of a reader (R57, PERF-21): what the title
  * index and the full-text index load for one query, with Brotli where the
  * host compresses a file. A page loads nothing of the search before it.
+ * 350 KB until R189: Pagefind alone loads about 228 KB before any word at
+ * the live size (its metadata, engine and script).
  */
-export const FIRST_SEARCH_BROTLI = 350_000
+export const FIRST_SEARCH_BROTLI = 450_000
 
 /**
  * The size of the search data of the live site (issue 275), counted from its
