@@ -85,7 +85,10 @@ async function measureQuery(folder: string, query: string, typing: boolean): Pro
     const fetchFile = globalThis.fetch
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const answer = await fetchFile(input, init)
-        bytes += wireSize(new Uint8Array(await answer.clone().arrayBuffer()))
+        // The size first, then the sum: Pagefind loads files at the same time, and
+        // `bytes += await …` would add to the sum of before the wait and lose the others.
+        const size = wireSize(new Uint8Array(await answer.clone().arrayBuffer()))
+        bytes += size
         return answer
     }) as typeof fetch
     const read = async (file: string): Promise<unknown> => {
