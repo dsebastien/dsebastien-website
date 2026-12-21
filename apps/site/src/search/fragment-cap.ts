@@ -209,7 +209,12 @@ export async function capFragments(
     cap: number = FRAGMENT_TEXT_CAP
 ): Promise<{ fragments: number; capped: number }> {
     const fragmentFolder = join(folder, 'fragment')
-    const files = (await readdir(fragmentFolder)).filter((file) => file.endsWith('.pf_fragment'))
+    // An index of no page has no folder of fragments.
+    const listed = await readdir(fragmentFolder).catch((error: unknown) => {
+        if (error instanceof Error && Reflect.get(error, 'code') === 'ENOENT') return []
+        throw error
+    })
+    const files = listed.filter((file) => file.endsWith('.pf_fragment'))
     const taken = new Set(files.map((file) => file.slice(0, -'.pf_fragment'.length)))
     const names = new Map<string, string>()
     for (let from = 0; from < files.length; from += READS_AT_ONCE) {

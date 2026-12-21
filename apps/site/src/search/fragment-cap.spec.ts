@@ -215,3 +215,18 @@ describe('the full-text index of a long note', () => {
         expect(short?.excerpt.find((part) => part.marked)?.text).toBe('brambleberry')
     })
 })
+
+describe('the full-text index of a site with no note', () => {
+    test('has no fragment to cut', async () => {
+        await mkdir(CACHE, { recursive: true })
+        const output = await mkdtemp(join(CACHE, 'fragment-cap-spec-'))
+        try {
+            await mkdir(join(output, '-'))
+            await writeFile(join(output, '-', 'resolver-map.json'), JSON.stringify({ pages: {} }))
+            expect(await writeFullTextIndex(output)).toBe(0)
+        } finally {
+            // Remove only the folder that this test made.
+            await rm(output, { recursive: true, force: true })
+        }
+    }, 120_000)
+})
