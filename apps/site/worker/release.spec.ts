@@ -29,6 +29,7 @@ import {
 import sharp from 'sharp'
 import type { ReleaseImage } from './deployment.ts'
 import { encodeVariants } from './image-variants.ts'
+import { CLAIM_PREFIX } from './shared-lock.ts'
 import { INDEXNOW_KEY, type IndexNowBatch } from '../src/indexnow.ts'
 import { sitemapIndexXml, sitemapXml } from '../src/sitemaps.ts'
 
@@ -702,6 +703,27 @@ describe('a deployment', () => {
             'the attachment storage has 1 file(s) that are not keys, left as they are'
         ])
         expect(site.storage.names.has('notes/readme.txt')).toBe(true)
+    })
+
+    // The claims of the shared lock are objects of the same bucket (issue 290, R191).
+    test('never deletes, counts or reports a claim of the shared lock', async () => {
+        const claim = `${CLAIM_PREFIX}1-2-machine-abc`
+        const site = fixture({ stored: [PHOTO.key, PLAN.key, OLD.key, claim] })
+        const result = await deployRelease(site.run)
+        expect(result.deleted).toBe(1)
+        expect(result.warnings).toEqual([])
+        expect(site.storage.names.has(claim)).toBe(true)
+    })
+
+    test('after a takedown, a claim of the shared lock is not a name that is not a key', async () => {
+        const claim = `${CLAIM_PREFIX}1-2-cloud-abc`
+        const site = fixture({
+            stored: [PHOTO.key, PLAN.key, OLD.key, claim],
+            overrides: { takedown: true }
+        })
+        const result = await deployRelease(site.run)
+        expect(result).toMatchObject({ deploy: 'ok', live: true, deleted: 1, error: null })
+        expect(site.storage.names.has(claim)).toBe(true)
     })
 
     // As the takedown of the tool: a name that is not a key can be a file of the takedown.

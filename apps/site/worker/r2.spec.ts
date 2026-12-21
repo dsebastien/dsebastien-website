@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { variantKey } from '@dsebastien-website/resolver'
 import { rejectionOf } from '@dsebastien-website/testing'
-import { r2Storage, type Fetch } from './r2.ts'
+import { r2Claims, r2Storage, type Fetch } from './r2.ts'
 
 // The object storage of the host through the REST API of Cloudflare
 // (issue 32): the deployment lists, uploads and deletes the attachments of
@@ -303,5 +303,41 @@ describe('the object storage through the API', () => {
             await storage(fake.fetch, clock.wait).put(KEY, new Uint8Array([1]))
             expect(clock.waited).toEqual([])
         })
+    })
+})
+
+describe('the claims of the shared lock through the API (issue 290)', () => {
+    const claims = (fetch: Fetch): ReturnType<typeof r2Claims> =>
+        r2Claims({ accountId: ACCOUNT, bucket: BUCKET, token: TOKEN, fetch, wait: pauses().wait })
+
+    test('lists by prefix, so that the list does not read the whole bucket', async () => {
+        const fake = api([page(['-/deploy-claims/1-2-machine-a'])])
+        expect(await claims(fake.fetch).list('-/deploy-claims/')).toEqual([
+            '-/deploy-claims/1-2-machine-a'
+        ])
+        expect(fake.asked.map((request) => request.url)).toEqual([
+            `${BASE}?per_page=1000&prefix=-%2Fdeploy-claims%2F`
+        ])
+    })
+
+    test('stores and deletes a claim, which is not the key of an attachment', async () => {
+        const fake = api([STORED(), STORED()])
+        const store = claims(fake.fetch)
+        await store.put('-/deploy-claims/1-2-machine-a', new Uint8Array([1]))
+        expect(await store.remove('-/deploy-claims/1-2-machine-a')).toBe(true)
+        expect(fake.asked.map((request) => `${request.method} ${request.url}`)).toEqual([
+            `PUT ${BASE}/-/deploy-claims/1-2-machine-a`,
+            `DELETE ${BASE}/-/deploy-claims/1-2-machine-a`
+        ])
+    })
+
+    test('the attachment storage still refuses a claim name', async () => {
+        const fake = api([])
+        expect(
+            await rejectionOf(
+                storage(fake.fetch).put('-/deploy-claims/1-2-machine-a', new Uint8Array())
+            )
+        ).toContain('not a key')
+        expect(fake.asked).toEqual([])
     })
 })

@@ -44,6 +44,7 @@ import {
     progressOptionsOf
 } from '../apps/site/worker/deploy-progress.ts'
 import { r2Storage } from '../apps/site/worker/r2.ts'
+import { takeSharedLockFor, type SharedLockAccess } from '../apps/site/worker/shared-lock.ts'
 import { STORE_CATALOG_URL } from '../apps/site/src/site.ts'
 import {
     deployRelease,
@@ -245,10 +246,14 @@ function lockFileOf(target: DeployTarget): string {
 /**
  * Runs the task under the lock of the deployments of the target: one at a
  * time per target on this machine. The restart of `--from-main` runs under
- * the lock of its parent. It gives the warning of a lock that it took over.
+ * the lock of its parent, with its claim. It gives the warning of a lock that
+ * it took over. After the file lock, a run that changes the host takes the
+ * shared lock too (issue 290, R191): `shared` has the token of the deploy,
+ * and is `undefined` for a dry run and for a run with no token.
  */
 async function underLock<T>(
     target: DeployTarget,
+    shared: SharedLockAccess | undefined,
     task: (warning: string | undefined) => Promise<T>
 ): Promise<T> {
     const file = lockFileOf(target)
@@ -262,7 +267,13 @@ async function underLock<T>(
         isAlive: processIsAlive
     })
     try {
-        return await task(lock.warning)
+        // A failed claim, or a storage that cannot be reached, stops the run.
+        const claim = shared === undefined ? undefined : await takeSharedLockFor(shared)
+        try {
+            return await task(lock.warning)
+        } finally {
+            await claim?.release()
+        }
     } finally {
         await lock.release()
     }
@@ -681,7 +692,12 @@ async function main(): Promise<number> {
         return finish(stopped(error))
     }
     try {
-        return await underLock(target, async (warning) => {
+        const token = deployToken(process.env)
+        const shared =
+            values['dry-run'] || token === undefined
+                ? undefined
+                : { accountId: target.accountId, bucket: target.bucket, token }
+        return await underLock(target, shared, async (warning) => {
             if (warning !== undefined) {
                 console.warn(warning)
             }

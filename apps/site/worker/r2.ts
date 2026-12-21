@@ -1,5 +1,6 @@
 import type { AttachmentStorage } from '../../plugin/src/publishing/ports.ts'
 import { imageKeyOf } from '@dsebastien-website/resolver'
+import type { ClaimStorage } from './shared-lock.ts'
 
 // The object storage of the host as the deployment reaches it (issue 32):
 // the REST API of Cloudflare for the objects of a bucket of an account, with
@@ -117,8 +118,43 @@ async function bodyOf(response: Response): Promise<unknown> {
     }
 }
 
-/** The object storage of a bucket, through the REST API. */
+/** The calls on the objects of a bucket, with no rule on the names (the guard is in {@link r2Storage}). */
+interface RawObjects {
+    list(prefix?: string): Promise<string[]>
+    put(key: string, bytes: Uint8Array): Promise<void>
+    remove(name: string): Promise<boolean>
+}
+
+/**
+ * The attachment storage of a bucket, through the REST API. It stores only
+ * the keys of the attachments and of their variants.
+ */
 export function r2Storage(access: R2Access): AttachmentStorage {
+    const objects = rawObjects(access)
+    return {
+        list: () => objects.list(),
+        async put(key, bytes) {
+            // A key, or a variant of the image of a key (issue 87).
+            if (imageKeyOf(key) === undefined) {
+                throw new Error(`"${key}" is not a key of the attachment storage`)
+            }
+            await objects.put(key, bytes)
+        },
+        remove: (name) => objects.remove(name)
+    }
+}
+
+/**
+ * The same bucket for the claims of the shared lock of the deployments
+ * (issue 290, R191): the same requests with the same retry, and a list by
+ * prefix, so that the list does not read the whole bucket. The names are the
+ * rule of `shared-lock.ts`.
+ */
+export function r2Claims(access: R2Access): ClaimStorage {
+    return rawObjects(access)
+}
+
+function rawObjects(access: R2Access): RawObjects {
     const platformFetch = access.fetch ?? ((url, init) => globalThis.fetch(url, init))
     const wait =
         access.wait ??
@@ -176,11 +212,12 @@ export function r2Storage(access: R2Access): AttachmentStorage {
     }
 
     return {
-        async list() {
+        async list(prefix) {
             const names: string[] = []
             let cursor: string | undefined
+            const only = prefix === undefined ? '' : `&prefix=${encodeURIComponent(prefix)}`
             for (;;) {
-                const query = cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`
+                const query = `${only}${cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`}`
                 const body = await call(
                     'list the bucket',
                     `${objects}?per_page=${String(PAGE_SIZE)}${query}`
@@ -208,10 +245,6 @@ export function r2Storage(access: R2Access): AttachmentStorage {
             }
         },
         async put(key, bytes) {
-            // A key, or a variant of the image of a key (issue 87).
-            if (imageKeyOf(key) === undefined) {
-                throw new Error(`"${key}" is not a key of the attachment storage`)
-            }
             await call(`store ${key}`, objectUrl(key), {
                 method: 'PUT',
                 headers: { 'content-type': 'application/octet-stream' },

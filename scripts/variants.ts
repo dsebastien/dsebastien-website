@@ -7,6 +7,7 @@ import { processIsAlive, takeDeployLock } from '../apps/site/worker/deploy-lock.
 import { deployToken, releaseImages, targetFrom } from '../apps/site/worker/deployment.ts'
 import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-variants.ts'
 import { r2Storage } from '../apps/site/worker/r2.ts'
+import { takeSharedLockFor, type SharedLock } from '../apps/site/worker/shared-lock.ts'
 import { makeVariants } from '../apps/site/worker/release.ts'
 
 // The warm-up of the image variants (issue 87, R92): it makes every variant
@@ -65,6 +66,18 @@ async function main(): Promise<number> {
         now: () => new Date(),
         isAlive: processIsAlive
     })
+    // The shared lock after the file lock (issue 290, R191); a refusal lets go of the file lock.
+    let claim: SharedLock
+    try {
+        claim = await takeSharedLockFor({
+            accountId: target.accountId,
+            bucket: target.bucket,
+            token
+        })
+    } catch (error) {
+        await lock.release()
+        throw error
+    }
     try {
         if (lock.warning !== undefined) {
             console.warn(lock.warning)
@@ -96,6 +109,7 @@ async function main(): Promise<number> {
         )
         return 0
     } finally {
+        await claim.release()
         await lock.release()
     }
 }

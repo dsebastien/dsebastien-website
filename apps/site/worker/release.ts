@@ -28,6 +28,7 @@ import {
     type ReleaseBuild,
     type ReleaseImage
 } from './deployment.ts'
+import { isClaimName } from './shared-lock.ts'
 import {
     changedUrls,
     INDEXNOW_ENDPOINT,
@@ -832,9 +833,13 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         }
     }
 
-    /** How many names of the storage are not keys. Such a name can be a path of the vault. */
+    /**
+     * How many names of the storage are not keys. Such a name can be a path of
+     * the vault. A claim of the shared lock is not one of them: the run holds
+     * its own claim, and the cleanup never counts or deletes a claim (R191).
+     */
     function othersOf(names: readonly string[]): number {
-        return names.filter((name) => imageKeyOf(name) === undefined).length
+        return names.filter((name) => imageKeyOf(name) === undefined && !isClaimName(name)).length
     }
 
     /**

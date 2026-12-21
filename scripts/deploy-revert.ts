@@ -6,6 +6,7 @@ import { DEPLOYMENT_RECORD_FILE } from '@dsebastien-website/resolver'
 import { checkContentCopy, removalsBetween } from '../apps/site/worker/content-copy.ts'
 import { processIsAlive, takeDeployLock } from '../apps/site/worker/deploy-lock.ts'
 import { deployToken, targetFrom, type DeployTarget } from '../apps/site/worker/deployment.ts'
+import { takeSharedLockFor } from '../apps/site/worker/shared-lock.ts'
 import { LIVE_CHECKS, readHostRecord, revertRelease } from '../apps/site/worker/release.ts'
 
 // The revert of a release (issue 32, BUILD-07): the host goes back to the
@@ -58,7 +59,21 @@ async function main(): Promise<void> {
         console.warn(lock.warning)
     }
     try {
-        await revert(target, store)
+        // The shared lock (issue 290, R191): a revert reads its token itself.
+        const token = deployToken(process.env)
+        const claim =
+            token === undefined
+                ? undefined
+                : await takeSharedLockFor({
+                      accountId: target.accountId,
+                      bucket: target.bucket,
+                      token
+                  })
+        try {
+            await revert(target, store)
+        } finally {
+            await claim?.release()
+        }
     } finally {
         await lock.release()
     }
