@@ -177,11 +177,89 @@ function matches(wanted: readonly string[], words: readonly string[]): boolean {
 /** The order of the notes of a folder, as the build sorts them (`folder-tree.ts`). */
 const READER_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
-/**
- * The fewest letters of a word that the title index answers (`SHORTEST_KEY`
- * of `titles.ts`, which the page loads only for a query that needs it).
- */
+// The title index of the search, as the filter reads it (issue 293): the
+// same files as the palette, at the same URLs, so the browser keeps one copy.
+// The palette reads them with `site-sources.ts` and `titles.ts`; the drawer
+// imports neither, since a module that both load would leave the bundle of
+// the palette for a chunk of its own, and its loader has no bytes left
+// (R93). These few functions mirror theirs, and `folder-tree.spec.ts` checks
+// that both give the same answers.
+
+/** The fewest letters of a key of the title index (`SHORTEST_KEY` of `titles.ts`). */
 const TITLE_WORD_LETTERS = 2
+/** The most letters of a key of the title index (`LONGEST_KEY` of `titles.ts`). */
+const TITLE_KEY_LETTERS = 8
+
+/** The keys file of the title index: the key of each part, complete or split, and its hash. */
+export interface TitleKeys {
+    readonly keys: Readonly<Record<string, boolean>>
+    readonly parts: Readonly<Record<string, string>>
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The keys file of the title index, checked; throws on another form. */
+export function titleKeysFrom(value: unknown): TitleKeys {
+    const keys = isRecord(value) ? value['keys'] : undefined
+    const parts = isRecord(value) ? value['parts'] : undefined
+    if (!isRecord(keys) || !isRecord(parts)) throw new Error('the title index has no keys')
+    const hashes: Record<string, string> = {}
+    for (const [key, hash] of Object.entries(parts)) {
+        if (typeof hash === 'string') hashes[key] = hash
+    }
+    return {
+        keys: Object.fromEntries(Object.entries(keys).map(([key, one]) => [key, one === true])),
+        parts: hashes
+    }
+}
+
+/** The rows of a part of the title index, as `site-sources.ts` keeps them; throws when it is not a list. */
+export function titleRowsFrom(value: unknown): TitleRow[] {
+    if (!Array.isArray(value)) throw new Error('a part of the title index is not a list')
+    return value.filter(
+        (row): row is TitleRow =>
+            Array.isArray(row) &&
+            (row.length === 3 || row.length === 4) &&
+            row.every((cell) => typeof cell === 'string')
+    )
+}
+
+/** The file name of a part, without `.json` (`partFileName()` of `titles.ts`). */
+export function titlePartFile(key: string, hash: string): string {
+    const hex = [...new TextEncoder().encode(key)]
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join('')
+    return `${hex}.${hash}`
+}
+
+/** The part of the title index that answers a query (`partOf()` of `titles.ts`). */
+export function titlePartOf(
+    query: string,
+    keys: Readonly<Record<string, boolean>>
+): { key: string; complete: boolean } | undefined {
+    const found: { key: string; complete: boolean }[] = []
+    for (const word of foldedWords(query)) {
+        const letters = Array.from(word)
+        if (letters.length < TITLE_WORD_LETTERS) continue
+        let size = TITLE_WORD_LETTERS
+        let key = letters.slice(0, size).join('')
+        if (!Object.hasOwn(keys, key)) return undefined
+        while (keys[key] === false && letters.length > size && size < TITLE_KEY_LETTERS) {
+            size += 1
+            key = letters.slice(0, size).join('')
+            if (!Object.hasOwn(keys, key)) return undefined
+        }
+        found.push({ key, complete: keys[key] === true })
+    }
+    found.sort(
+        (one, two) =>
+            (one.complete ? 0 : 1) - (two.complete ? 0 : 1) ||
+            Array.from(two.key).length - Array.from(one.key).length
+    )
+    return found[0]
+}
 
 /** The folded words of the names of the folders under a node, at any depth. */
 const nameWords = new WeakMap<FolderNode, ReadonlySet<string>>()

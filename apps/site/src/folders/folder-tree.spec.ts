@@ -8,11 +8,16 @@ import {
     folderNotesFrom,
     folderPathIn,
     notesOf,
+    titleKeysFrom,
+    titlePartFile,
+    titlePartOf,
     titleQueryOf,
+    titleRowsFrom,
     type FolderNode
 } from './folder-format.ts'
 import { folderFilesOf, folderTreeOf, type FolderEntry } from './folder-tree.ts'
-import type { TitleRow } from '../search/titles.ts'
+import { titleFilesOf } from '../search/title-files.ts'
+import { partFileName, partOf, titleIndexOf, type TitleRow } from '../search/titles.ts'
 
 // The data of the folder tree (issue 205, NAV-15): the folders of the
 // published notes only, each with its number of notes, sorted for a reader.
@@ -316,5 +321,65 @@ describe('the words of a query that choose the part of the title index (issue 29
         expect(titleQueryOf(root, 'Garden COMPOST')).toBe('compost')
         expect(titleQueryOf(root, 'kitchen soup pumpkin')).toBe('soup pumpkin')
         expect(titleQueryOf(root, 'garden beds')).toBe('garden beds')
+    })
+})
+
+// The drawer reads the files of the title index with its own few functions,
+// so that it shares no module with the palette (issue 293): they give the
+// answers of the code of the palette.
+describe('the reader of the title index of the filter (issue 293)', () => {
+    const SYLLABLES = ['ga', 'gar', 'den', 'be', 'bed', 'ka', 'ki', 'tch', 'é', 'mi', 'le', 'tt']
+    const word = (seed: number): string =>
+        Array.from(
+            { length: 1 + (seed % 5) },
+            (_, at) => SYLLABLES[(seed * 7 + at * 3) % 12] ?? ''
+        ).join('')
+    const entries = Array.from({ length: 600 }, (_, at) => ({
+        path: `/n${String(at)}`,
+        title: `${word(at)} ${word(at * 13 + 5)}`,
+        aliases: [],
+        type: ''
+    }))
+    const index = titleIndexOf(entries, { partBytes: 600, rowsOfSplitPart: 5 })
+    const files = titleFilesOf(index)
+
+    test('chooses the part that the palette chooses', () => {
+        expect(Object.values(index.keys)).toContain(false)
+        const queries = [
+            ...Array.from({ length: 300 }, (_, at) => `${word(at * 3 + 1)} ${word(at)}`),
+            'g',
+            'Gä',
+            'gardengardengarden',
+            'zz',
+            'ga zz',
+            'a b',
+            '',
+            'KI TCH'
+        ]
+        for (const query of queries) {
+            expect(titlePartOf(query, index.keys), query).toEqual(partOf(query, index.keys))
+        }
+    })
+
+    test('names the files of the parts as the build does, and reads the keys file', () => {
+        const keys = titleKeysFrom(JSON.parse(files.keys))
+        expect(keys.keys).toEqual(index.keys)
+        for (const [key, hash] of Object.entries(keys.parts)) {
+            expect(files.parts.has(titlePartFile(key, hash))).toBe(true)
+            expect(titlePartFile(key, hash)).toBe(partFileName(key, hash))
+        }
+        expect(titlePartFile('é', 'abc')).toBe(partFileName('é', 'abc'))
+        expect(() => titleKeysFrom({ keys: {} })).toThrow()
+        expect(() => titleKeysFrom([])).toThrow()
+    })
+
+    test('keeps the rows of a part that have the form of a row', () => {
+        expect(
+            titleRowsFrom([['A', '/a', ''], ['B', '/b', '', 'C'], ['D', '/d'], ['E', 1, ''], 'F'])
+        ).toEqual([
+            ['A', '/a', ''],
+            ['B', '/b', '', 'C']
+        ])
+        expect(() => titleRowsFrom({})).toThrow()
     })
 })

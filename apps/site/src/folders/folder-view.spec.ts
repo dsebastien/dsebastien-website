@@ -4,7 +4,8 @@ import { Window } from 'happy-dom'
 import { titleFilesOf } from '../search/title-files.ts'
 import { titleIndexOf } from '../search/titles.ts'
 import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
-import { mountFolderTree, NOTES_SHOWN, type FolderTreeHere } from './folder-view.ts'
+import { TITLES_FOLDER } from '../search/paths.ts'
+import { mountFolderTree, NOTES_SHOWN, TITLE_INDEX, type FolderTreeHere } from './folder-view.ts'
 
 // The tree of the folders as the drawer shows it (issue 211, slice 2): the
 // same tree as the folders page, opened at the folder of the current note,
@@ -209,6 +210,36 @@ describe('the filter finds notes by their titles (issue 293)', () => {
         expect(added[0]).toBe('/-/search/titles.json')
         expect(added).toHaveLength(2)
         expect(added[1]).toMatch(/^\/-\/search\/titles\/[0-9a-f]+\.[0-9a-f]{8}\.json$/u)
+    })
+
+    test('reads the title index at the path of the search, which the palette reads', () => {
+        expect(TITLE_INDEX).toBe(TITLES_FOLDER)
+    })
+
+    test('reads the keys again when a new publication renamed the part', async () => {
+        await mount()
+        const part = [...files.keys()].find((path) => path.startsWith('/-/search/titles/'))
+        await typeFilter('bread')
+        expect(matchesShown()).toEqual(['Bread'])
+        // A new build: every part has another name, and the old ones are gone.
+        const renamed = new Map(
+            [...files].map(([path, text]): [string, string] =>
+                path.startsWith('/-/search/titles/')
+                    ? [path.replace(/\.(\w+)\.json$/u, '.0$1.json'), text]
+                    : [path, text]
+            )
+        )
+        const keys = JSON.parse(renamed.get('/-/search/titles.json') ?? '{}') as {
+            parts: Record<string, string>
+        }
+        for (const key of Object.keys(keys.parts)) keys.parts[key] = `0${keys.parts[key] ?? ''}`
+        renamed.set('/-/search/titles.json', JSON.stringify(keys))
+        files = renamed
+        expect(part).toBeDefined()
+        // The old name of the part answers 404: the keys load again, then the new part.
+        await typeFilter('herbs')
+        expect(matchesShown()).toEqual(['Garden herbs'])
+        expect(titleLoads().filter((path) => path === '/-/search/titles.json')).toHaveLength(2)
     })
 
     test('loads no title file for a query of one letter, and the keys file one time', async () => {

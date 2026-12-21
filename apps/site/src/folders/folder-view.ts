@@ -5,15 +5,19 @@ import {
     folderNotesFile,
     folderNotesFrom,
     notesOf,
+    titleKeysFrom,
+    titlePartFile,
+    titlePartOf,
     titleQueryOf,
+    titleRowsFrom,
     type FolderListData,
     type FolderNode,
     type FolderNoteEntry,
+    type TitleKeys,
     type TreeNote
 } from './folder-format.ts'
 import { treeKey, type TreeRow } from './tree-keys.ts'
-import type { TitleSources } from '../search/site-sources.ts'
-import type { partOf, TitleRow } from '../search/titles.ts'
+import type { TitleRow } from '../search/titles.ts'
 
 // The folder tree of the folders page and of the drawer (issue 205, NAV-15;
 // issue 211): it loads the folder list (PERF-26), shows the filter and the
@@ -27,9 +31,9 @@ import type { partOf, TitleRow } from '../search/titles.ts'
 // keys of `tree-keys.ts`. A note is a plain link.
 // The filter finds folders by their names and notes by their titles (issue
 // 293): it reads the title index of the search, from the URLs of the palette
-// so that the browser keeps one copy, and only from the first query that
-// needs it. The folders that match show first, the notes when their part of
-// the index comes.
+// so that the browser keeps one copy (`folder-format.ts`), and only from the
+// first query that needs it. The folders that match show first, the notes
+// when their part of the index comes.
 
 /** The notes that a folder shows before its row "Show all N notes". */
 export const NOTES_SHOWN = 100
@@ -42,11 +46,8 @@ const FILTER_DELAY = 150
 
 const SVG = 'http://www.w3.org/2000/svg'
 
-/** What the filter reads of the title index of the search, loaded at its first query (issue 293). */
-interface TitleReader {
-    readonly sources: TitleSources
-    readonly partOf: typeof partOf
-}
+/** The title index of the search (`TITLES` of the palette, `TITLES_FOLDER`): `.json` is its keys file. */
+export const TITLE_INDEX = '/-/search/titles'
 
 /** Where the notes of a filter stand: found, still searched, or not searched as the titles did not load. */
 type TitleState = 'done' | 'looking' | 'failed'
@@ -139,49 +140,56 @@ export async function mountFolderTree(
     // The notes of each folder, loaded one time, beside the folder list.
     const notesFolder = listPath.slice(0, listPath.lastIndexOf('/') + 1)
 
-    // The title index of the search: its code and its keys load at the first
-    // query that needs them, and each part one time.
-    let reader: Promise<TitleReader> | undefined
-    const titleReader = (): Promise<TitleReader> => {
-        if (reader === undefined) {
-            const reading = Promise.all([
-                import('../palette/site-paths.ts'),
-                import('../search/site-sources.ts'),
-                import('../search/titles.ts')
-            ]).then(([paths, site, titles]) => ({
-                sources: site.titleSources(paths.TITLES, load),
-                partOf: titles.partOf
-            }))
-            reading.catch(() => {
-                if (reader === reading) reader = undefined
+    // The title index of the search: its keys file loads at the first query
+    // that needs it, one time (a failed read is tried again at the next
+    // query), and each part one time.
+    let titleKeys: Promise<TitleKeys> | undefined
+    const keysOfTitles = (): Promise<TitleKeys> => {
+        if (titleKeys === undefined) {
+            const reading = load(`${TITLE_INDEX}.json`).then(async (response) => {
+                if (!response.ok) throw new Error(String(response.status))
+                return titleKeysFrom(await response.json())
             })
-            reader = reading
+            reading.catch(() => {
+                if (titleKeys === reading) titleKeys = undefined
+            })
+            titleKeys = reading
         }
-        return reader
+        return titleKeys
     }
     const titleParts = new Map<string, Promise<readonly TitleRow[] | undefined>>()
     /** The rows of the one part of the title index that answers these words; none when no title can. */
     const titleRowsFor = async (words: string): Promise<readonly TitleRow[]> => {
-        const { sources, partOf } = await titleReader()
-        // A part that a new publication renamed makes the sources read the keys again, one time.
+        // A part that a new publication renamed (404) makes the filter read the keys again, one time.
         for (let attempt = 0; attempt < 2; attempt += 1) {
-            const keys = await sources.keys()
-            const part = partOf(words, keys)
+            const reading = keysOfTitles()
+            const index = await reading
+            const part = titlePartOf(words, index.keys)
             if (part === undefined) return []
-            let reading = titleParts.get(part.key)
-            if (reading === undefined) {
-                reading = sources.part(part.key, keys)
-                titleParts.set(part.key, reading)
+            const hash = index.parts[part.key]
+            if (hash !== undefined) {
+                const file = `${TITLE_INDEX}/${titlePartFile(part.key, hash)}.json`
+                let rows = titleParts.get(file)
+                if (rows === undefined) {
+                    rows = load(file).then(async (response) => {
+                        if (response.status === 404) return undefined
+                        if (!response.ok) throw new Error(String(response.status))
+                        return titleRowsFrom(await response.json())
+                    })
+                    titleParts.set(file, rows)
+                }
+                const read = await rows.catch((error: unknown) => {
+                    titleParts.delete(file)
+                    throw error
+                })
+                if (read !== undefined) return read
+                titleParts.delete(file)
             }
-            const rows = await reading.catch((error: unknown) => {
-                titleParts.delete(part.key)
-                throw error
-            })
-            if (rows !== undefined) return rows
-            titleParts.delete(part.key)
+            if (titleKeys === reading) titleKeys = undefined
         }
         return []
     }
+
     const loads = new Map<number, Promise<readonly FolderNoteEntry[]>>()
     const notesOfFolder = (node: FolderNode): Promise<readonly FolderNoteEntry[]> => {
         let loading = loads.get(node.file)
