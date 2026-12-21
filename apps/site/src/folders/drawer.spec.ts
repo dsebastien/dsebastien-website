@@ -222,7 +222,7 @@ describe('the drawer of the folders as an overlay (issue 211, slice 2)', () => {
         expect(loaded.filter((path) => path === '/-/folders/data.json')).toHaveLength(1)
     })
 
-    test('filters the names of the folders and loads no note for it', async () => {
+    test('filters the names of the folders and loads no file of notes for it', async () => {
         const { drawer } = made()
         drawer.open(control())
         await settle()
@@ -236,7 +236,8 @@ describe('the drawer of the folders as an overlay (issue 211, slice 2)', () => {
         await settle()
         const names = [...dialog().querySelectorAll('.folder-name')].map((one) => one.textContent)
         expect(names).toEqual(['2 Kitchen'])
-        expect(loaded).toHaveLength(before)
+        // Only the title index of the search, which finds the notes by their titles (issue 293).
+        expect(loaded.slice(before).filter((path) => path.startsWith('/-/folders/'))).toEqual([])
     })
 
     test('has a link to the folders page at its foot', () => {

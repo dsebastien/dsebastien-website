@@ -121,11 +121,40 @@ test.describe('the drawer of the folders from the header', () => {
         const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
         await filter.fill('garden')
         await expect(drawer.locator('.folder-name', { hasText: 'Garden' }).first()).toBeVisible()
-        await expect(drawer.locator('[role="status"]')).toContainText('in the folders that match')
+        await expect(drawer.locator('[role="status"]')).toContainText(/\d folders? (and|match)/u)
         await expect(drawer.getByRole('link', { name: 'Open the folders page' })).toHaveAttribute(
             'href',
             '/-/folders'
         )
+    })
+
+    test('finds a note by the names of its folders and its title, and marks it (issue 293)', async ({
+        page
+    }) => {
+        await openPage(page, 'short', 'dark')
+        await page.locator('header [data-folders-link]').click()
+        const drawer = page.locator(DRAWER)
+        const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
+        await filter.fill('recipes crust')
+        const found = drawer.locator('a.folder-match', { hasText: 'Salt + pepper crust' })
+        await expect(found).toBeVisible()
+        await expect(found.locator('xpath=ancestor::li[@aria-expanded][1]')).toHaveAttribute(
+            'aria-expanded',
+            'true'
+        )
+        await expect(drawer.locator('[role="status"]')).toContainText('note')
+        const href = await found.getAttribute('href')
+        await found.click()
+        await page.waitForURL((url) => url.pathname === href)
+    })
+
+    test('finds a note by its title on the folders page too (issue 293)', async ({ page }) => {
+        await page.goto('/-/folders')
+        const folders = page.locator('[data-folders]')
+        await folders.getByRole('searchbox', { name: 'Filter the folders' }).fill('recipes crust')
+        await expect(
+            folders.locator('a.folder-match', { hasText: 'Salt + pepper crust' })
+        ).toBeVisible()
     })
 
     test('opens at the top level on a page with no folder', async ({ page }) => {
@@ -310,7 +339,7 @@ test.describe('the button that reveals the current page (issue 261)', () => {
         // A filter that hides the note: the keyboard reveals it, and the filter is cleared.
         const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
         await filter.fill(name)
-        await expect(drawer.locator('[role="status"]')).toContainText('in the folders that match')
+        await expect(drawer.locator('[role="status"]')).toContainText(/\d folders? (and|match)/u)
         await expect(current).toHaveCount(0)
         await reveal.focus()
         await page.keyboard.press('Enter')

@@ -8,9 +8,11 @@ import {
     folderNotesFrom,
     folderPathIn,
     notesOf,
+    titleQueryOf,
     type FolderNode
 } from './folder-format.ts'
 import { folderFilesOf, folderTreeOf, type FolderEntry } from './folder-tree.ts'
+import type { TitleRow } from '../search/titles.ts'
 
 // The data of the folder tree (issue 205, NAV-15): the folders of the
 // published notes only, each with its number of notes, sorted for a reader.
@@ -202,7 +204,7 @@ describe('the filter of the folder tree', () => {
         expect(kept?.count).toBe(2)
     })
 
-    test('ignores the letter case and the accents, and reads no title of a note', () => {
+    test('ignores the letter case and the accents, and finds no note without the titles', () => {
         expect(filteredTree(root, 'GARDEN')?.count).toBe(5)
         expect(filteredTree(root, 'emile')?.count).toBe(1)
         expect(filteredTree(root, 'pumpkin')).toBeUndefined()
@@ -217,5 +219,102 @@ describe('the filter of the folder tree', () => {
         const deep = node(node(filteredTree(root, 'deep'), '2 Kitchen'), 'Drafts')
         expect(deep?.path).toBe(folderPathIn('2 Kitchen', 'Drafts'))
         expect(deep?.file).toBe(node(node(root, '2 Kitchen'), 'Drafts')?.file)
+    })
+})
+
+// Issue 293: the filter also finds a note by its title, from the rows of the
+// title index of the search (`[title, canonical path, type]`). A note matches
+// when every word is in the names of the folders of its path or in its title,
+// and one word at least is in its title.
+describe('the filter of the folder tree with the titles of the notes (issue 293)', () => {
+    const root = folderNodesOf(folderFilesOf(folderTreeOf(NOTES)).list.root)
+    const ROWS: TitleRow[] = NOTES.map((one) => [one.title, one.path, ''])
+
+    test('finds a note by its title, in the folders above it, which show only the notes that match', () => {
+        const kept = filteredTree(root, 'PUMPKIN', ROWS)
+        expect(kept?.count).toBe(1)
+        expect(kept?.folders.map((one) => one.name)).toEqual(['2 Kitchen'])
+        const kitchen = node(kept, '2 Kitchen')
+        expect(kitchen?.own).toBe(0)
+        expect(kitchen?.count).toBe(1)
+        expect(kitchen?.found).toEqual([
+            { title: 'Pumpkin soup', path: canonicalPath('2 Kitchen/Soup.md') }
+        ])
+        // A folder of the way holds no folder that has no match under it.
+        expect(node(kitchen, 'Drafts')).toBeUndefined()
+    })
+
+    test('matches the words across the names of the folders of the path and the title', () => {
+        const kept = filteredTree(root, 'garden compost', ROWS)
+        expect(node(kept, '10 Garden')?.found?.map((one) => one.title)).toEqual(['Compost'])
+        expect(node(kept, '10 Garden')?.count).toBe(1)
+        const deep = node(
+            node(node(filteredTree(root, 'deep bread', ROWS), '2 Kitchen'), 'Drafts'),
+            'Deep'
+        )
+        expect(deep?.found?.map((one) => one.title)).toEqual(['Bread'])
+        expect(deep?.path).toBe('2 Kitchen/Drafts/Deep')
+        expect(deep?.file).toBe(node(node(node(root, '2 Kitchen'), 'Drafts'), 'Deep')?.file)
+        // The words of the title alone, in any order, and a word inside a word.
+        expect(node(filteredTree(root, 'soup umpk', ROWS), '2 Kitchen')?.found).toHaveLength(1)
+    })
+
+    test('needs one word of the query in the title of a note', () => {
+        // Every word is in the path of the notes of the beds, none in their titles.
+        expect(filteredTree(root, 'garden beds', ROWS)).toBeUndefined()
+    })
+
+    test('keeps a folder that matches whole, with its notes that match in it', () => {
+        const kept = filteredTree(root, 'kitchen', ROWS)
+        expect(node(kept, '2 Kitchen')).toBe(node(root, '2 Kitchen'))
+        expect(kept?.count).toBe(2)
+    })
+
+    test('keeps the folder matches beside the notes that match, and counts both', () => {
+        const rows: TitleRow[] = [
+            ...ROWS,
+            ['Garden letters', canonicalPath('Émile/Letters.md'), '']
+        ]
+        const kept = filteredTree(root, 'garden', rows)
+        expect(node(kept, '10 Garden')).toBe(node(root, '10 Garden'))
+        expect(node(kept, 'Émile')?.found?.map((one) => one.title)).toEqual(['Garden letters'])
+        expect(kept?.count).toBe(6)
+    })
+
+    test('reads only the titles of notes of the list: no alias, no canvas, no folder that it does not have', () => {
+        const rows: TitleRow[] = [
+            ['Pumpkin pie', canonicalPath('2 Kitchen/Soup.md'), '', 'Pumpkin soup'],
+            ['Pumpkin board', '/2+Kitchen/Pumpkin+board.canvas', 'Canvas'],
+            ['Pumpkin seeds', canonicalPath('30 Shed/Pumpkin seeds.md'), ''],
+            ['Pumpkin', '/2+Kit%E0%A4chen/Pumpkin', '']
+        ]
+        expect(filteredTree(root, 'pumpkin', rows)).toBeUndefined()
+    })
+
+    test('shows the notes of a folder in the order of the tree, each one time', () => {
+        const rows: TitleRow[] = [
+            ['Bed 10', canonicalPath('10 Garden/Beds/Bed 10.md'), ''],
+            ['bed 2', canonicalPath('10 Garden/Beds/bed 2.md'), ''],
+            ['Bed 9', canonicalPath('10 Garden/Beds/Bed 9.md'), ''],
+            ['Bed 9', canonicalPath('10 Garden/Beds/Bed 9.md'), '']
+        ]
+        const beds = node(node(filteredTree(root, 'garden bed', rows), '10 Garden'), 'Beds')
+        expect(beds?.found?.map((one) => one.title)).toEqual(['bed 2', 'Bed 9', 'Bed 10'])
+    })
+})
+
+describe('the words of a query that choose the part of the title index (issue 293)', () => {
+    const root = folderNodesOf(folderFilesOf(folderTreeOf(NOTES)).list.root)
+
+    test('needs a word of two letters at least', () => {
+        expect(titleQueryOf(root, '')).toBeUndefined()
+        expect(titleQueryOf(root, 'a b')).toBeUndefined()
+        expect(titleQueryOf(root, 'a soup')).toBe('soup')
+    })
+
+    test('prefers the words that no name of a folder holds: a title must hold them', () => {
+        expect(titleQueryOf(root, 'Garden COMPOST')).toBe('compost')
+        expect(titleQueryOf(root, 'kitchen soup pumpkin')).toBe('soup pumpkin')
+        expect(titleQueryOf(root, 'garden beds')).toBe('garden beds')
     })
 })

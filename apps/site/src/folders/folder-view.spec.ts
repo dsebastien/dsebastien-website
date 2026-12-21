@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { Window } from 'happy-dom'
+import { titleFilesOf } from '../search/title-files.ts'
+import { titleIndexOf } from '../search/titles.ts'
 import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
 import { mountFolderTree, NOTES_SHOWN, type FolderTreeHere } from './folder-view.ts'
 
@@ -24,8 +26,23 @@ const NOTES = [
     note(BED_9),
     note('10 Garden/Beds/Bed 10.md'),
     note('2 Kitchen/Drafts/Bread.md'),
+    note('2 Kitchen/Drafts/Garden herbs.md'),
     ...MANY
 ]
+
+/** The files of the title index of the search for these notes (issue 293), by their paths. */
+function titleFiles(): [string, string][] {
+    const files = titleFilesOf(
+        titleIndexOf(NOTES.map((one) => ({ ...one, aliases: [], type: '' })))
+    )
+    return [
+        ['/-/search/titles.json', files.keys],
+        ...[...files.parts].map(([name, text]): [string, string] => [
+            `/-/search/titles/${name}.json`,
+            text
+        ])
+    ]
+}
 
 const PARTS = `
     <div data-ready hidden><input type="search" data-filter /></div>
@@ -36,6 +53,8 @@ let window: Window
 let document: Document
 let loaded: string[]
 let files: Map<string, string>
+/** When set, the parts of the title index wait for it. */
+let gate: Promise<void> | undefined
 const GLOBALS = ['Element', 'HTMLElement', 'HTMLAnchorElement'] as const
 
 beforeEach(() => {
@@ -49,9 +68,11 @@ beforeEach(() => {
         ...built.notes.map((one): [string, string] => [
             `/-/folders/${String(one.file)}.json`,
             one.text
-        ])
+        ]),
+        ...titleFiles()
     ])
     loaded = []
+    gate = undefined
 })
 
 afterEach(async () => {
@@ -59,12 +80,11 @@ afterEach(async () => {
     await window.happyDOM.close()
 })
 
-function load(path: string): Promise<Response> {
+async function load(path: string): Promise<Response> {
     loaded.push(path)
+    if (gate !== undefined && path.startsWith('/-/search/titles/')) await gate
     const text = files.get(path)
-    return Promise.resolve(
-        text === undefined ? new Response('', { status: 404 }) : new Response(text)
-    )
+    return text === undefined ? new Response('', { status: 404 }) : new Response(text)
 }
 
 async function settle(): Promise<void> {
@@ -160,5 +180,104 @@ describe('the folder tree at the current note (issue 211, slice 2)', () => {
         await typeFilter('')
         expect(folderItem('Beds').getAttribute('aria-expanded')).toBe('true')
         expect(document.querySelector('[aria-current="page"]')?.textContent).toBe('Bed 9')
+    })
+})
+
+describe('the filter finds notes by their titles (issue 293)', () => {
+    const status = (): string => parts().status?.textContent ?? ''
+    const matchesShown = (): string[] =>
+        [...document.querySelectorAll('a.folder-match')].map((one) => one.textContent)
+    const titleLoads = (): string[] => loaded.filter((path) => path.startsWith('/-/search/'))
+
+    test('opens the folders above a note whose path and title hold the words, and marks it', async () => {
+        await mount()
+        const before = loaded.length
+        await typeFilter('KITCHEN bread')
+        expect(folderItem('2 Kitchen').getAttribute('aria-expanded')).toBe('true')
+        expect(folderItem('Drafts').getAttribute('aria-expanded')).toBe('true')
+        const found = document.querySelectorAll<HTMLAnchorElement>('a.folder-match')
+        expect(found).toHaveLength(1)
+        expect(found[0]?.textContent).toBe('Bread')
+        expect(found[0]?.getAttribute('href')).toBe(canonicalPath('2 Kitchen/Drafts/Bread.md'))
+        expect(found[0]?.getAttribute('role')).toBe('treeitem')
+        expect(found[0]?.closest('li[aria-expanded]')).toBe(folderItem('Drafts'))
+        // The other notes of the folder are not there: only the notes that match.
+        expect(document.querySelectorAll('a.folder-note')).toHaveLength(1)
+        expect(status()).toBe('1 note matches.')
+        // The keys file and one part of the title index, and no file of the notes of a folder.
+        const added = loaded.slice(before)
+        expect(added[0]).toBe('/-/search/titles.json')
+        expect(added).toHaveLength(2)
+        expect(added[1]).toMatch(/^\/-\/search\/titles\/[0-9a-f]+\.[0-9a-f]{8}\.json$/u)
+    })
+
+    test('loads no title file for a query of one letter, and the keys file one time', async () => {
+        await mount()
+        await typeFilter('b')
+        expect(titleLoads()).toEqual([])
+        await typeFilter('bread')
+        await typeFilter('herbs')
+        await typeFilter('bread')
+        expect(titleLoads().filter((path) => path === '/-/search/titles.json')).toHaveLength(1)
+        expect(matchesShown()).toEqual(['Bread'])
+    })
+
+    test('shows the folders that match first, then adds the notes, and counts both', async () => {
+        await mount()
+        let open = (): void => undefined
+        gate = new Promise((resolve) => {
+            open = resolve
+        })
+        await typeFilter('garden')
+        expect(folderItem('10 Garden').getAttribute('aria-expanded')).toBe('false')
+        expect(matchesShown()).toEqual([])
+        expect(status()).toBe('1 folder matches. Looking for the notes…')
+        open()
+        await settle()
+        expect(matchesShown()).toEqual(['Garden herbs'])
+        expect(folderItem('10 Garden').getAttribute('aria-expanded')).toBe('false')
+        expect(status()).toBe('1 folder and 1 note match.')
+    })
+
+    test('keeps the folders that match when the titles do not load, says it plainly, and tries again', async () => {
+        const kept = files
+        files = new Map([...files].filter(([path]) => !path.startsWith('/-/search/')))
+        await mount()
+        await typeFilter('garden')
+        expect(folderItem('10 Garden')).toBeDefined()
+        expect(status()).toBe('1 folder matches. The titles of the notes could not load.')
+        await typeFilter('bread')
+        expect(parts().tree.hidden).toBe(true)
+        expect(status()).toBe('No folder matches. The titles of the notes could not load.')
+        files = kept
+        await typeFilter('bread herbs')
+        expect(status()).toBe('No folder and no note match.')
+        await typeFilter('bread')
+        expect(matchesShown()).toEqual(['Bread'])
+    })
+
+    test('marks the note of the current page among the notes found, and reveals it with the filter kept', async () => {
+        const bread = '2 Kitchen/Drafts/Bread.md'
+        const reveal = document.createElement('button')
+        document.body.append(reveal)
+        await mountFolderTree(
+            document,
+            { ...parts(), reveal },
+            {
+                listPath: '/-/folders/data.json',
+                load,
+                here: { folder: '2 Kitchen/Drafts', note: canonicalPath(bread) }
+            }
+        )
+        await settle()
+        await typeFilter('bread')
+        const current = document.querySelector<HTMLElement>('a.folder-match[aria-current="page"]')
+        expect(current?.textContent).toBe('Bread')
+        const before = loaded.length
+        reveal.click()
+        await settle()
+        expect(parts().filter.value).toBe('bread')
+        expect(document.activeElement).toBe(current)
+        expect(loaded).toHaveLength(before)
     })
 })

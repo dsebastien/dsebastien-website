@@ -5,11 +5,15 @@ import {
     folderNotesFile,
     folderNotesFrom,
     notesOf,
+    titleQueryOf,
     type FolderListData,
     type FolderNode,
-    type FolderNoteEntry
+    type FolderNoteEntry,
+    type TreeNote
 } from './folder-format.ts'
 import { treeKey, type TreeRow } from './tree-keys.ts'
+import type { TitleSources } from '../search/site-sources.ts'
+import type { partOf, TitleRow } from '../search/titles.ts'
 
 // The folder tree of the folders page and of the drawer (issue 205, NAV-15;
 // issue 211): it loads the folder list (PERF-26), shows the filter and the
@@ -21,6 +25,11 @@ import { treeKey, type TreeRow } from './tree-keys.ts'
 // The tree follows the tree pattern of WAI-ARIA: `tree`, `treeitem` and
 // `group`, `aria-expanded` on a folder, one row in the tab order, and the
 // keys of `tree-keys.ts`. A note is a plain link.
+// The filter finds folders by their names and notes by their titles (issue
+// 293): it reads the title index of the search, from the URLs of the palette
+// so that the browser keeps one copy, and only from the first query that
+// needs it. The folders that match show first, the notes when their part of
+// the index comes.
 
 /** The notes that a folder shows before its row "Show all N notes". */
 export const NOTES_SHOWN = 100
@@ -32,6 +41,15 @@ const FILTER_ROWS = 400
 const FILTER_DELAY = 150
 
 const SVG = 'http://www.w3.org/2000/svg'
+
+/** What the filter reads of the title index of the search, loaded at its first query (issue 293). */
+interface TitleReader {
+    readonly sources: TitleSources
+    readonly partOf: typeof partOf
+}
+
+/** Where the notes of a filter stand: found, still searched, or not searched as the titles did not load. */
+type TitleState = 'done' | 'looking' | 'failed'
 
 /** The notes of a folder that came from another folder list: a deploy came after the page loaded. */
 class OtherList extends Error {}
@@ -120,6 +138,50 @@ export async function mountFolderTree(
 
     // The notes of each folder, loaded one time, beside the folder list.
     const notesFolder = listPath.slice(0, listPath.lastIndexOf('/') + 1)
+
+    // The title index of the search: its code and its keys load at the first
+    // query that needs them, and each part one time.
+    let reader: Promise<TitleReader> | undefined
+    const titleReader = (): Promise<TitleReader> => {
+        if (reader === undefined) {
+            const reading = Promise.all([
+                import('../palette/site-paths.ts'),
+                import('../search/site-sources.ts'),
+                import('../search/titles.ts')
+            ]).then(([paths, site, titles]) => ({
+                sources: site.titleSources(paths.TITLES, load),
+                partOf: titles.partOf
+            }))
+            reading.catch(() => {
+                if (reader === reading) reader = undefined
+            })
+            reader = reading
+        }
+        return reader
+    }
+    const titleParts = new Map<string, Promise<readonly TitleRow[] | undefined>>()
+    /** The rows of the one part of the title index that answers these words; none when no title can. */
+    const titleRowsFor = async (words: string): Promise<readonly TitleRow[]> => {
+        const { sources, partOf } = await titleReader()
+        // A part that a new publication renamed makes the sources read the keys again, one time.
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            const keys = await sources.keys()
+            const part = partOf(words, keys)
+            if (part === undefined) return []
+            let reading = titleParts.get(part.key)
+            if (reading === undefined) {
+                reading = sources.part(part.key, keys)
+                titleParts.set(part.key, reading)
+            }
+            const rows = await reading.catch((error: unknown) => {
+                titleParts.delete(part.key)
+                throw error
+            })
+            if (rows !== undefined) return rows
+            titleParts.delete(part.key)
+        }
+        return []
+    }
     const loads = new Map<number, Promise<readonly FolderNoteEntry[]>>()
     const notesOfFolder = (node: FolderNode): Promise<readonly FolderNoteEntry[]> => {
         let loading = loads.get(node.file)
@@ -180,25 +242,28 @@ export async function mountFolderTree(
         return item
     }
 
+    /** The row of a note: a plain link, marked when a filter found it by its title. */
+    const noteItem = (note: TreeNote, found: boolean): HTMLLIElement => {
+        const item = document.createElement('li')
+        item.setAttribute('role', 'none')
+        const link = document.createElement('a')
+        link.setAttribute('role', 'treeitem')
+        link.className = found ? 'folder-note folder-match' : 'folder-note'
+        link.href = note.path
+        link.tabIndex = -1
+        link.textContent = note.title
+        if (here !== undefined && note.path === here.note) {
+            link.setAttribute('aria-current', 'page')
+            link.classList.add('folder-current')
+        }
+        item.append(link)
+        return item
+    }
+
     const noteItems = (shown: Shown, from: number, to: number): HTMLLIElement[] =>
         notesOf(shown.node.path, shown.notes)
             .slice(from, to)
-            .map((note) => {
-                const item = document.createElement('li')
-                item.setAttribute('role', 'none')
-                const link = document.createElement('a')
-                link.setAttribute('role', 'treeitem')
-                link.className = 'folder-note'
-                link.href = note.path
-                link.tabIndex = -1
-                link.textContent = note.title
-                if (here !== undefined && note.path === here.note) {
-                    link.setAttribute('aria-current', 'page')
-                    link.classList.add('folder-current')
-                }
-                item.append(link)
-                return item
-            })
+            .map((note) => noteItem(note, false))
 
     const moreItem = (shown: Shown): HTMLLIElement => {
         const item = document.createElement('li')
@@ -212,12 +277,14 @@ export async function mountFolderTree(
     }
 
     /**
-     * The rows of a folder: its folders, then its first notes, then the row
-     * that shows them all. The notes come when their file has loaded; until
-     * then a line that is not a row of the tree says so.
+     * The rows of a folder: its folders, the notes that a filter found in it,
+     * then its first notes, then the row that shows them all. The notes come
+     * when their file has loaded; until then a line that is not a row of the
+     * tree says so.
      */
     const fill = (list: HTMLUListElement, node: FolderNode): number => {
-        list.append(...node.folders.map(folderItem))
+        const found = node.found ?? []
+        list.append(...node.folders.map(folderItem), ...found.map((note) => noteItem(note, true)))
         if (node.own > 0) {
             const waiting = document.createElement('li')
             waiting.setAttribute('role', 'none')
@@ -247,7 +314,7 @@ export async function mountFolderTree(
                 }
             )
         }
-        return node.folders.length + Math.min(node.own, NOTES_SHOWN + 1)
+        return node.folders.length + found.length + Math.min(node.own, NOTES_SHOWN + 1)
     }
 
     const expand = (item: Element): number => {
@@ -342,8 +409,9 @@ export async function mountFolderTree(
      * shows, as far as it has them: their notes load, and the current note is
      * marked. Folders that are open stay open.
      *
-     * @returns the folder of the note when its notes show, else `undefined`
-     *   (a filter hides them, or the list does not have the whole path)
+     * @returns the folder of the note when its notes show, or when a filter
+     *   found the note in it, else `undefined` (a filter hides it, or the
+     *   list does not have the whole path)
      */
     const openHere = (): FolderNode | undefined => {
         if (here === undefined || shownRoot === undefined) return undefined
@@ -360,8 +428,9 @@ export async function mountFolderTree(
             list = group
             node = next
         }
-        // A folder of a filter shows no notes of its own: only a folder of the list does.
-        return listed.has(node) ? node : undefined
+        // A folder of a filter shows no notes of its own, only the notes found in it.
+        const found = node.found?.some((note) => note.path === here.note) ?? false
+        return listed.has(node) || found ? node : undefined
     }
 
     tree.addEventListener('click', (event) => {
@@ -416,23 +485,75 @@ export async function mountFolderTree(
     })
 
     let timer: ReturnType<typeof setTimeout> | undefined
-    const apply = (): void => {
-        clearTimeout(timer)
-        timer = undefined
-        const query = filter.value
-        const kept = filteredTree(top, query)
+    /** The number of the last filter: a part of the title index that comes late serves it only. */
+    let asked = 0
+
+    /** The folders that match whole and the notes found under a tree of a filter. */
+    const matchesIn = (node: FolderNode): { folders: number; notes: number } => {
+        if (node !== top && listed.has(node)) return { folders: 1, notes: 0 }
+        return node.folders.reduce(
+            (sum, inside) => {
+                const one = matchesIn(inside)
+                return { folders: sum.folders + one.folders, notes: sum.notes + one.notes }
+            },
+            { folders: 0, notes: node.found?.length ?? 0 }
+        )
+    }
+
+    /** The status line of a filter. */
+    const matchLine = (folders: number, notes: number, state: TitleState): string => {
+        const counts = [
+            ...(folders > 0 ? [counted(folders, 'folder', 'folders')] : []),
+            ...(notes > 0 ? [counted(notes, 'note', 'notes')] : [])
+        ]
+        let line = `${counts.join(' and ')} ${folders + notes === 1 ? 'matches' : 'match'}.`
+        if (counts.length === 0) {
+            line = state === 'done' ? 'No folder and no note match.' : 'No folder matches.'
+        }
+        if (state === 'looking') return `${line} Looking for the notes…`
+        if (state === 'failed') return `${line} The titles of the notes could not load.`
+        return line
+    }
+
+    /** Shows the tree of a filter (when `draw`), and says what matches. */
+    const showFilter = (kept: FolderNode | undefined, state: TitleState, draw: boolean): void => {
         if (kept === undefined) {
             shownRoot = undefined
             tree.replaceChildren()
             tree.hidden = true
-            say('No folder and no note match.')
+            say(matchLine(0, 0, state))
             return
         }
         tree.hidden = false
         const filtered = kept !== top
-        show(kept, filtered)
-        if (!filtered) openHere()
-        say(filtered ? `${counted(kept.count, 'note', 'notes')} in the folders that match.` : '')
+        if (draw) {
+            show(kept, filtered)
+            if (!filtered) openHere()
+        }
+        const { folders: matched, notes } = matchesIn(kept)
+        say(filtered ? matchLine(matched, notes, state) : '')
+    }
+
+    const apply = (): void => {
+        clearTimeout(timer)
+        timer = undefined
+        asked += 1
+        const ask = asked
+        const query = filter.value
+        const words = titleQueryOf(top, query)
+        showFilter(filteredTree(top, query), words === undefined ? 'done' : 'looking', true)
+        if (words === undefined) return
+        titleRowsFor(words).then(
+            (rows) => {
+                if (ask !== asked) return
+                const kept = filteredTree(top, query, rows)
+                // The tree is drawn again only when notes were found: the folders already show.
+                showFilter(kept, 'done', kept !== undefined && matchesIn(kept).notes > 0)
+            },
+            () => {
+                if (ask === asked) showFilter(filteredTree(top, query), 'failed', false)
+            }
+        )
     }
     filter.addEventListener('input', () => {
         clearTimeout(timer)
@@ -450,16 +571,16 @@ export async function mountFolderTree(
             folder = openHere()
         }
         if (folder === undefined) return
-        notesOfFolder(folder).then(
-            () => {
-                const current = tree.querySelector<HTMLElement>('.folder-current')
-                if (current === null) return
-                scrollTreeTo(current)
-                enter(current)
-                current.focus({ preventScroll: true })
-            },
-            () => undefined
-        )
+        const focusCurrent = (): void => {
+            const current = tree.querySelector<HTMLElement>('.folder-current')
+            if (current === null) return
+            scrollTreeTo(current)
+            enter(current)
+            current.focus({ preventScroll: true })
+        }
+        // A note that a filter found shows already: no file of notes to wait for.
+        if (!listed.has(folder)) focusCurrent()
+        else notesOfFolder(folder).then(focusCurrent, () => undefined)
     }
     reveal?.addEventListener('click', revealHere)
     reveal?.removeAttribute('disabled')

@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { Window } from 'happy-dom'
+import { titleFilesOf } from '../search/title-files.ts'
+import { titleIndexOf } from '../search/titles.ts'
 import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
 import { startFoldersPage } from './folders-page.ts'
 
 // The script of the folder tree page with the split data (issue 211): a DOM
 // test of what it loads and when. The page loads the folder list, then the
 // notes of a folder only when the reader opens it; the filter reads the
-// names of the folders only.
+// names of the folders, and the title index of the search for the titles of
+// the notes (issue 293), as the drawer does.
 
 function note(vaultPath: string): { vaultPath: string; path: string; title: string } {
     const name = vaultPath.slice(vaultPath.lastIndexOf('/') + 1).replace(/\.md$/u, '')
@@ -51,6 +54,11 @@ beforeEach(() => {
             one.text
         ])
     ])
+    const titles = titleFilesOf(
+        titleIndexOf(NOTES.map((one) => ({ ...one, aliases: [], type: '' })))
+    )
+    files.set('/-/search/titles.json', titles.keys)
+    for (const [name, text] of titles.parts) files.set(`/-/search/titles/${name}.json`, text)
     loaded = []
 })
 
@@ -172,15 +180,35 @@ describe('the folders page with the split data (issue 211)', () => {
         field.dispatchEvent(new window.Event('input') as unknown as Event)
         await new Promise((resolve) => setTimeout(resolve, 200))
         await settle()
-        expect(loaded).toHaveLength(before)
+        // No file of notes: the keys of the title index and one part (issue 293).
+        const added = loaded.slice(before)
+        expect(added[0]).toBe('/-/search/titles.json')
+        expect(added).toHaveLength(2)
+        expect(added.filter((path) => path.startsWith('/-/folders/'))).toEqual([])
         const garden = folderItem('10 Garden')
         expect(garden.getAttribute('aria-expanded')).toBe('true')
         expect(notesIn(garden)).toEqual([])
         expect(folderItem('Beds').getAttribute('aria-expanded')).toBe('false')
-        expect(status()).toContain('2 notes')
+        expect(status()).toBe('1 folder matches.')
         click(folderItem('Beds'))
         await settle()
         expect(notesIn(folderItem('Beds'))).toHaveLength(2)
+    })
+
+    test('finds a note by its title as the drawer does (issue 293)', async () => {
+        await startFoldersPage(document, load)
+        await settle()
+        const field = document.querySelector<HTMLInputElement>('[data-folders-filter]')
+        if (field === null) throw new Error('no filter')
+        field.value = 'garden compost'
+        field.dispatchEvent(new window.Event('input') as unknown as Event)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await settle()
+        const garden = folderItem('10 Garden')
+        expect(garden.getAttribute('aria-expanded')).toBe('true')
+        expect(notesIn(garden)).toEqual([canonicalPath('10 Garden/Compost.md')])
+        expect(garden.querySelector('a.folder-match')?.textContent).toBe('Compost')
+        expect(status()).toBe('1 note matches.')
     })
 
     test('asks for a reload when the notes of a folder belong to another list', async () => {
