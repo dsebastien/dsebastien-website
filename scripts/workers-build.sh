@@ -4,6 +4,10 @@
 # content store, then runs the deploy of the preview target. It runs only in
 # Workers Builds, and never for the production host.
 #
+# Each branch has one fixed Worker (point 6 of issue 290): the build token can
+# edit every Worker of the account, so a target copied to the wrong build
+# stops here. The names are SHA-256 hashes: this repository names no Worker.
+#
 # Build variables: NOTES_TARGET (the JSON of the target file),
 # CONTENT_STORE_REPO (owner/name), NODE_OPTIONS (the heap limit).
 # Build secrets: CONTENT_STORE_TOKEN (read-only, the content store only) and
@@ -18,6 +22,15 @@ stamp() {
 for name in NOTES_TARGET CONTENT_STORE_REPO CONTENT_STORE_TOKEN VAULT_PUBLISH_SEAL_KEY; do
     [[ -n "${!name:-}" ]] || { echo "${name} is not set"; exit 1; }
 done
+node -e '
+const target = JSON.parse(process.env.NOTES_TARGET)
+const production = process.env.WORKERS_CI_BRANCH === "deploy/production"
+const worker = production
+    ? "ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309"
+    : "ca56d0d063e31c5878be4ba3b4e048f48e85b8f0f8607758217b5bc34a94906e"
+const name = require("node:crypto").createHash("sha256").update(String(target.worker)).digest("hex")
+process.exit(name === worker && (target.noindex === true) === !production ? 0 : 1)
+' || { echo 'the target does not match the branch'; exit 1; }
 node -e 'process.exit(JSON.parse(process.env.NOTES_TARGET).noindex === true ? 0 : 1)' \
     || { echo 'the target is not a noindex host: the trial is for the preview host only'; exit 1; }
 
