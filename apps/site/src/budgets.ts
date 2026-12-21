@@ -86,6 +86,118 @@ export const LIVE_SEARCH_SIZE = {
     titleKeys: 1_811
 } as const
 
+/**
+ * The profile of a built full-text index (issue 275, `bun scripts/search-profile.ts`):
+ * what the bytes of a first search depend on. Numbers only. The shares of the
+ * quantiles are `PROFILE_SHARES` of `scripts/corpus.ts`.
+ */
+export interface SearchProfile {
+    /** The pages of the index. */
+    readonly pages: number
+    /** The words of the index, after the stemming of Pagefind. */
+    readonly words: number
+    /** The words of a page, at each share. */
+    readonly wordsPerPage: readonly number[]
+    /** The anchors (the headings with an id) of a page, at each share. */
+    readonly anchorsPerPage: readonly number[]
+    /**
+     * The most frequent words: their pages, their occurrences in a page that
+     * has them, and 1 for a word of 4 letters or more.
+     */
+    readonly frequentWords: readonly (readonly [pages: number, occurrences: number, long: number])[]
+    /** The pages of the word of some ranks after them, up to the last word. */
+    readonly wordSpread: readonly (readonly [rank: number, pages: number])[]
+    /** The bytes of the metadata of Pagefind, which each search loads. */
+    readonly metaBytes: number
+    /** The chunks of the index, and their bytes. */
+    readonly chunks: number
+    readonly chunkBytes: number
+    /** The bytes of the chunk of each of the 12 most frequent words of 4 letters or more. */
+    readonly frequentChunkBytes: readonly number[]
+    /** The bytes of a fragment (the result of one page), at each share. */
+    readonly fragmentBytes: readonly number[]
+}
+
+/**
+ * The profile of the full-text index of the live site (issue 275), from its
+ * built files (site 79a3373e, content of 2026-12-20). The invented notes of
+ * `bun run budgets:search` copy its words per page and the spread of its
+ * words; the other numbers are there to compare. To update it, run
+ * `bun scripts/search-profile.ts <the -/search folder of a build of the live
+ * content>` and paste its output here.
+ */
+export const LIVE_SEARCH_PROFILE: SearchProfile = {
+    pages: 21_721,
+    words: 319_543,
+    wordsPerPage: [2, 32, 40, 74, 168, 555, 3_376, 56_580],
+    anchorsPerPage: [0, 0, 2, 6, 6, 8, 22, 250],
+    frequentWords: [
+        [16_948, 3.7, 1],
+        [16_208, 1.2, 1],
+        [15_867, 1.2, 1],
+        [15_853, 8, 0],
+        [15_484, 3.3, 1],
+        [14_140, 2.8, 0],
+        [13_961, 18.2, 0],
+        [13_253, 1, 0],
+        [12_730, 2.2, 0],
+        [12_447, 0.4, 0],
+        [12_266, 1, 1],
+        [12_141, 1.1, 1],
+        [12_064, 1.1, 1],
+        [11_880, 1.2, 0],
+        [11_736, 1.2, 0],
+        [11_656, 1.4, 1],
+        [11_510, 2.1, 0],
+        [11_462, 1.1, 1],
+        [11_320, 1, 0],
+        [11_307, 1, 0],
+        [11_275, 0.8, 1],
+        [10_964, 8, 0],
+        [10_957, 12.9, 0],
+        [10_468, 1, 1],
+        [10_130, 1, 0],
+        [9_839, 12, 0],
+        [9_623, 1.2, 1],
+        [9_154, 7.1, 0],
+        [9_076, 1.1, 0],
+        [8_671, 1, 0],
+        [8_563, 7.8, 0],
+        [8_171, 7.1, 0],
+        [8_126, 1.8, 0],
+        [7_748, 10.6, 0],
+        [6_947, 5.5, 1],
+        [6_568, 1.2, 1],
+        [6_442, 6.1, 0],
+        [6_425, 1.4, 1],
+        [6_349, 11.4, 0],
+        [6_347, 1.3, 1]
+    ],
+    wordSpread: [
+        [50, 5_459],
+        [100, 3_275],
+        [200, 2_046],
+        [500, 1_113],
+        [1_000, 606],
+        [2_000, 231],
+        [5_000, 59],
+        [10_000, 20],
+        [20_000, 7],
+        [50_000, 2],
+        [100_000, 1],
+        [200_000, 1],
+        [319_543, 0]
+    ],
+    metaBytes: 152_181,
+    chunks: 546,
+    chunkBytes: 21_247_311,
+    frequentChunkBytes: [
+        94_286, 37_648, 38_573, 91_673, 25_300, 31_691, 20_728, 53_115, 39_309, 36_400, 35_609,
+        17_772
+    ],
+    fragmentBytes: [152, 308, 495, 644, 1_014, 2_078, 8_962, 91_038]
+}
+
 /** The size of the search data that `inventedSearchData()` makes. */
 export interface SearchDataSize {
     readonly entries: number

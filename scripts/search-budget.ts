@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import * as pagefind from 'pagefind'
 import { generateCorpus } from './corpus.ts'
+import { searchProfileOf } from './search-profile.ts'
 import { sourceOf } from '../apps/plugin/src/publishing/clean.ts'
 import { aliasesOf } from '../apps/plugin/src/publishing/frontmatter.ts'
 import {
@@ -12,7 +13,9 @@ import {
     FIRST_SEARCH_BROTLI,
     firstSearchFailure,
     inventedSearchData,
-    LIVE_SEARCH_SIZE
+    LIVE_SEARCH_PROFILE,
+    LIVE_SEARCH_SIZE,
+    type SearchProfile
 } from '../apps/site/src/budgets.ts'
 import { createSearch } from '../apps/site/src/search/engine.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
@@ -47,9 +50,14 @@ interface TitleKeys {
 //   bun run budgets:search [--vault <folder>]
 //
 // Without a vault, the data is invented and of the size of the live site
-// (issue 275, `LIVE_SEARCH_SIZE`): its notes for the full text, titles of
-// invented words with about its parts, and its noindex list, which the
-// random note reads from a file of its own that no search loads. With a vault
+// (issue 275, `LIVE_SEARCH_SIZE`): its notes for the full text, whose text
+// copies the profile of its full-text index (`LIVE_SEARCH_PROFILE`: the words
+// and the headings of a page, the spread of the words, see
+// `search-profile.ts`), titles of invented words with about its parts, and
+// its noindex list, which the random note reads from a file of its own that
+// no search loads. The full text indexes each note as the part of a note page
+// that the build marks (`pageOf()`), and the output gives the profile of
+// what it indexed next to the live one. With a vault
 // (the export of the published notes of the author, `.cache/published/vault`)
 // the titles are the ones of its notes. The script prints numbers only, never
 // a word or a name of a note, so its numbers can stay out of this repository.
@@ -174,7 +182,12 @@ interface MeasuredNote {
 /** The notes of a vault folder, or the invented notes of the size of the live site. */
 async function* measuredNotes(vault: string | undefined): AsyncGenerator<MeasuredNote> {
     if (vault === undefined) {
-        for (const file of generateCorpus({ seed: 1, notes: LIVE_SEARCH_SIZE.entries })) {
+        const corpus = generateCorpus({
+            seed: 1,
+            notes: LIVE_SEARCH_SIZE.entries,
+            text: LIVE_SEARCH_PROFILE
+        })
+        for (const file of corpus) {
             if (file.path.endsWith('.md')) {
                 yield { path: file.path, source: new TextDecoder().decode(file.bytes) }
             }
@@ -197,6 +210,55 @@ async function notePaths(vault: string): Promise<string[]> {
 /** The text of a note without its properties. */
 function bodyOf(source: string): string {
     return source.startsWith('---\n') ? source.slice(source.indexOf('\n---', 4) + 4) : source
+}
+
+function escaped(text: string): string {
+    return text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+}
+
+/**
+ * The part of a note page that the full-text index reads, as the build marks
+ * it: the title, the label of the type, then the text, where a heading has an
+ * id (an anchor of the fragment) and an embed is an image (the image of the
+ * fragment). The Markdown of a line stays as it is.
+ */
+function pageOf(title: string, body: string): string {
+    const parts = [`<h1>${escaped(title)}</h1>`, '<p data-pagefind-meta="type">Permanent note</p>']
+    for (const line of body.split('\n')) {
+        const heading = /^(#{1,6})\s+(.+)$/u.exec(line)
+        const embed = /^!\[\[([^|\]]+)/u.exec(line)
+        if (heading !== null) {
+            const level = Math.max(2, heading[1]?.length ?? 2)
+            const text = heading[2] ?? ''
+            const id = text.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, '-')
+            parts.push(
+                `<h${String(level)} id="${escaped(id)}">${escaped(text)}</h${String(level)}>`
+            )
+        } else if (embed !== null) {
+            parts.push(
+                `<img src="/-/attachments/${escaped(embed[1] ?? '')}" alt="${escaped(title)}">`
+            )
+        } else if (line.trim() !== '') {
+            parts.push(`<p>${escaped(line)}</p>`)
+        }
+    }
+    return `<html lang="en"><body><main data-pagefind-body>${parts.join('')}</main></body></html>`
+}
+
+/** The numbers of a profile that the bytes of a first search follow most. */
+function weightOf(profile: SearchProfile): Record<string, number | readonly number[]> {
+    return {
+        metaBytes: profile.metaBytes,
+        chunks: profile.chunks,
+        frequentChunkBytes: profile.frequentChunkBytes,
+        fragmentBytes: profile.fragmentBytes,
+        wordsPerPage: profile.wordsPerPage,
+        anchorsPerPage: profile.anchorsPerPage
+    }
 }
 
 async function main(): Promise<void> {
@@ -241,16 +303,12 @@ async function main(): Promise<void> {
         for (const word of new Set(foldedWords(body))) {
             if (/^\p{L}{4,}$/u.test(word)) counts.set(word, (counts.get(word) ?? 0) + 1)
         }
-        await index.addCustomRecord({
-            url,
-            content: `${title}. ${body}`,
-            language: 'en',
-            // The type label of a real note page goes into each fragment too.
-            meta: { title, type: 'Permanent note' }
-        })
+        const added = await index.addHTMLFile({ url, content: pageOf(title, body) })
+        if (added.errors.length > 0) throw new Error('Pagefind refused a page')
     }
     await index.writeFiles({ outputPath: join(output, 'pagefind') })
     await pagefind.close()
+    const profile = await searchProfileOf(join(output, 'pagefind'))
 
     // The files of the title index, as the build writes them.
     const titles = titleFilesOf(titleIndexOf(entries))
@@ -317,7 +375,10 @@ async function main(): Promise<void> {
                 typingSessionMedian: median(sessions),
                 typingSessionWorst: Math.max(...sessions),
                 typingSessionsAboveBudget: sessions.filter((bytes) => bytes > FIRST_SEARCH_BROTLI)
-                    .length
+                    .length,
+                // What the measure read, next to the live site (`LIVE_SEARCH_PROFILE`).
+                fullText: weightOf(profile),
+                liveFullText: weightOf(LIVE_SEARCH_PROFILE)
             },
             null,
             2

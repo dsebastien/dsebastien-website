@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { inflateSync } from 'node:zlib'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { generateCorpus, type CorpusFile } from './corpus.ts'
+import { generateCorpus, type CorpusFile, type TextShape } from './corpus.ts'
 
 // Issue 18: one command writes a vault of full size from invented content, so
 // that prototypes and budget tests run without any real note.
@@ -13,8 +13,8 @@ const COMMAND = join(ROOT, 'scripts', 'generate-corpus.ts')
 /** The digest of the corpus of seed 1 with 50 notes. */
 const PINNED_DIGEST = 'e1cb8e05d85fc123b066e8bcb703c25535f0c92c13474b28bba22d6720a77381'
 
-function corpus(seed: number, notes: number): CorpusFile[] {
-    return [...generateCorpus({ seed, notes })]
+function corpus(seed: number, notes: number, text?: TextShape): CorpusFile[] {
+    return [...generateCorpus({ seed, notes, ...(text === undefined ? {} : { text }) })]
 }
 
 function notesOf(files: CorpusFile[]): { path: string; name: string; text: string }[] {
@@ -229,6 +229,98 @@ describe('corpus of full size', () => {
     test('refuses a seed that it cannot keep', () => {
         expect(() => [...generateCorpus({ seed: 2 ** 32, notes: 1 })]).toThrow('seed')
         expect(() => [...generateCorpus({ seed: 1.5, notes: 1 })]).toThrow('seed')
+    })
+})
+
+// Issue 275: the text of the notes can copy the profile of a full-text index,
+// so that the check of the first search loads fragments and chunks of the
+// live weight.
+describe('corpus with a text shape', () => {
+    /** An invented shape: 1,000 pages, a word in 3 pages of 4, a short word in half of them. */
+    const SHAPE: TextShape = {
+        pages: 1_000,
+        words: 5_000,
+        wordsPerPage: [20, 30, 40, 80, 150, 400, 2_000, 4_000],
+        anchorsPerPage: [0, 0, 1, 2, 3, 5, 10, 20],
+        frequentWords: [
+            [750, 3, 1],
+            [500, 1, 0]
+        ],
+        wordSpread: [
+            [100, 60],
+            [1_000, 5],
+            [5_000, 1]
+        ]
+    }
+    const shaped = corpus(1, 1_000, SHAPE)
+    /** The words of the text of each note, with its title. */
+    const texts = notesOf(shaped).map((note) => {
+        // The text without its properties and its embed, which is no word of the text.
+        const body = note.text
+            .slice(note.text.indexOf('\n---', 4) + 4)
+            .replace(/!\[\[[^\]]*\]\]/gu, '')
+        const words: string[] = `${note.name}. ${body}`.toLowerCase().match(/\p{L}+/gu) ?? []
+        return words
+    })
+    const median = (values: number[]): number =>
+        [...values].sort((one, two) => one - two)[Math.floor(values.length / 2)] ?? 0
+    /** The words in the most notes, and the notes of each. */
+    const frequent = (() => {
+        const pages = new Map<string, number>()
+        for (const text of texts) {
+            for (const word of new Set(text)) pages.set(word, (pages.get(word) ?? 0) + 1)
+        }
+        return [...pages].sort((one, two) => two[1] - one[1])
+    })()
+
+    test('keeps the rest of the corpus as it is', () => {
+        const plain = corpus(1, 1_000)
+        expect(shaped.map((file) => file.path)).toEqual(plain.map((file) => file.path))
+        expect(shaped.filter((file) => file.path.endsWith('.png'))).toEqual(
+            plain.filter((file) => file.path.endsWith('.png'))
+        )
+        expect(digest(corpus(1, 1_000, SHAPE))).toBe(digest(shaped))
+    })
+
+    test('gives the notes the words per page of the shape', () => {
+        const lengths = texts.map((text) => text.length)
+        expect(median(lengths)).toBeGreaterThan(65)
+        expect(median(lengths)).toBeLessThan(95)
+        expect(Math.max(...lengths)).toBeLessThan(4_400)
+        expect(Math.max(...lengths)).toBeGreaterThan(1_000)
+    })
+
+    test('puts each frequent word in its share of the pages, more often in a long page', () => {
+        const [first, second] = frequent
+        expect(first?.[1]).toBeGreaterThan(700)
+        expect(first?.[1]).toBeLessThan(800)
+        expect(first?.[0].length).toBeGreaterThanOrEqual(4)
+        // The short word: 2 letters, in about half of the pages.
+        expect(second?.[0]).toHaveLength(2)
+        expect(second?.[1]).toBeGreaterThan(450)
+        expect(second?.[1]).toBeLessThan(550)
+        const word = first?.[0] ?? ''
+        const having = texts.filter((text) => text.includes(word))
+        const occurrences = having.map((text) => text.filter((one) => one === word).length)
+        const mean = occurrences.reduce((sum, count) => sum + count, 0) / having.length
+        // About its occurrences: the densest pages keep a share of their words for the others.
+        expect(mean).toBeGreaterThan(2)
+        expect(mean).toBeLessThan(3.5)
+        const longest = having.reduce((one, two) => (two.length > one.length ? two : one))
+        expect(longest.filter((one) => one === word).length).toBeGreaterThan(10)
+    })
+
+    test('spreads the other words over about the words of the shape', () => {
+        expect(frequent.length).toBeGreaterThan(3_000)
+        expect(frequent.length).toBeLessThan(6_500)
+        // The third word is the most frequent of the others, near its share.
+        expect(frequent[2]?.[1]).toBeLessThan(500)
+    })
+
+    test('refuses a shape without a value for each share', () => {
+        expect(() => [
+            ...generateCorpus({ seed: 1, notes: 1, text: { ...SHAPE, wordsPerPage: [1, 2] } })
+        ]).toThrow('one value per share')
     })
 })
 
