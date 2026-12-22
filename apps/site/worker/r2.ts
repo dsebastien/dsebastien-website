@@ -1,6 +1,6 @@
 import type { AttachmentStorage } from '../../plugin/src/publishing/ports.ts'
 import { imageKeyOf } from '@dsebastien-website/resolver'
-import type { ClaimStorage } from './shared-lock.ts'
+import type { ClaimObject, ClaimStorage } from './shared-lock.ts'
 
 // The object storage of the host as the deployment reaches it (issue 32):
 // the REST API of Cloudflare for the objects of a bucket of an account, with
@@ -38,6 +38,23 @@ export interface R2Access {
     readonly fetch?: Fetch
     /** A pause of a number of milliseconds, before a try again. By default a timer. */
     readonly wait?: (ms: number) => Promise<void>
+    /**
+     * The most time that one request may take in all, its pauses after a 429
+     * included, in milliseconds: the request is cut and fails when it runs
+     * out (the release of a claim of the shared lock, R191). None by default.
+     */
+    readonly budgetMs?: number
+}
+
+/** A refusal of the object storage, with the status of the answer. */
+export class R2Refusal extends Error {
+    constructor(
+        message: string,
+        readonly status: number
+    ) {
+        super(message)
+        this.name = 'R2Refusal'
+    }
 }
 
 const API = 'https://api.cloudflare.com/client/v4'
@@ -75,7 +92,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** True when the value is the `result` of a list: objects with their names. */
-function isObjectList(value: unknown): value is { key: string }[] {
+function isObjectList(value: unknown): value is { key: string; last_modified?: unknown }[] {
     return (
         Array.isArray(value) &&
         value.every((item) => isRecord(item) && typeof item['key'] === 'string')
@@ -120,7 +137,7 @@ async function bodyOf(response: Response): Promise<unknown> {
 
 /** The calls on the objects of a bucket, with no rule on the names (the guard is in {@link r2Storage}). */
 interface RawObjects {
-    list(prefix?: string): Promise<string[]>
+    list(prefix?: string): Promise<ClaimObject[]>
     put(key: string, bytes: Uint8Array): Promise<void>
     remove(name: string): Promise<boolean>
 }
@@ -132,7 +149,7 @@ interface RawObjects {
 export function r2Storage(access: R2Access): AttachmentStorage {
     const objects = rawObjects(access)
     return {
-        list: () => objects.list(),
+        list: async () => (await objects.list()).map((object) => object.name),
         async put(key, bytes) {
             // A key, or a variant of the image of a key (issue 87).
             if (imageKeyOf(key) === undefined) {
@@ -174,16 +191,25 @@ function rawObjects(access: R2Access): RawObjects {
         url: string,
         init: RequestInit
     ): Promise<{ response: Response; tooMany: boolean }> {
+        const began = Date.now()
+        const budget = access.budgetMs
         for (let tried = 1; ; tried++) {
-            const response = await platformFetch(url, init)
+            const left = budget === undefined ? undefined : budget - (Date.now() - began)
+            const response = await platformFetch(
+                url,
+                left === undefined
+                    ? init
+                    : { ...init, signal: AbortSignal.timeout(Math.max(left, 1)) }
+            )
             if (response.status !== TOO_MANY_REQUESTS) {
                 return { response, tooMany: false }
             }
-            if (tried >= MOST_TRIES) {
+            const pause = pauseAfter(response, tried)
+            if (tried >= MOST_TRIES || (left !== undefined && pause >= left)) {
                 return { response, tooMany: true }
             }
             await response.body?.cancel()
-            await wait(pauseAfter(response, tried))
+            await wait(pause)
         }
     }
 
@@ -199,8 +225,9 @@ function rawObjects(access: R2Access): RawObjects {
         const { response, tooMany } = await send(url, { ...init, headers })
         const body = await bodyOf(response)
         if (!response.ok || !isRecord(body) || body['success'] !== true) {
-            throw new Error(
-                `the object storage refused to ${what} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`
+            throw new R2Refusal(
+                `the object storage refused to ${what} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`,
+                response.status
             )
         }
         return body
@@ -213,7 +240,7 @@ function rawObjects(access: R2Access): RawObjects {
 
     return {
         async list(prefix) {
-            const names: string[] = []
+            const names: ClaimObject[] = []
             let cursor: string | undefined
             const only = prefix === undefined ? '' : `&prefix=${encodeURIComponent(prefix)}`
             for (;;) {
@@ -227,7 +254,18 @@ function rawObjects(access: R2Access): RawObjects {
                 if (!isObjectList(result)) {
                     throw new Error('the object storage gave an answer that is not a list')
                 }
-                names.push(...result.map((item) => item.key))
+                names.push(
+                    ...result.map((item) => {
+                        // The upload time of the object, as the storage gives it.
+                        const time =
+                            typeof item.last_modified === 'string'
+                                ? Date.parse(item.last_modified)
+                                : Number.NaN
+                        return Number.isFinite(time)
+                            ? { name: item.key, uploadedAt: time }
+                            : { name: item.key }
+                    })
+                )
                 const next = isRecord(info) ? info['cursor'] : undefined
                 const truncated = isRecord(info) ? info['is_truncated'] : undefined
                 if (typeof truncated !== 'boolean' && result.length >= PAGE_SIZE) {
@@ -267,8 +305,9 @@ function rawObjects(access: R2Access): RawObjects {
                 return false
             }
             if (!response.ok || !isRecord(body) || body['success'] !== true) {
-                throw new Error(
-                    `the object storage refused to delete ${name} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`
+                throw new R2Refusal(
+                    `the object storage refused to delete ${name} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`,
+                    response.status
                 )
             }
             return true

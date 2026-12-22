@@ -313,7 +313,7 @@ describe('the claims of the shared lock through the API (issue 290)', () => {
     test('lists by prefix, so that the list does not read the whole bucket', async () => {
         const fake = api([page(['-/deploy-claims/1-2-machine-a'])])
         expect(await claims(fake.fetch).list('-/deploy-claims/')).toEqual([
-            '-/deploy-claims/1-2-machine-a'
+            { name: '-/deploy-claims/1-2-machine-a' }
         ])
         expect(fake.asked.map((request) => request.url)).toEqual([
             `${BASE}?per_page=1000&prefix=-%2Fdeploy-claims%2F`
@@ -339,5 +339,46 @@ describe('the claims of the shared lock through the API (issue 290)', () => {
             )
         ).toContain('not a key')
         expect(fake.asked).toEqual([])
+    })
+
+    test('gives the upload time of an object when the API gives last_modified', async () => {
+        const fake = api([
+            json({
+                success: true,
+                errors: [],
+                messages: [],
+                result: [{ key: 'a', last_modified: '2031-04-01T08:00:00.000Z' }, { key: 'b' }],
+                result_info: { is_truncated: false, per_page: 1000 }
+            })
+        ])
+        expect(await claims(fake.fetch).list('a')).toEqual([
+            { name: 'a', uploadedAt: Date.parse('2031-04-01T08:00:00Z') },
+            { name: 'b' }
+        ])
+    })
+
+    test('a refusal carries the status of the answer', async () => {
+        const fake = api([json({ success: false, errors: [{ code: 10000, message: 'x' }] }, 403)])
+        const error = await claims(fake.fetch)
+            .put('-/deploy-claims/1-2-machine-a', new Uint8Array([1]))
+            .catch((caught: unknown) => caught)
+        expect(error).toMatchObject({ name: 'R2Refusal', status: 403 })
+    })
+
+    test('a request with a budget does not wait for a pause that passes it', async () => {
+        const fake = api([tooMany('120')])
+        const waits = pauses()
+        const short = r2Claims({
+            accountId: ACCOUNT,
+            bucket: BUCKET,
+            token: TOKEN,
+            fetch: fake.fetch,
+            wait: waits.wait,
+            budgetMs: 10_000
+        })
+        const message = await rejectionOf(short.remove('-/deploy-claims/1-2-machine-a'))
+        expect(message).toContain('429')
+        expect(waits.waited).toEqual([])
+        expect(fake.asked).toHaveLength(1)
     })
 })

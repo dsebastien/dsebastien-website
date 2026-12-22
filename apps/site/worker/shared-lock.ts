@@ -14,10 +14,17 @@ import { r2Claims } from './r2.ts'
 // expired stops the run, which takes its own claim back. Two runs that claim
 // at the same moment both see the other one and both stop: accepted and safe,
 // the author starts again. An expired claim of another run is ignored and
-// deleted. A claim is the name of an object and its body is one byte that nobody reads, so no read is
-// needed: `<prefix><start ms>-<expiry ms>-<place>-<id>`. The place is `machine`
-// or `cloud`, never a host name or a user name. A claim that cannot be deleted
-// at the end only warns: it expires.
+// deleted. A claim is an object with a body of one byte that nobody reads; its
+// name is `<prefix><start ms>-<expiry ms>-<place>-<id>`, with the place
+// `machine` or `cloud`, never a host name or a user name.
+//
+// Time comes from the storage, never from the local clock: the list gives the
+// upload time of each object, "now" is the upload time of the own claim just
+// written, and a claim is expired when now minus its upload time is over the
+// limit of its place. The times in the name are for a person to read. Only a
+// storage that gives no upload time falls back to the local clock and the
+// times of the names; a claim whose expiry is then more than its limit ahead
+// is invalid and ignored. Clock skew stays possible in that case only.
 //
 // The prefix is in the namespace `-/` that the site reserves, so a note
 // cannot be there, the Worker serves an object only by the key of an
@@ -40,31 +47,48 @@ export const CLOUD_EXPIRES_AFTER_MS = 25 * 60_000
  */
 export const MACHINE_EXPIRES_AFTER_MS = 3 * 60 * 60_000
 
+/** The most time that the release of a claim, or the delete of a leftover, may take. */
+export const RELEASE_BOUND_MS = 10_000
+
 /**
- * The key of the claim that this clone took, kept in a file next to its file
- * lock. A run holds the file lock when it takes a claim, so a claim with the
- * recorded key is the leftover of an earlier run of this clone that died.
+ * The keys of the claims that this clone wrote and did not delete yet, kept in
+ * a file next to its file lock. A run holds the file lock when it takes a
+ * claim, so a claim with a recorded key is the leftover of a run of this clone
+ * that died. A key enters the list before its claim is written and leaves it
+ * after the claim was deleted.
  */
 export interface ClaimRecord {
-    read(): Promise<string | undefined>
-    write(key: string): Promise<void>
-    clear(): Promise<void>
+    /** The keys. It throws when the record cannot be read: that counts as empty. */
+    read(): Promise<string[]>
+    /** Replaces the keys. */
+    write(keys: readonly string[]): Promise<void>
 }
 
-/** The record in a file. */
+/** The record in a file, one key per line. */
 export function fileRecord(file: string): ClaimRecord {
     return {
         async read() {
-            const text = await readFile(file, 'utf8').catch(() => undefined)
-            const key = text?.trim()
-            return key === undefined || key === '' ? undefined : key
+            let text: string
+            try {
+                text = await readFile(file, 'utf8')
+            } catch (error) {
+                if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+                    return []
+                }
+                throw error
+            }
+            return text
+                .split('\n')
+                .map((line) => line.trim())
+                .filter((line) => line !== '')
         },
-        async write(key) {
+        async write(keys) {
+            if (keys.length === 0) {
+                await rm(file, { force: true })
+                return
+            }
             await mkdir(dirname(file), { recursive: true })
-            await writeFile(file, `${key}\n`)
-        },
-        async clear() {
-            await rm(file, { force: true })
+            await writeFile(file, `${keys.join('\n')}\n`)
         }
     }
 }
@@ -72,11 +96,18 @@ export function fileRecord(file: string): ClaimRecord {
 /** Where a deployment runs. */
 export type Place = 'machine' | 'cloud'
 
+/** An object of the claim folder, with its upload time when the storage gives it. */
+export interface ClaimObject {
+    readonly name: string
+    /** The upload time of the object, in milliseconds, as the storage gives it. */
+    readonly uploadedAt?: number
+}
+
 /** What the shared lock needs from the object storage: three calls, no read of a body. */
 export interface ClaimStorage {
-    /** The names of the objects whose name starts with the prefix. */
-    list(prefix: string): Promise<string[]>
-    /** Stores an object with an empty body under the name. */
+    /** The objects whose name starts with the prefix. */
+    list(prefix: string): Promise<ClaimObject[]>
+    /** Stores an object. */
     put(key: string, bytes: Uint8Array): Promise<void>
     /** Removes the object of this name. True when it existed. */
     remove(name: string): Promise<boolean>
@@ -124,139 +155,204 @@ export function placeOf(environment: Record<string, string | undefined>): Place 
     return environment['WORKERS_CI'] === '1' ? 'cloud' : 'machine'
 }
 
+function limitOf(place: Place): number {
+    return place === 'cloud' ? CLOUD_EXPIRES_AFTER_MS : MACHINE_EXPIRES_AFTER_MS
+}
+
 /** What taking the shared lock needs. */
 export interface SharedLockOptions {
     readonly storage: ClaimStorage
+    /** The storage for the release and the delete of a leftover, with a short budget of its own. By default `storage`. */
+    readonly releaseStorage?: ClaimStorage
     readonly place: Place
+    /** The local clock: used only when the storage gives no upload time. */
     readonly now: () => Date
     /** A new id for the claim of this run: letters and digits, a random one by default. */
     readonly id?: () => string
     /** Where a warning goes (a release that failed, a leftover claim that was deleted). */
     readonly warn: (text: string) => void
-    /** The record of the claim of this clone. Only a caller that holds the file lock gives one. */
+    /** The record of the claims of this clone. Only a caller that holds the file lock gives one. */
     readonly record?: ClaimRecord
+    /** The bound of a release, in milliseconds. */
+    readonly releaseBoundMs?: number
 }
 
 /** The shared lock that this run holds. */
 export interface SharedLock {
-    /** Takes the claim back. A failure only warns: the claim expires. */
+    /** Takes the claim back, within a short bound. A failure only warns: the claim expires. */
     release(): Promise<void>
 }
 
+/**
+ * The object storage cannot be reached, or refuses the token: the lock cannot
+ * be taken. A command that must not depend on the storage (the revert) may go on.
+ */
+export class ClaimUnavailable extends Error {
+    constructor(message: string) {
+        super(message)
+        this.name = 'ClaimUnavailable'
+    }
+}
+
 /** A refusal: plain words only, with no id, key or host, as the refusal of the file lock. */
-function refusal(other: Claim): Error {
-    const where = other.place === 'cloud' ? 'at Cloudflare' : 'from a machine'
+function refusal(place: Place, since: number): Error {
+    const where = place === 'cloud' ? 'at Cloudflare' : 'from a machine'
     return new Error(
-        `another deployment of this target runs ${where} (since ${new Date(other.startedAt).toISOString().slice(0, 19)}Z): wait for it to end`
+        `another deployment of this target runs ${where} (since ${new Date(since).toISOString().slice(0, 19)}Z): wait for it to end`
     )
 }
 
-function unreachable(cause: unknown, options: SharedLockOptions): Error {
+function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : String(error)
+}
+
+function unavailable(cause: unknown, options: SharedLockOptions): ClaimUnavailable {
     // The technical text goes to the log only, never into the result.
-    options.warn(
-        `the lock of the deployments: ${cause instanceof Error ? cause.message : String(cause)}`
+    options.warn(`the lock of the deployments: ${messageOf(cause)}`)
+    const status =
+        typeof cause === 'object' && cause !== null && 'status' in cause ? cause.status : undefined
+    return new ClaimUnavailable(
+        status === 401 || status === 403
+            ? 'the lock of the deployments cannot be taken because the host refused the token of the deployment'
+            : 'the lock of the deployments cannot be taken because the object storage cannot be reached'
     )
-    return new Error(
-        'the lock of the deployments cannot be taken because the object storage cannot be reached, so the deployment stops'
-    )
+}
+
+/** The promise, or a failure when it takes more than `ms`. */
+async function bounded<T>(work: Promise<T>, ms: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error('it took too long'))
+        }, ms)
+    })
+    try {
+        return await Promise.race([work, late])
+    } finally {
+        clearTimeout(timer)
+    }
 }
 
 /**
  * Takes the shared lock of the deployments of a target. It throws when
- * another run holds a claim that is not expired, or when the object storage
- * cannot be reached (the run stops: fail closed).
+ * another run holds a claim that is not expired, and a `ClaimUnavailable`
+ * when the object storage cannot be reached or refuses the token (the run
+ * stops: fail closed).
  */
 export async function takeSharedLock(options: SharedLockOptions): Promise<SharedLock> {
-    const { storage } = options
-    const now = options.now().getTime()
+    const { storage, warn } = options
+    const releaser = options.releaseStorage ?? storage
+    const bound = options.releaseBoundMs ?? RELEASE_BOUND_MS
+    const record = options.record
+
+    // The keys of the claims that this clone wrote and did not delete.
+    let kept: string[] = []
+    try {
+        kept = (await record?.read()) ?? []
+    } catch (error) {
+        warn(`the record of the claims cannot be read and counts as empty (${messageOf(error)})`)
+    }
+    const save = async (): Promise<void> => {
+        try {
+            await record?.write(kept)
+        } catch (error) {
+            warn(
+                `the record of the claims could not be written (${messageOf(error)}): a run that dies leaves its claim until it expires`
+            )
+        }
+    }
+
+    // The file lock is held by this run, so the runs of the recorded claims are dead.
+    const stuck = new Set<string>()
+    for (const key of [...kept]) {
+        try {
+            if (await bounded(releaser.remove(key), bound)) {
+                warn('took over the claim of a deployment of this clone that stopped')
+            }
+            kept = kept.filter((item) => item !== key)
+        } catch (error) {
+            stuck.add(key)
+            warn(
+                `the claim of a deployment of this clone that stopped could not be deleted yet (${messageOf(error)})`
+            )
+        }
+    }
+
+    const start = options.now().getTime()
     const own: Claim = {
-        startedAt: now,
-        expiresAt:
-            now + (options.place === 'cloud' ? CLOUD_EXPIRES_AFTER_MS : MACHINE_EXPIRES_AFTER_MS),
+        startedAt: start,
+        expiresAt: start + limitOf(options.place),
         place: options.place,
         id: (options.id ?? (() => randomUUID().replaceAll('-', '')))()
     }
     const key = claimKeyOf(own)
-    // The claim that an earlier run of this clone left, when that run died.
-    const leftover = await options.record?.read().catch(() => undefined)
-    const takeBack = async (): Promise<void> => {
+    const forget = async (): Promise<boolean> => {
         try {
-            await storage.remove(key)
-            await options.record?.clear()
+            await bounded(releaser.remove(key), bound)
+            kept = kept.filter((item) => item !== key)
+            await save()
+            return true
         } catch (error) {
-            options.warn(
-                `the claim of this run could not be deleted (${error instanceof Error ? error.message : String(error)}): it expires by itself`
-            )
+            warn(`the claim of this run could not be deleted (${messageOf(error)}): it expires`)
+            return false
         }
     }
+
+    // The key is recorded before its claim is written: a run that is killed meanwhile leaves a known claim.
+    kept = [...kept, key]
+    await save()
     try {
         await storage.put(key, new Uint8Array([1]))
     } catch (error) {
         // The write may have reached the storage before it failed.
-        await takeBack()
-        throw unreachable(error, options)
+        await forget()
+        throw unavailable(error, options)
     }
+    let objects: ClaimObject[]
     try {
-        await options.record?.write(key)
+        objects = await storage.list(CLAIM_PREFIX)
     } catch (error) {
-        options.warn(
-            `the record of the claim could not be written (${error instanceof Error ? error.message : String(error)}): a run that dies leaves its claim until it expires`
-        )
+        await forget()
+        throw unavailable(error, options)
     }
-    let names: string[]
-    try {
-        names = await storage.list(CLAIM_PREFIX)
-    } catch (error) {
-        await takeBack()
-        throw unreachable(error, options)
-    }
-    let live: Claim | undefined
-    for (const name of names) {
-        const other = name === key ? undefined : claimOf(name)
+
+    // The storage clock: "now" is the upload time of the own claim just written.
+    const uploaded = objects.find((object) => object.name === key)?.uploadedAt
+    const now = uploaded ?? start
+    let live: { place: Place; since: number } | undefined
+    for (const object of objects) {
+        const other =
+            object.name === key || stuck.has(object.name) ? undefined : claimOf(object.name)
         if (other === undefined) {
             continue
         }
-        if (other.expiresAt <= now) {
+        const since =
+            uploaded === undefined ? other.startedAt : (object.uploadedAt ?? other.startedAt)
+        if (uploaded === undefined && other.expiresAt > now + limitOf(other.place)) {
+            // An expiry that far ahead cannot be a real claim: ignored, not deleted.
+            continue
+        }
+        const expired =
+            uploaded === undefined || object.uploadedAt === undefined
+                ? other.expiresAt <= now
+                : now - object.uploadedAt >= limitOf(other.place)
+        if (expired) {
             try {
-                await storage.remove(name)
+                await bounded(releaser.remove(object.name), bound)
             } catch (error) {
-                options.warn(
-                    `a claim that expired could not be deleted (${error instanceof Error ? error.message : String(error)})`
-                )
+                warn(`a claim that expired could not be deleted (${messageOf(error)})`)
             }
             continue
         }
-        if (name === leftover) {
-            // The file lock is held by this run, so the run of that claim is dead.
-            try {
-                await storage.remove(name)
-                options.warn(
-                    `took over the claim of a deployment of this clone that stopped (since ${new Date(other.startedAt).toISOString().slice(0, 19)}Z)`
-                )
-            } catch (error) {
-                options.warn(
-                    `the claim of a deployment of this clone that stopped could not be deleted (${error instanceof Error ? error.message : String(error)})`
-                )
-                live ??= other
-            }
-            continue
-        }
-        live ??= other
+        live ??= { place: other.place, since }
     }
     if (live !== undefined) {
-        await takeBack()
-        throw refusal(live)
+        await forget()
+        throw refusal(live.place, live.since)
     }
     return {
         async release() {
-            try {
-                await storage.remove(key)
-                await options.record?.clear()
-            } catch (error) {
-                options.warn(
-                    `the claim of this run could not be deleted (${error instanceof Error ? error.message : String(error)}): it expires after its time`
-                )
-            }
+            await forget()
         }
     }
 }
@@ -275,12 +371,14 @@ export interface SharedLockAccess {
  */
 export function takeSharedLockFor(
     access: SharedLockAccess,
-    /** The file next to the file lock where the key of the claim is recorded. */
+    /** The file next to the file lock where the keys of the claims are recorded. */
     recordFile: string,
     environment: Record<string, string | undefined> = process.env
 ): Promise<SharedLock> {
     return takeSharedLock({
         storage: r2Claims(access),
+        // A request of the release runs 10 seconds at most, its pauses after a 429 included.
+        releaseStorage: r2Claims({ ...access, budgetMs: RELEASE_BOUND_MS }),
         place: placeOf(environment),
         now: () => new Date(),
         warn: (text) => {
