@@ -1779,14 +1779,14 @@
                     sub: 'The URLs whose sitemap entry changed',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'Compares the live robots.txt with the new one, then sends the changed URLs (new or changed lastmod first, then removed URLs), after the URLs that waited from an earlier deploy, in batches of 10,000 to api.indexnow.org with a 10 s limit. URLs that did not go wait in .cache/deploy/<worker>/indexnow-pending.json. Only for the canonical host when it is not noindex.',
+                    what: 'Compares the live robots.txt with the new one, then sends the changed URLs (new or changed lastmod first, then removed URLs), after the URLs that waited from an earlier deploy, in batches of 10,000 to api.indexnow.org with a 10 s limit. URLs that did not go wait in the object -/deploy-state/indexnow-pending.json of the bucket of the target. Only for the canonical host when it is not noindex.',
                     why: 'Search engines learn about changes at once. Rule 20: notes whose original is the main site leave the sitemaps and IndexNow.',
                     code: [
                         'apps/site/worker/release.ts, tellSearchEngines (lines 564-616), searchHostOf (lines 1622-1663)',
                         'apps/site/src/indexnow.ts, changedUrls (lines 53-64)'
                     ],
                     reads: 'The live sitemaps (read before the deploy), the new sitemaps.',
-                    writes: 'A POST to IndexNow; the pending file.'
+                    writes: 'A POST to IndexNow; the list of the waiting URLs in R2.'
                 },
                 {
                     id: 'result',
