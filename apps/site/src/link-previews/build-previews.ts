@@ -1,5 +1,5 @@
-import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { appendFile, copyFile, mkdir, readdir, readFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LINK_PREVIEW_FOLDER } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
@@ -26,21 +26,44 @@ import {
 export const LINK_PREVIEWS = 'LINK_PREVIEWS'
 /** The variable that names the cache folder. */
 export const LINK_PREVIEWS_CACHE = 'LINK_PREVIEWS_CACHE'
+/**
+ * The variable that names the report of a build: the key of each target of
+ * its cards, one JSON text per line. The deploy shares only these previews
+ * with the other places (issue 290, R197). Without it, no report.
+ */
+export const LINK_PREVIEWS_USED = 'LINK_PREVIEWS_USED'
 
 /** What a build does with the previews. */
 export type PreviewMode = 'off' | 'cache' | 'fetch'
 
-/** The mode and the cache folder of a build, from its environment. */
-export function previewSettingsOf(environment: Readonly<Record<string, string | undefined>>): {
+/** The mode and the cache folder of a build, from its environment and the folder of the site. */
+export function previewSettingsOf(
+    environment: Readonly<Record<string, string | undefined>>,
+    site = '.'
+): {
     mode: PreviewMode
     cache: string
 } {
     const value = environment[LINK_PREVIEWS] ?? ''
     const named = environment[LINK_PREVIEWS_CACHE] ?? ''
-    const cache = named === '' ? resolve('.cache', 'link-previews') : resolve(named)
+    const cache = named === '' ? resolve(site, '.cache', 'link-previews') : resolve(site, named)
     if (value === '') return { mode: 'off', cache }
     if (value === 'cache' || value === 'fetch') return { mode: value, cache }
     throw new Error(`${LINK_PREVIEWS} is "${value}": it must be empty, "cache" or "fetch"`)
+}
+
+/** Adds the targets to the report of the build: a build asks more than one time (notes, canvases). */
+async function reportUsed(targets: readonly PreviewTarget[]): Promise<void> {
+    const file = process.env[LINK_PREVIEWS_USED] ?? ''
+    if (file === '') return
+    const keys = targets.map(previewKey).filter((key) => key !== undefined)
+    try {
+        await mkdir(dirname(file), { recursive: true })
+        await appendFile(file, keys.map((key) => `${JSON.stringify(key)}\n`).join(''))
+    } catch {
+        // The build goes on: the deploy shares no preview that the report lacks.
+        console.warn('[link-previews] the report of the targets of this build cannot be written')
+    }
 }
 
 /** The previews of the cards of a build, by their targets. */
@@ -48,7 +71,9 @@ export async function buildPreviews(
     targets: readonly PreviewTarget[]
 ): Promise<(target: PreviewTarget) => LinkPreview | undefined> {
     const { mode, cache } = previewSettingsOf(process.env)
-    if (mode === 'off' || targets.length === 0) return () => undefined
+    if (mode === 'off') return () => undefined
+    await reportUsed(targets)
+    if (targets.length === 0) return () => undefined
     const previews = await readLinkPreviews(targets, {
         cache,
         now: new Date(),

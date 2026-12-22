@@ -25,6 +25,7 @@ import {
     resultLine,
     pendingUrls,
     revertRelease,
+    SHARED_PREVIEWS_KEY,
     searchHostOf,
     stoppedResult,
     uploadAhead,
@@ -763,19 +764,83 @@ describe('a deployment', () => {
     })
 
     // The list of the URLs that wait for IndexNow is an object of the same bucket (issue 290, R195).
-    test('never deletes, counts or reports the list of IndexNow, also after a takedown', async () => {
+    // So are the link previews that the places share (R197).
+    test('never deletes, counts or reports the state of the deployments, also after a takedown', async () => {
         expect(imageKeyOf(INDEXNOW_PENDING_KEY)).toBeUndefined()
+        expect(imageKeyOf(SHARED_PREVIEWS_KEY)).toBeUndefined()
         expect(isPendingName(PHOTO.key)).toBe(false)
         expect(isPendingName(`${INDEXNOW_PENDING_KEY}.old`)).toBe(false)
         for (const takedown of [false, true]) {
             const site = fixture({
-                stored: [PHOTO.key, PLAN.key, OLD.key, INDEXNOW_PENDING_KEY],
+                stored: [PHOTO.key, PLAN.key, OLD.key, INDEXNOW_PENDING_KEY, SHARED_PREVIEWS_KEY],
                 overrides: { takedown }
             })
             const result = await deployRelease(site.run)
             expect(result).toMatchObject({ live: true, deleted: 1, error: null, warnings: [] })
             expect(site.storage.names.has(INDEXNOW_PENDING_KEY)).toBe(true)
+            expect(site.storage.names.has(SHARED_PREVIEWS_KEY)).toBe(true)
         }
+    })
+
+    // Issue 290, R197: the link previews are a cache, so they never stop a release.
+    describe('with the shared link previews', () => {
+        /** The port, which writes its steps into the events of the run. */
+        const port = (events: string[], fail = false): NonNullable<DeployRun['previews']> => {
+            const step = (name: string) => (): Promise<readonly string[]> => {
+                events.push(name)
+                return fail ? Promise.reject(new Error('away')) : Promise.resolve([`${name} said`])
+            }
+            return { join: step('join'), share: step('share') }
+        }
+
+        test('joins them right before the build, and shares them once the release is live', async () => {
+            for (const takedown of [false, true]) {
+                const site = fixture({
+                    stored: [PHOTO.key, PLAN.key, OLD.key],
+                    overrides: { takedown }
+                })
+                const result = await deployRelease({ ...site.run, previews: port(site.events) })
+                expect(result).toMatchObject({ live: true, error: null })
+                expect(result.warnings).toEqual(['join said', 'share said'])
+                expect(site.events.indexOf('build')).toBe(site.events.indexOf('join') + 1)
+                expect(site.events.at(-1)).toBe('share')
+                expect(site.events).toContain(`remove ${OLD.key}`)
+            }
+        })
+
+        test('a failure is a warning of a release that is live', async () => {
+            const site = fixture({ stored: [PHOTO.key, PLAN.key] })
+            const result = await deployRelease({ ...site.run, previews: port(site.events, true) })
+            expect(result).toMatchObject({ build: 'ok', deploy: 'ok', live: true, error: null })
+            expect(result.warnings).toHaveLength(2)
+            expect(result.warnings.join('\n')).toContain('away')
+        })
+
+        test('shares nothing when the build fails or the release is not seen live', async () => {
+            const broken = fixture({ stored: [PHOTO.key, PLAN.key] })
+            await deployRelease({
+                ...broken.run,
+                previews: port(broken.events),
+                build: () => Promise.reject(new Error('broken'))
+            })
+            expect(broken.events).toContain('join')
+            expect(broken.events).not.toContain('share')
+            const unseen = fixture({ stored: [PHOTO.key, PLAN.key] })
+            const result = await deployRelease({
+                ...unseen.run,
+                previews: port(unseen.events),
+                live: { read: () => Promise.resolve(undefined), checks: 2, pause: 1, inARow: 1 }
+            })
+            expect(result).toMatchObject({ deploy: 'ok', live: false })
+            expect(unseen.events).not.toContain('share')
+        })
+
+        test('a dry run touches them neither before nor after the build', async () => {
+            const site = fixture()
+            const { storage: _storage, live: _live, ...run } = site.run
+            await deployRelease({ ...run, dryRun: true, previews: port(site.events) })
+            expect(site.events).toEqual(['build', 'deploy'])
+        })
     })
 
     // As the takedown of the tool: a name that is not a key can be a file of the takedown.

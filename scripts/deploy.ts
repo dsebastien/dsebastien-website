@@ -44,11 +44,16 @@ import {
     progressOptionsOf
 } from '../apps/site/worker/deploy-progress.ts'
 import { r2State, r2Storage } from '../apps/site/worker/r2.ts'
+import { sharedPreviewsFor } from '../apps/site/worker/shared-previews.ts'
 import {
     placeOf,
     takeSharedLockFor,
     type SharedLockAccess
 } from '../apps/site/worker/shared-lock.ts'
+import {
+    LINK_PREVIEWS_USED,
+    previewSettingsOf
+} from '../apps/site/src/link-previews/build-previews.ts'
 import { STORE_CATALOG_URL } from '../apps/site/src/site.ts'
 import {
     deployRelease,
@@ -93,13 +98,18 @@ import {
 // next deployment, from any place. The URLs of the file of this machine that
 // held them before (`.cache/deploy/<worker>/indexnow-pending.json`) join that
 // list, then the file is removed.
+// The previews of the link cards are shared in the same way
+// (`-/deploy-state/link-previews.json`, R197): the build of any place starts
+// with the cache of its clone joined with them, and once the release is live
+// the object holds the previews that it uses, and no other. A dry run and
+// `--dist` touch neither the object nor, for it, the cache of the clone.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SITE = join(ROOT, 'apps', 'site')
 const WRANGLER = join(SITE, 'node_modules', '.bin', 'wrangler')
 
-/** The most time of one request for the list of IndexNow, its pauses after a 429 included: the release is live. */
-const PENDING_BUDGET_MS = 60_000
+/** The most time of one request for a shared state object, its pauses after a 429 included. */
+const STATE_BUDGET_MS = 60_000
 
 /**
  * The progress of this deploy (issue 231): its events go to the output and
@@ -499,8 +509,26 @@ async function deploy(
                   : seal.trusted === undefined
                     ? []
                     : await withdrawnAttachmentKeys(store, seal.trusted)
+        // The link previews that the places share (R197), also for a noindex target.
+        const previewsUsed = join(folder, 'link-previews-used.txt')
+        const previews = sharedPreviewsFor({ dryRun, token, contentStore: store }, (secret) => ({
+            storage: r2State({
+                accountId: target.accountId,
+                bucket: target.bucket,
+                token: secret,
+                budgetMs: STATE_BUDGET_MS
+            }),
+            // The folder that the build reads: it runs in the folder of the site.
+            cache: previewSettingsOf({ ...process.env, LINK_PREVIEWS: 'fetch' }, SITE).cache,
+            used: previewsUsed,
+            now: () => new Date(),
+            log: (line) => {
+                process.stdout.write(`${line}\n`)
+            }
+        }))
         const result = await deployRelease({
             progress,
+            ...(previews === undefined ? {} : { previews }),
             url,
             contentRevision,
             siteRevision: await git(ROOT, 'rev-parse', 'HEAD'),
@@ -607,6 +635,7 @@ async function deploy(
                         // The previews of the link cards: the cache, and a fetch of
                         // what it lacks (CARD-06, issue 86).
                         LINK_PREVIEWS: 'fetch',
+                        [LINK_PREVIEWS_USED]: previews === undefined ? '' : previewsUsed,
                         // The analytics of the target, or none (AN-01).
                         ...analyticsVariable(target),
                         // A heap limit of Node that a full content store needs (issue 209).
@@ -661,7 +690,7 @@ async function deploy(
                               accountId: target.accountId,
                               bucket: target.bucket,
                               token,
-                              budgetMs: PENDING_BUDGET_MS
+                              budgetMs: STATE_BUDGET_MS
                           }),
                           file: join(folder, 'indexnow-pending.json')
                       }),

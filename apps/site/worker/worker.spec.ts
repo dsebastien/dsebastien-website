@@ -13,7 +13,7 @@ import {
 } from '@dsebastien-website/resolver'
 import { titleFilesOf } from '../src/search/title-files.ts'
 import { titleIndexOf } from '../src/search/titles.ts'
-import { INDEXNOW_PENDING_KEY } from './release.ts'
+import { INDEXNOW_PENDING_KEY, SHARED_PREVIEWS_KEY } from './release.ts'
 import {
     createWorker,
     NEW_INSTANCE_TIMING,
@@ -284,7 +284,8 @@ function host(
     const assets = staticFiles(files, failures)
     const storage = objectStorage({
         [KEY]: '0123456789',
-        [INDEXNOW_PENDING_KEY]: '["https://notes.example/Waiting"]'
+        [INDEXNOW_PENDING_KEY]: '["https://notes.example/Waiting"]',
+        [SHARED_PREVIEWS_KEY]: '{"entries":{"https://notes.example/Waiting":{}}}'
     })
     const env: Environment = {
         ASSETS: assets,
@@ -513,15 +514,15 @@ describe('the Worker', () => {
         expect(await response.text()).toBe(record)
     })
 
-    // Issue 290, R195: the storage has the object, and no address reaches it.
-    test('never gives the list of IndexNow of the object storage', async () => {
+    // Issue 290, R195 and R197: the storage has the objects, and no address reaches them.
+    test('never gives the state of the deployments of the object storage', async () => {
         const site = host()
-        const paths = [
-            `/${INDEXNOW_PENDING_KEY}`,
-            `/${INDEXNOW_PENDING_KEY.replaceAll('/', '%2F')}`,
-            `/-/attachments/${INDEXNOW_PENDING_KEY}`,
-            `/-/attachments/${KEY}/../../../${INDEXNOW_PENDING_KEY}`
-        ]
+        const paths = [INDEXNOW_PENDING_KEY, SHARED_PREVIEWS_KEY].flatMap((key) => [
+            `/${key}`,
+            `/${key.replaceAll('/', '%2F')}`,
+            `/-/attachments/${key}`,
+            `/-/attachments/${KEY}/../../../${key}`
+        ])
         for (const path of paths) {
             for (const headers of [{}, { range: 'bytes=0-3' }]) {
                 const response = await site.get(path, headers)

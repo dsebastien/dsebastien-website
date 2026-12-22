@@ -262,6 +262,15 @@ export interface DeployRun {
     readonly wait: (milliseconds: number) => Promise<void>
     /** Takes a line of progress for the author. */
     readonly log: (line: string) => void
+    /**
+     * The link previews that the places share (issue 290, R197,
+     * `shared-previews.ts`): `join` right before the build, `share` once the
+     * release is seen live. Each gives its warnings. Never in a dry run.
+     */
+    readonly previews?: {
+        join(): Promise<readonly string[]>
+        share(): Promise<readonly string[]>
+    }
     /** The search engines after a release that is seen live (issue 54). Without it, nothing. */
     readonly search?: SearchHost
     /**
@@ -698,6 +707,18 @@ async function tellSearchEngines(
     }
 }
 
+/** One step of the shared link previews, with its warnings: they are a cache, so a failure is one too. */
+async function previewStep(run: DeployRun, step: 'join' | 'share'): Promise<readonly string[]> {
+    if (run.dryRun === true) {
+        return []
+    }
+    try {
+        return (await run.previews?.[step]()) ?? []
+    } catch (failure) {
+        return [`the shared link previews were left out (${messageOf(failure)})`]
+    }
+}
+
 /** Runs a deployment. It never throws: a failure is in the result. */
 export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     const progress = run.progress
@@ -900,11 +921,16 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
      * How many names of the storage are not keys. Such a name can be a path of
      * the vault. A claim of the shared lock is not one of them: the run holds
      * its own claim, and the cleanup never counts or deletes a claim (R191).
-     * The list of IndexNow is not one of them either (R195).
+     * The list of IndexNow (R195) and the shared link previews (R197) are not
+     * one of them either.
      */
     function othersOf(names: readonly string[]): number {
         return names.filter(
-            (name) => imageKeyOf(name) === undefined && !isClaimName(name) && !isPendingName(name)
+            (name) =>
+                imageKeyOf(name) === undefined &&
+                !isClaimName(name) &&
+                !isPendingName(name) &&
+                name !== SHARED_PREVIEWS_KEY
         ).length
     }
 
@@ -1199,6 +1225,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         await progress?.checkpoint()
         try {
             progress?.start('build')
+            warnings.push(...(await previewStep(run, 'join')))
             dist = await run.build()
             warnings.push(...((await run.buildWarnings?.()) ?? []))
             progress?.end('build')
@@ -1325,6 +1352,11 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                     ? 'the release of the takedown was not seen live, so the takedown waits for a deploy that is seen live'
                     : 'the release was not seen live, and it holds a takedown or a forced removal that the live release does not have: deploy again until a release is seen live'
             )
+        }
+        // The address of a note that was taken down leaves the object here,
+        // so it comes before the search engines.
+        if (live) {
+            warnings.push(...(await previewStep(run, 'share')))
         }
         // The search engines come last: a slow one never holds back the
         // cleanup of a takedown (review of issue 54).
@@ -1828,7 +1860,14 @@ export function isPendingName(name: string): boolean {
     return name === INDEXNOW_PENDING_KEY
 }
 
-/** What the list of IndexNow needs from the object storage of the target. */
+/**
+ * The object of the same bucket that holds the link previews that the places
+ * share (issue 290, R197), under the same rules: never served, and never
+ * deleted, counted or reported by the cleanup.
+ */
+export const SHARED_PREVIEWS_KEY = '-/deploy-state/link-previews.json'
+
+/** What a state object needs from the object storage of the target. */
 export interface StateStorage {
     /** The text of an object; `undefined` when it does not exist. It throws on any other failure. */
     read(key: string): Promise<string | undefined>
