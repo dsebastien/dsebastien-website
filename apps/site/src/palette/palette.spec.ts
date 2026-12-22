@@ -337,6 +337,47 @@ describe('the results as the reader types (SRCH-01)', () => {
         expect(option(TEXT_ROW)).toBeUndefined()
     })
 
+    test('a fast Enter, before the titles answer, does not ask for the text', async () => {
+        for (const fails of [false, true]) {
+            let answer = (): void => undefined
+            const titles = new Promise<TitleMatch[]>((resolve, reject) => {
+                answer = () => {
+                    if (fails) reject(new Error('offline'))
+                    else resolve(TITLES['co'] ?? [])
+                }
+            })
+            document.querySelector('dialog')?.remove()
+            palette = createPalette(document, {
+                search: { ...search, titles: () => titles },
+                actions,
+                timer
+            })
+            palette.open(null, '')
+            await type('com')
+            expect(shown()).not.toContain(TEXT_ROW)
+            key({ key: 'Enter' })
+            await settle()
+            expect(asked).toEqual([])
+            answer()
+            await settle()
+            expect(shown()).toContain(TEXT_ROW)
+        }
+    })
+
+    test('the row of the text stays selected when the text fails, so Enter tries again', async () => {
+        gate = Promise.reject(new Error('offline'))
+        gate.catch(() => undefined)
+        palette.open(null, '')
+        await type('com')
+        await ask()
+        expect(status()).toStartWith('The search could not load.')
+        expect(active()).toBe(TEXT_ROW)
+        gate = Promise.resolve()
+        key({ key: 'Enter' })
+        await settle()
+        expect(active()).toBe('Rain barrel')
+    })
+
     test('a new query goes back to the titles only', async () => {
         palette.open(null, '')
         await type('com')

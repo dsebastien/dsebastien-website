@@ -319,22 +319,168 @@ describe('the search session of the search page', () => {
         expect(view.text).toEqual(['/Tea'])
         session.type('compost heap')
         expect(view.text).toEqual([])
+        await settle()
         expect(view.offered).toBe(true)
         timer.run()
         await settle()
         expect(asked).toEqual(['compost'])
     })
 
-    test('offers no full text for a short query or for very frequent words only', () => {
+    test('offers no full text for a short query or for very frequent words only', async () => {
         const { view, session } = titlesFirst()
-        session.type('c')
-        expect(view.offered).toBe(false)
-        session.type('the')
-        expect(view.offered).toBe(false)
-        session.type('the compost')
-        expect(view.offered).toBe(true)
-        session.type('')
-        expect(view.offered).toBe(false)
+        for (const [query, offered] of [
+            ['c', false],
+            ['the', false],
+            ['the compost', true],
+            ['', false]
+        ] as const) {
+            session.type(query)
+            await settle()
+            expect(view.offered).toBe(offered)
+        }
+    })
+
+    test('offers the full text only when the titles have answered, or failed', async () => {
+        for (const fails of [false, true]) {
+            const titles = later<TitleMatch[]>()
+            const view = recordingView()
+            const session = createSession(
+                fakeSearch({ titles: () => titles.promise }),
+                view,
+                manualTimer()
+            )
+            session.type('compost')
+            await settle()
+            expect(view.offered).toBe(false)
+            if (fails) titles.reject(new Error('offline'))
+            else titles.resolve([title('/Compost')])
+            await settle()
+            expect(view.offered).toBe(true)
+        }
+    })
+
+    test('reads the titles that failed again on a submit of the same query, not on a space', async () => {
+        for (const query of ['compost', 'the']) {
+            let fail = true
+            let reads = 0
+            const view = recordingView()
+            const timer = manualTimer()
+            const session = createSession(
+                fakeSearch({
+                    titles: () => {
+                        reads += 1
+                        return fail
+                            ? Promise.reject(new Error('offline'))
+                            : Promise.resolve([title('/The+compost')])
+                    },
+                    fullText: () =>
+                        Promise.resolve({ ...resultsOf([]), titlesOnly: query === 'the' })
+                }),
+                view,
+                timer
+            )
+            session.type(query)
+            timer.run()
+            await settle()
+            // Nothing says that no note matches: the titles are not known.
+            expect(view.log.at(-1)).toBe(
+                'say The search could not load. Check the connection, then reload the page.'
+            )
+            fail = false
+            session.type(`${query} `)
+            await settle()
+            expect(reads).toBe(1)
+            session.submit(query)
+            await settle()
+            expect(view.titles).toEqual(['/The+compost'])
+            expect(view.log.at(-1)).toStartWith('say 1 title')
+            session.submit(query)
+            await settle()
+            expect(reads).toBe(2)
+        }
+    })
+
+    test('keeps the failure of the full text when the titles come after it', async () => {
+        for (const matches of [[title('/Compost')], []]) {
+            const titles = later<TitleMatch[]>()
+            const asked: string[] = []
+            const view = recordingView()
+            const timer = manualTimer()
+            const session = createSession(
+                fakeSearch({
+                    titles: () => titles.promise,
+                    fullText: (query) => {
+                        asked.push(query)
+                        return Promise.reject(new Error('offline'))
+                    }
+                }),
+                view,
+                timer
+            )
+            session.type('compost')
+            // The pause is over and waits for the titles.
+            timer.run()
+            session.submit('compost')
+            await settle()
+            titles.resolve(matches)
+            await settle()
+            expect(asked).toEqual(['compost'])
+            expect(view.titles).toEqual(matches.map((match) => match.path))
+            expect(view.log.filter((line) => line.startsWith('say ')).at(-1)).toBe(
+                'say The search could not load. Check the connection, then reload the page.'
+            )
+            expect(view.offered).toBe(true)
+        }
+    })
+
+    test('clears the line of the search in the text for a new query, and no other line', async () => {
+        const text = later<FullTextResults>()
+        const view = recordingView()
+        const timer = manualTimer()
+        const session = createSession(
+            fakeSearch({
+                titles: () => Promise.resolve([title('/Compost')]),
+                fullText: () => text.promise
+            }),
+            view,
+            timer
+        )
+        const said = (): string[] => view.log.filter((line) => line.startsWith('say '))
+        session.type('comp')
+        await settle()
+        session.searchText()
+        expect(said()).toEqual(['say Searching the text of the notes…'])
+        session.type('compo')
+        expect(said().at(-1)).toBe('say ')
+        timer.run()
+        await settle()
+        expect(said().at(-1)).toBe('say 1 title')
+        session.type('compos')
+        expect(said().at(-1)).toBe('say 1 title')
+    })
+
+    test('drops the pause of an older query that waits for its titles', async () => {
+        const old = later<TitleMatch[]>()
+        const asked: string[] = []
+        const timer = manualTimer()
+        const session = createSession(
+            fakeSearch({
+                titles: (query) => (query === 'co' ? old.promise : later<TitleMatch[]>().promise),
+                fullText: (query) => {
+                    asked.push(query)
+                    return Promise.resolve(resultsOf([]))
+                }
+            }),
+            recordingView(),
+            timer
+        )
+        session.type('co')
+        timer.run()
+        session.type('tomato')
+        old.resolve([])
+        await settle()
+        // The pause of the new query is not over, and its titles did not answer.
+        expect(asked).toEqual([])
     })
 
     test('drops a late answer of an older query', async () => {
@@ -412,7 +558,7 @@ describe('the search session of the search page', () => {
         expect(view.text[0]).toBe('/n4')
     })
 
-    test('is busy while the full text loads, says when it fails, and a submit tries again', async () => {
+    test('is busy while the full text loads, says when it fails, offers it again, and a submit tries again', async () => {
         const view = recordingView()
         const timer = manualTimer()
         let fail = false
@@ -433,7 +579,7 @@ describe('the search session of the search page', () => {
         expect(view.log).toContain('text pending')
         await settle()
         expect(view.text).toEqual([])
-        expect(view.offered).toBe(false)
+        expect(view.offered).toBe(true)
         expect(view.log.at(-1)).toBe(
             'say The search could not load. Check the connection, then reload the page.'
         )

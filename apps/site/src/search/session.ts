@@ -10,9 +10,12 @@ import type { TitleMatch } from './titles.ts'
 // address of a result with its excerpt only, so a note of the titles leaves
 // the count when a step loads it, and a step that changes the count shows the
 // whole line again and says only "Now N notes…" (issue 100). A late answer
-// of an older query is dropped. A new query goes back to the titles only; a
-// failure of the full text clears its results. "More results" adds one step
-// at a time, also when the reader taps it twice.
+// of an older query is dropped. A new query goes back to the titles only. The
+// reader can ask for the full text when the titles have answered or failed, so
+// it never comes before a title that matches; a failure of the full text
+// clears its results and offers it again. A submit reads the titles that
+// failed again. "More results" adds one step at a time, also when the reader
+// taps it twice.
 
 /** What the session shows on the page. */
 export interface SearchView {
@@ -99,8 +102,13 @@ export function createSession(
     let query = ''
     /** The answer of the titles of that query. */
     let titles: Promise<void> = Promise.resolve()
+    let titlesAre: 'pending' | 'shown' | 'failed' = 'pending'
     /** True from the start of the full text of the query, until it fails. */
     let started = false
+    /** True from the start of the full text of the query, also when it fails: the pause has nothing to do. */
+    let asked = false
+    /** What the status line says. */
+    let line = ''
     let titleCount = 0
     let titlePaths = new Set<string>()
     let text:
@@ -117,14 +125,24 @@ export function createSession(
           }
         | undefined
 
+    const say = (message: string, announcement?: string): void => {
+        line = message
+        view.say(message, announcement)
+    }
+
+    /** Offers the full text of the query, when the titles have answered or failed. */
+    const offer = (): void => {
+        view.offerText(titlesAre !== 'pending' && textQuery(query) !== '')
+    }
+
     const failed = (mine: number): void => {
         if (mine !== turn) return
         text = undefined
         started = false
         view.clearText()
         view.textPending(false)
-        view.offerText(false)
-        view.say(FAILED)
+        offer()
+        say(FAILED)
     }
 
     /** Shows the next step of the full text, without the notes that the titles show. */
@@ -173,7 +191,8 @@ export function createSession(
     const summary = (announcement?: string): void => {
         const total = textCount()
         if (titleCount === 0 && total === 0) {
-            view.say('No note matches.')
+            // With no answer of the titles, nothing says that no note matches.
+            say(titlesAre === 'failed' ? FAILED : 'No note matches.')
             return
         }
         const parts = []
@@ -183,7 +202,7 @@ export function createSession(
         if (text !== undefined && text.results.titlesOnly !== true) {
             parts.push(`${counted(total, 'note', 'notes')} with these words in the text`)
         }
-        view.say(parts.join(', '), announcement)
+        say(parts.join(', '), announcement)
     }
 
     const fullText = async (mine: number): Promise<void> => {
@@ -205,55 +224,62 @@ export function createSession(
     const start = (): void => {
         if (started || !searchable()) return
         started = true
+        asked = true
         timer.clear(pause)
         const mine = turn
         view.textPending(true)
-        view.say(SEARCHING)
+        say(SEARCHING)
         fullText(mine).catch(() => {
             failed(mine)
         })
     }
 
-    const run = (typed: string): void => {
+    /** The titles of the query: the answer, or none when they failed. */
+    const showTitles = (matches: readonly TitleMatch[], are: 'shown' | 'failed'): void => {
+        titlesAre = are
+        titleCount = matches.length
+        titlePaths = new Set(matches.map((match) => match.path))
+        view.showTitles(matches)
+        offer()
+    }
+
+    const run = (typed: string, submitted = false): void => {
         view.setQuery(typed)
         const next = limited(typed)
-        // A space more is the same query: its results stay.
-        if (next === query) return
+        // A space more is the same query: its results stay. A submit reads the
+        // titles that failed again.
+        if (next === query && !(submitted && titlesAre === 'failed')) return
         query = next
         turn += 1
         const mine = turn
         timer.clear(pause)
         text = undefined
         started = false
+        asked = false
+        titlesAre = 'pending'
         view.clearText()
         view.textPending(false)
+        view.offerText(false)
+        if (line === SEARCHING) say('')
         if (!searchable()) {
             titleCount = 0
             titlePaths = new Set()
             view.showTitles([])
-            view.offerText(false)
-            view.say(query === '' ? '' : 'Type two letters or more.')
+            say(query === '' ? '' : 'Type two letters or more.')
             return
         }
-        view.offerText(textQuery(query) !== '')
         titles = search.titles(query).then(
             (matches) => {
-                if (mine !== turn) return
-                titleCount = matches.length
-                titlePaths = new Set(matches.map((match) => match.path))
-                view.showTitles(matches)
+                if (mine === turn) showTitles(matches, 'shown')
             },
             () => {
                 // The full text can still answer.
-                if (mine !== turn) return
-                titleCount = 0
-                titlePaths = new Set()
-                view.showTitles([])
+                if (mine === turn) showTitles([], 'failed')
             }
         )
         pause = timer.set(() => {
             void titles.then(() => {
-                if (mine !== turn || started) return
+                if (mine !== turn || asked) return
                 if (titleCount > 0) summary()
                 else start()
             })
@@ -263,7 +289,7 @@ export function createSession(
     return {
         type: run,
         submit: (typed) => {
-            run(typed)
+            run(typed, true)
             start()
         },
         searchText: start,
@@ -281,7 +307,7 @@ export function createSession(
                 }
             } catch {
                 // The shown results stay, and so does the button.
-                if (mine === turn) view.say(FAILED_MORE)
+                if (mine === turn) say(FAILED_MORE)
             }
         }
     }
