@@ -17,8 +17,9 @@ import {
     LIVE_SEARCH_SIZE,
     type SearchProfile
 } from '../apps/site/src/budgets.ts'
-import { createSearch } from '../apps/site/src/search/engine.ts'
+import { createSearch, textQuery } from '../apps/site/src/search/engine.ts'
 import { capFragments } from '../apps/site/src/search/fragment-cap.ts'
+import { indexedHtml } from '../apps/site/src/search/index-text.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
 import { createSession, type SearchView } from '../apps/site/src/search/session.ts'
 import { noindexFileOf, titleFilesOf } from '../apps/site/src/search/title-files.ts'
@@ -68,7 +69,11 @@ interface TitleKeys {
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-/** The most frequent words that the measure searches for, then pairs of them. */
+/**
+ * The most frequent words that the measure searches for, then pairs of them:
+ * the frequent words that the full text leaves out (`textQuery()`) are not
+ * among them, as a reader cannot search their text with them.
+ */
 const WORDS = 12
 
 /** The bytes of a file on the wire: as it is when it is compressed already, else with Brotli. */
@@ -306,7 +311,8 @@ async function main(): Promise<void> {
         for (const word of new Set(foldedWords(body))) {
             if (/^\p{L}{4,}$/u.test(word)) counts.set(word, (counts.get(word) ?? 0) + 1)
         }
-        const added = await index.addHTMLFile({ url, content: pageOf(title, body) })
+        const content = indexedHtml(pageOf(title, body))
+        const added = await index.addHTMLFile({ url, content })
         if (added.errors.length > 0) throw new Error('Pagefind refused a page')
     }
     await index.writeFiles({ outputPath: join(output, 'pagefind') })
@@ -330,14 +336,17 @@ async function main(): Promise<void> {
         await writeFile(join(output, 'titles', `${name}.json`), text)
         partSize.push(brotliSize(new TextEncoder().encode(text)))
     }
-    const frequent = [...counts]
-        .sort((one, two) => two[1] - one[1])
-        .slice(0, WORDS)
-        .map(([word]) => word)
-    const queries = [
-        ...frequent,
-        ...frequent.slice(0, WORDS / 2).map((word, index) => `${word} ${frequent[index + 1] ?? ''}`)
-    ]
+    const ranked = [...counts].sort((one, two) => two[1] - one[1]).map(([word]) => word)
+    const queriesOf = (words: readonly string[]): string[] => {
+        const frequent = words.slice(0, WORDS)
+        return [
+            ...frequent,
+            ...frequent
+                .slice(0, WORDS / 2)
+                .map((word, index) => `${word} ${frequent[index + 1] ?? ''}`)
+        ]
+    }
+    const queries = queriesOf(ranked.filter((word) => textQuery(word) !== ''))
     const measure = async (query: string, typing: boolean): Promise<number> => {
         const child = Bun.spawn(
             [
@@ -363,6 +372,13 @@ async function main(): Promise<void> {
         searches.push(await measure(query, false))
         sessions.push(await measure(query, true))
     }
+    // For comparison, not a gate: the most frequent words, those that a query
+    // leaves out included. Between quotes, a query goes to Pagefind as it is.
+    const all: number[] = []
+    for (const query of queriesOf(ranked)) {
+        const measured = queries.indexOf(query)
+        all.push(searches[measured] ?? (await measure(`"${query}"`, false)))
+    }
     const ordered = (values: number[]): number[] => [...values].sort((one, two) => one - two)
     const median = (values: number[]): number => ordered(values)[Math.floor(values.length / 2)] ?? 0
     const worst = Math.max(...searches)
@@ -378,6 +394,7 @@ async function main(): Promise<void> {
                 queries: queries.length,
                 firstSearchMedian: median(searches),
                 firstSearchWorst: worst,
+                firstSearchWorstOfAllWords: Math.max(...all),
                 budget: FIRST_SEARCH_BROTLI,
                 typingSessionMedian: median(sessions),
                 typingSessionWorst: Math.max(...sessions),

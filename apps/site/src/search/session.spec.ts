@@ -109,6 +109,23 @@ function fakeSearch(answers: {
 }
 
 describe('the search session of the search page', () => {
+    test('counts no note of the text for a query that ran no full text (R192)', async () => {
+        const view = recordingView()
+        const timer = manualTimer()
+        const session = createSession(
+            fakeSearch({
+                titles: () => Promise.resolve([title('/Compost')]),
+                fullText: () => Promise.resolve({ ...resultsOf([]), titlesOnly: true })
+            }),
+            view,
+            timer
+        )
+        session.submit('the')
+        timer.run()
+        await settle()
+        expect(view.log.at(-1)).toBe('say 1 title')
+    })
+
     test('shows the titles before the full text answers', async () => {
         const text = later<FullTextResults>()
         const view = recordingView()

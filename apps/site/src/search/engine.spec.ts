@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
-import { createSearch, excerptParts, type FullTextEngine, type SearchSources } from './engine.ts'
+import {
+    createSearch,
+    excerptParts,
+    textQuery,
+    type FullTextEngine,
+    type SearchSources
+} from './engine.ts'
 import { titleIndexOf, type TitleEntry } from './titles.ts'
 
 // The search behind its interface (SRCH-02, SRCH-04): the page asks it for
@@ -39,6 +45,33 @@ function sources(engine: FullTextEngine = { search: () => Promise.resolve(empty)
 }
 
 const empty = { total: 0, hits: () => Promise.resolve([]) }
+
+describe('the very frequent words of a query (issue 275, R192)', () => {
+    test('leave a query that has another word', () => {
+        expect(textQuery('the compost of a garden')).toBe('compost garden')
+        expect(textQuery('What is (the) Compost?')).toBe('Compost?')
+        expect(textQuery('theory android')).toBe('theory android')
+    })
+
+    test('stay in an exact phrase', () => {
+        expect(textQuery('"the compost of"')).toBe('"the compost of"')
+    })
+
+    test('alone run no full text and load nothing of it', async () => {
+        const asked: string[] = []
+        const { sources: from, loaded } = sources({
+            search: (query) => {
+                asked.push(query)
+                return Promise.resolve(empty)
+            }
+        })
+        const search = createSearch(from)
+        expect(await search.fullText('to be')).toMatchObject({ total: 0, titlesOnly: true })
+        expect(loaded).toEqual([])
+        await search.fullText('to compost')
+        expect(asked).toEqual(['compost'])
+    })
+})
 
 describe('the titles of the search', () => {
     test('stop at the limit that the caller gives (issue 218)', async () => {

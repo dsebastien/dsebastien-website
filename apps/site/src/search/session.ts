@@ -154,7 +154,10 @@ export function createSession(
         }
         const parts = []
         if (titleCount > 0) parts.push(counted(titleCount, 'title', 'titles'))
-        parts.push(`${counted(total, 'note', 'notes')} with these words in the text`)
+        // A query of very frequent words ran no full text (R192): it counts no note.
+        if (text?.results.titlesOnly !== true) {
+            parts.push(`${counted(total, 'note', 'notes')} with these words in the text`)
+        }
         view.say(parts.join(', '), announcement)
     }
 
