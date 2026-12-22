@@ -126,11 +126,21 @@ describe('the header of a download', () => {
 })
 
 // Issue 189: the file of a canvas, JSON Canvas 1.0, named by the decision of
-// the author: its title, the host of the site and the day of the build.
+// the author: its title, the host of the site and the day of its last change
+// (R198, never the day of the build), or no day when it is not known.
 describe('the file name of the download of a canvas', () => {
     test('is the title, the host and the day, with .canvas', () => {
         expect(canvasDownloadName('Garden plan', 'notes.example', '2031-05-01')).toBe(
             'Garden plan (notes.example 2031-05-01).canvas'
+        )
+    })
+
+    test('is the title and the host when the day is not known', () => {
+        expect(canvasDownloadName('Garden plan', 'notes.example')).toBe(
+            'Garden plan (notes.example).canvas'
+        )
+        expect(canvasDownloadName('é'.repeat(300), 'notes.example')).toEndWith(
+            'é (notes.example).canvas'
         )
     })
 

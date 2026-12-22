@@ -101,12 +101,13 @@ export function downloadName(title: string, extension = EXTENSION): string {
 /**
  * The file name of the download of a canvas (issue 189, decision of the
  * author): `<title> (<host> <date>).canvas`, with the title of the canvas as
- * its page shows it, the host of the site and the day of the build
- * (`YYYY-MM-DD`). It is safe on every file system as `downloadName()` makes
+ * its page shows it, the host of the site and the day of the last change of
+ * the canvas (`YYYY-MM-DD`, R198), or `<title> (<host>).canvas` when that day
+ * is not known. It is safe on every file system as `downloadName()` makes
  * it; a long title is cut, never the host and the date.
  */
-export function canvasDownloadName(title: string, host: string, date: string): string {
-    const suffix = ` (${host} ${date})`
+export function canvasDownloadName(title: string, host: string, date?: string): string {
+    const suffix = date === undefined ? ` (${host})` : ` (${host} ${date})`
     const room = MAX_BYTES - CANVAS_EXTENSION.length - new TextEncoder().encode(suffix).length
     const kept = title.trim() === '' ? nameless(CANVAS_EXTENSION) : cut(title, room)
     return downloadName(kept + suffix, CANVAS_EXTENSION)

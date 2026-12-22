@@ -6,7 +6,7 @@ import { jsonCanvasFindings } from '../../../packages/testing/src/json-canvas.ts
 // in Chromium, WebKit and Firefox, at the phone and the desktop size of their
 // project: a plain link with `download`, no script. The browser saves the
 // file with the name of the decision of the author (the title of the canvas,
-// the host of the site, the day of the build), and the file is JSON Canvas
+// the host of the site, the day of its last change), and the file is JSON Canvas
 // 1.0. The canvases are the fixture canvases of the site of `bun run ui`.
 
 const KINDS = ['canvas', 'canvasImages', 'canvasVideos'] as const

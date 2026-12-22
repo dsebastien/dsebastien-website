@@ -1,4 +1,4 @@
-import { SITE_ORIGIN } from '@dsebastien-website/resolver'
+import { canvasDownloadName, SITE_ORIGIN } from '@dsebastien-website/resolver'
 import type { Element, ElementContent, Root, RootContent } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { toHtml } from 'hast-util-to-html'
@@ -16,6 +16,7 @@ import {
     type SiteNote,
     type SitePagesOptions
 } from '../rendering/page.ts'
+import { lastUpdateOf } from '../recent.ts'
 import {
     readCleanedCanvas,
     shownCanvas,
@@ -669,6 +670,34 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
         })
     }
     return result
+}
+
+/**
+ * The time of the last change of a canvas that the site knows, for its
+ * `lastmod` in the sitemaps and the name of its file: the time of its last
+ * publication, because a canvas has no properties. `undefined` when it is
+ * not known.
+ */
+export function canvasLastUpdate(
+    canvas: Pick<PublishedCanvas, 'lastPublished'>
+): string | undefined {
+    return lastUpdateOf({ lastPublished: canvas.lastPublished, updated: undefined })
+}
+
+/**
+ * The name of the file of a canvas to download (issue 189): its title, the
+ * host of the site and the day of its last change, never the day of the
+ * build, so its page stays the same until the canvas changes (R198).
+ */
+export function canvasFileName(
+    canvas: Pick<PublishedCanvas, 'lastPublished' | 'title'>,
+    host: string
+): string {
+    return canvasDownloadName(
+        canvas.title,
+        host,
+        canvasLastUpdate(canvas)?.slice(0, 'YYYY-MM-DD'.length)
+    )
 }
 
 /** The description of the page of a canvas: its page and its line in `llms.txt` (issue 172). */
