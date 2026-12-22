@@ -13,6 +13,7 @@ import {
 } from '@dsebastien-website/resolver'
 import { titleFilesOf } from '../src/search/title-files.ts'
 import { titleIndexOf } from '../src/search/titles.ts'
+import { INDEXNOW_PENDING_KEY } from './release.ts'
 import {
     createWorker,
     NEW_INSTANCE_TIMING,
@@ -281,7 +282,10 @@ function host(
     hangingPause = false
 ): Host {
     const assets = staticFiles(files, failures)
-    const storage = objectStorage({ [KEY]: '0123456789' })
+    const storage = objectStorage({
+        [KEY]: '0123456789',
+        [INDEXNOW_PENDING_KEY]: '["https://notes.example/Waiting"]'
+    })
     const env: Environment = {
         ASSETS: assets,
         ...(withStorage ? { ATTACHMENTS: storage } : {}),
@@ -507,6 +511,25 @@ describe('the Worker', () => {
         expect(response.headers.get('cache-control')).toBe('no-store')
         expect(response.headers.get('x-robots-tag')).toBe('noindex')
         expect(await response.text()).toBe(record)
+    })
+
+    // Issue 290, R195: the storage has the object, and no address reaches it.
+    test('never gives the list of IndexNow of the object storage', async () => {
+        const site = host()
+        const paths = [
+            `/${INDEXNOW_PENDING_KEY}`,
+            `/${INDEXNOW_PENDING_KEY.replaceAll('/', '%2F')}`,
+            `/-/attachments/${INDEXNOW_PENDING_KEY}`,
+            `/-/attachments/${KEY}/../../../${INDEXNOW_PENDING_KEY}`
+        ]
+        for (const path of paths) {
+            for (const headers of [{}, { range: 'bytes=0-3' }]) {
+                const response = await site.get(path, headers)
+                expect(response.status).toBe(404)
+                expect(await response.text()).not.toContain('Waiting')
+            }
+        }
+        expect(site.storage.asked).toEqual([])
     })
 
     test('gives a page from the static files, by the file that the resolver map names', async () => {

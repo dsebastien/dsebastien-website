@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
     EncoderUnavailableError,
+    imageKeyOf,
     TooManyPixelsError,
     VARIANT_GENERATION,
     variantKey,
@@ -14,6 +15,9 @@ import { rejectionOf } from '@dsebastien-website/testing'
 import type { AttachmentStorage } from '../../plugin/src/publishing/ports.ts'
 import {
     deployRelease,
+    earlierPendingUrls,
+    INDEXNOW_PENDING_KEY,
+    isPendingName,
     makeVariants,
     VARIANT_TIME_LIMIT,
     readHostRecord,
@@ -24,7 +28,8 @@ import {
     stoppedResult,
     type DeployResult,
     type DeployRun,
-    type RevertRun
+    type RevertRun,
+    type StateStorage
 } from './release.ts'
 import sharp from 'sharp'
 import type { ReleaseImage } from './deployment.ts'
@@ -88,6 +93,34 @@ function memoryStorage(
         remove: (name) => {
             events.push(`remove ${name}`)
             return Promise.resolve(stored.delete(name))
+        }
+    }
+}
+
+/** The storage of the list of IndexNow in memory: one object, or none. */
+function memoryState(options: { stored?: string; failRead?: boolean; failPut?: boolean }): {
+    storage: StateStorage
+    text: () => string | undefined
+    puts: string[]
+} {
+    let text = options.stored
+    const puts: string[] = []
+    return {
+        puts,
+        text: () => text,
+        storage: {
+            read: () =>
+                options.failRead === true
+                    ? Promise.reject(new Error('the storage is away'))
+                    : Promise.resolve(text),
+            put: (key, bytes) => {
+                if (options.failPut === true) {
+                    return Promise.reject(new Error('the storage is full'))
+                }
+                puts.push(key)
+                text = new TextDecoder().decode(bytes)
+                return Promise.resolve()
+            }
         }
     }
 }
@@ -726,6 +759,22 @@ describe('a deployment', () => {
         expect(site.storage.names.has(claim)).toBe(true)
     })
 
+    // The list of the URLs that wait for IndexNow is an object of the same bucket (issue 290, R195).
+    test('never deletes, counts or reports the list of IndexNow, also after a takedown', async () => {
+        expect(imageKeyOf(INDEXNOW_PENDING_KEY)).toBeUndefined()
+        expect(isPendingName(PHOTO.key)).toBe(false)
+        expect(isPendingName(`${INDEXNOW_PENDING_KEY}.old`)).toBe(false)
+        for (const takedown of [false, true]) {
+            const site = fixture({
+                stored: [PHOTO.key, PLAN.key, OLD.key, INDEXNOW_PENDING_KEY],
+                overrides: { takedown }
+            })
+            const result = await deployRelease(site.run)
+            expect(result).toMatchObject({ live: true, deleted: 1, error: null, warnings: [] })
+            expect(site.storage.names.has(INDEXNOW_PENDING_KEY)).toBe(true)
+        }
+    })
+
     // As the takedown of the tool: a name that is not a key can be a file of the takedown.
     test('after a takedown, fails on a name of the storage that is not a key, after the cleanup', async () => {
         const site = fixture({
@@ -1012,6 +1061,185 @@ describe('the search engines after a deployment', () => {
         expect(events.indexOf('indexnow')).toBeGreaterThan(events.indexOf(`remove ${OLD.key}`))
     })
 
+    // Issue 290, point 3 (R195): the list is an object of the bucket of the target.
+    describe('with the shared list', () => {
+        const REFUSED = (): Promise<void> => Promise.reject(new Error('IndexNow answers 429'))
+        const CHANGED = [`${HOST}/Edited`, `${HOST}/New`, `${HOST}/Removed`]
+
+        /** A run with the list in a storage in memory, and with the old file of the machine. */
+        async function sharedSite(options: {
+            stored?: string
+            file?: string
+            submit?: (batch: IndexNowBatch) => Promise<void>
+            failRead?: boolean
+            failPut?: boolean
+            unchanged?: boolean
+        }): Promise<{
+            result: DeployResult
+            sent: string[]
+            object: () => unknown
+            text: () => string | undefined
+            puts: () => number
+            file: () => Promise<string | null>
+        }> {
+            await mkdir(CACHE, { recursive: true })
+            const folder = await mkdtemp(join(CACHE, 'pending-spec-'))
+            folders.push(folder)
+            const file = join(folder, 'indexnow-pending.json')
+            if (options.file !== undefined) {
+                await writeFile(file, options.file)
+            }
+            const state = memoryState(options)
+            const { run, sent } = searchSite({
+                built: BUILT,
+                before: options.unchanged === true ? BUILT : BEFORE,
+                ...(options.submit === undefined ? {} : { submit: options.submit })
+            })
+            if (run.search === undefined) {
+                throw new Error('the run has no search engines')
+            }
+            const result = await deployRelease({
+                ...run,
+                search: {
+                    ...run.search,
+                    pending: pendingUrls(state.storage),
+                    earlier: earlierPendingUrls(file)
+                }
+            })
+            return {
+                result,
+                sent: sent.flatMap((batch) => batch.urlList),
+                object: () => JSON.parse(state.text() ?? 'null') as unknown,
+                text: state.text,
+                puts: () => state.puts.length,
+                file: () => readFile(file, 'utf8').catch(() => null)
+            }
+        }
+
+        test('keeps the URLs that IndexNow did not take in the storage, and no file', async () => {
+            const site = await sharedSite({ submit: REFUSED })
+            expect(site.result).toMatchObject({ ...OK, error: null })
+            expect(site.result.warnings).toEqual([
+                'IndexNow did not take 3 URL(s): they wait for the next deployment'
+            ])
+            expect(site.object()).toEqual(CHANGED)
+            expect(await site.file()).toBeNull()
+        })
+
+        test('sends the shared list first, then empties it', async () => {
+            const site = await sharedSite({ stored: JSON.stringify([`${HOST}/Waiting`]) })
+            expect(site.result.warnings).toEqual([])
+            expect(site.sent).toEqual([`${HOST}/Waiting`, ...CHANGED])
+            expect(site.object()).toEqual([])
+        })
+
+        test('writes nothing when no URL waits', async () => {
+            const site = await sharedSite({})
+            expect(site.result.warnings).toEqual([])
+            expect(site.puts()).toBe(0)
+        })
+
+        test('joins the URLs of the old file with no duplicate, then removes the file', async () => {
+            const site = await sharedSite({
+                stored: JSON.stringify([`${HOST}/A`, `${HOST}/B`]),
+                file: JSON.stringify([`${HOST}/B`, `${HOST}/C`, `${HOST}/New`]),
+                submit: REFUSED
+            })
+            expect(site.object()).toEqual([
+                `${HOST}/A`,
+                `${HOST}/B`,
+                `${HOST}/C`,
+                `${HOST}/New`,
+                `${HOST}/Edited`,
+                `${HOST}/Removed`
+            ])
+            expect(await site.file()).toBeNull()
+        })
+
+        test('sends the URLs of the old file, then removes it', async () => {
+            const site = await sharedSite({
+                file: JSON.stringify([`${HOST}/C`]),
+                unchanged: true
+            })
+            expect(site.result.warnings).toEqual([])
+            expect(site.sent).toEqual([`${HOST}/C`])
+            expect(site.object()).toEqual([])
+            expect(await site.file()).toBeNull()
+        })
+
+        test('removes an empty old file, also when the list cannot be read', async () => {
+            for (const failRead of [false, true]) {
+                const site = await sharedSite({ file: '[]\n', failRead })
+                expect(await site.file()).toBeNull()
+                expect(site.puts()).toBe(0)
+            }
+        })
+
+        test('leaves an old file that is not a list of URLs, with a warning', async () => {
+            for (const file of ['{"urls": 3}', 'no JSON', '["no address"]']) {
+                const site = await sharedSite({ file, submit: REFUSED })
+                expect(site.result).toMatchObject({ ...OK, error: null })
+                expect(site.result.warnings).toHaveLength(2)
+                expect(site.result.warnings[0]).toStartWith(
+                    'the URLs kept for IndexNow cannot be read ('
+                )
+                expect(await site.file()).toBe(file)
+                expect(site.object()).toEqual(CHANGED)
+            }
+        })
+
+        test('never writes over an object that is not a list of URLs, and counts what is lost', async () => {
+            for (const stored of ['{"urls": 3}', 'no JSON', '', '["no address"]']) {
+                const site = await sharedSite({ stored, submit: REFUSED })
+                expect(site.result).toMatchObject({ ...OK, error: null })
+                expect(site.result.warnings).toEqual([
+                    'IndexNow did not take 3 URL(s)',
+                    'the list of the URLs that wait for IndexNow cannot be read (it is not a list of URLs) and stays as it is: 3 URL(s) could not be saved'
+                ])
+                expect(site.text()).toBe(stored)
+                expect(site.puts()).toBe(0)
+            }
+        })
+
+        test('never writes a list that it could not read, and keeps the old file', async () => {
+            const stored = JSON.stringify([`${HOST}/A`])
+            const file = JSON.stringify([`${HOST}/C`])
+            const site = await sharedSite({ stored, file, failRead: true, submit: REFUSED })
+            expect(site.result).toMatchObject({ ...OK, error: null })
+            // The URL of the old file is still in that file: it is not lost.
+            expect(site.result.warnings).toEqual([
+                'IndexNow did not take 4 URL(s)',
+                'the list of the URLs that wait for IndexNow cannot be read (the storage is away) and stays as it is: 3 URL(s) could not be saved'
+            ])
+            expect(site.text()).toBe(stored)
+            expect(site.puts()).toBe(0)
+            expect(await site.file()).toBe(file)
+        })
+
+        test('warns with the count, and keeps the old file, when the list cannot be written', async () => {
+            const stored = JSON.stringify([`${HOST}/A`])
+            const file = JSON.stringify([`${HOST}/C`])
+            const site = await sharedSite({ stored, file, failPut: true, submit: REFUSED })
+            expect(site.result).toMatchObject({ ...OK, error: null })
+            expect(site.result.warnings).toEqual([
+                'IndexNow did not take 5 URL(s)',
+                'the list of the URLs that wait for IndexNow cannot be written (the storage is full): 3 URL(s) could not be saved'
+            ])
+            expect(site.text()).toBe(stored)
+            expect(await site.file()).toBe(file)
+        })
+
+        test('says that no URL is lost when a list that was sent cannot be emptied', async () => {
+            const site = await sharedSite({
+                stored: JSON.stringify([`${HOST}/A`]),
+                failPut: true
+            })
+            expect(site.result.warnings).toEqual([
+                'the list of the URLs that wait for IndexNow cannot be written (the storage is full): the next deployment sends its URLs again'
+            ])
+        })
+    })
+
     // AI-06: the managed robots.txt of the host stays off.
     test('warns when the live robots.txt is not the one of the build', async () => {
         const { run } = searchSite({
@@ -1087,25 +1315,50 @@ describe('the search engines of a target', () => {
 })
 
 describe('the URLs kept for IndexNow', () => {
-    test('are none without a file, and the list that the last write gave', async () => {
-        await mkdir(CACHE, { recursive: true })
-        const folder = await mkdtemp(join(CACHE, 'pending-spec-'))
-        folders.push(folder)
-        const pending = pendingUrls(join(folder, 'deploy', 'indexnow-pending.json'))
+    const LIST = ['https://notes.example/A', 'https://notes.example/B']
+
+    test('are none without an object, and the list that the last write gave', async () => {
+        const state = memoryState({})
+        const pending = pendingUrls(state.storage)
         expect(await pending.read()).toEqual([])
-        await pending.write(['https://notes.example/A', 'https://notes.example/B'])
-        expect(await pending.read()).toEqual(['https://notes.example/A', 'https://notes.example/B'])
+        await pending.write(LIST)
+        expect(await pending.read()).toEqual(LIST)
         await pending.write([])
         expect(await pending.read()).toEqual([])
+        expect(state.puts).toEqual([INDEXNOW_PENDING_KEY, INDEXNOW_PENDING_KEY])
+        expect(INDEXNOW_PENDING_KEY).toStartWith('-/')
     })
 
-    test('fail on a file that is not a list of URLs, so that a write never replaces it', async () => {
+    test('of the old file are nothing without a file, and its list until it is removed', async () => {
         await mkdir(CACHE, { recursive: true })
         const folder = await mkdtemp(join(CACHE, 'pending-spec-'))
         folders.push(folder)
         const file = join(folder, 'indexnow-pending.json')
+        const earlier = earlierPendingUrls(file)
+        expect(await earlier.read()).toBeUndefined()
+        await writeFile(file, JSON.stringify(LIST))
+        expect(await earlier.read()).toEqual(LIST)
+        await earlier.remove()
+        expect(await readdir(folder)).toEqual([])
         await writeFile(file, '{"urls": 3}')
-        expect(await rejectionOf(pendingUrls(file).read())).toContain('is not a list of URLs')
+        expect(await rejectionOf(earlier.read())).toContain('is not a list of URLs')
+    })
+
+    // IDX-26: a preview host has no list, so nothing reads or writes one.
+    test('belong only to the canonical host that is not marked noindex', () => {
+        const kept = { storage: memoryState({}).storage, file: 'indexnow-pending.json' }
+        const hosts = [
+            { host: 'notes.dsebastien.net', noindex: true },
+            { host: 'preview.notes.example', noindex: false }
+        ]
+        for (const target of hosts) {
+            const search = searchHostOf(target, undefined, kept)
+            expect(search.pending).toBeUndefined()
+            expect(search.earlier).toBeUndefined()
+        }
+        const real = searchHostOf({ host: 'notes.dsebastien.net', noindex: false }, undefined, kept)
+        expect(real.pending).toBeDefined()
+        expect(real.earlier).toBeDefined()
     })
 })
 

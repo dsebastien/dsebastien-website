@@ -1,5 +1,6 @@
 import type { AttachmentStorage } from '../../plugin/src/publishing/ports.ts'
 import { imageKeyOf } from '@dsebastien-website/resolver'
+import type { StateStorage } from './release.ts'
 import type { ClaimObject, ClaimStorage } from './shared-lock.ts'
 
 // The object storage of the host as the deployment reaches it (issue 32):
@@ -12,7 +13,9 @@ import type { ClaimObject, ClaimStorage } from './shared-lock.ts'
 // The API (developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/objects/):
 // `GET .../objects` lists 1,000 objects at most per page, with a cursor while
 // `result_info.is_truncated` is true; `PUT .../objects/<key>` stores the body
-// of the request as the object; `DELETE .../objects/<key>` deletes it. An
+// of the request as the object; `DELETE .../objects/<key>` deletes it;
+// `GET .../objects/<key>` gives its bytes as the body. A key that is not there
+// is the error 10007 (developers.cloudflare.com/r2/api/error-codes/). An
 // object of the storage is complete or does not exist: the storage shows an
 // object only when its upload ended.
 //
@@ -112,7 +115,6 @@ function errorsOf(body: unknown): string {
     return messages.length === 0 ? '' : `: ${messages.join('; ')}`
 }
 
-/** The JSON body of an answer, or `undefined` when it has none. */
 /** The code of the API for a key that the bucket does not have. */
 const NO_SUCH_KEY = 10007
 
@@ -127,6 +129,7 @@ function isMissingKey(body: unknown): boolean {
     )
 }
 
+/** The JSON body of an answer, or `undefined` when it has none. */
 async function bodyOf(response: Response): Promise<unknown> {
     try {
         return await response.json()
@@ -140,6 +143,7 @@ interface RawObjects {
     list(prefix?: string): Promise<ClaimObject[]>
     put(key: string, bytes: Uint8Array): Promise<void>
     remove(name: string): Promise<boolean>
+    read(key: string): Promise<string | undefined>
 }
 
 /**
@@ -168,6 +172,14 @@ export function r2Storage(access: R2Access): AttachmentStorage {
  * rule of `shared-lock.ts`.
  */
 export function r2Claims(access: R2Access): ClaimStorage {
+    return rawObjects(access)
+}
+
+/**
+ * The same bucket for the state that the deployments share (issue 290, R195):
+ * the text of one object, read and written with the same retry.
+ */
+export function r2State(access: R2Access): StateStorage {
     return rawObjects(access)
 }
 
@@ -289,6 +301,29 @@ function rawObjects(access: R2Access): RawObjects {
                 // A copy in its own buffer: the type that a body takes.
                 body: new Uint8Array(bytes)
             })
+        },
+        async read(key) {
+            const { response, tooMany } = await send(objectUrl(key), {
+                headers: { authorization }
+            })
+            const text = await response.text()
+            let body: unknown
+            try {
+                body = JSON.parse(text)
+            } catch {
+                body = undefined
+            }
+            // Only the error 10007: a 404 can also be a bucket that does not exist.
+            if (isMissingKey(body)) {
+                return undefined
+            }
+            if (!response.ok) {
+                throw new R2Refusal(
+                    `the object storage refused to read ${key} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`,
+                    response.status
+                )
+            }
+            return text
         },
         async remove(name) {
             const { response, tooMany } = await send(objectUrl(name), {

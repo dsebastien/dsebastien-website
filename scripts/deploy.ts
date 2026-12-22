@@ -43,7 +43,7 @@ import {
     PageCounter,
     progressOptionsOf
 } from '../apps/site/worker/deploy-progress.ts'
-import { r2Storage } from '../apps/site/worker/r2.ts'
+import { r2State, r2Storage } from '../apps/site/worker/r2.ts'
 import { takeSharedLockFor, type SharedLockAccess } from '../apps/site/worker/shared-lock.ts'
 import { STORE_CATALOG_URL } from '../apps/site/src/site.ts'
 import {
@@ -83,13 +83,19 @@ import {
 // does not know the live content revision (issue 127): the author gives the
 // host name of the target again, and the tools never pass it.
 // `--switch` is for the one first deployment of the real host (decision R85):
-// IndexNow gets every URL of the sitemaps, whatever the old host listed. The tools never pass it. The URLs that IndexNow did not take
-// wait in `.cache/deploy/<worker>/indexnow-pending.json` of this machine for
-// the next deployment.
+// IndexNow gets every URL of the sitemaps, whatever the old host listed. The
+// tools never pass it. The URLs that IndexNow did not take wait in the object
+// storage of the target (`-/deploy-state/indexnow-pending.json`, R195) for the
+// next deployment, from any place. The URLs of the file of this machine that
+// held them before (`.cache/deploy/<worker>/indexnow-pending.json`) join that
+// list, then the file is removed.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SITE = join(ROOT, 'apps', 'site')
 const WRANGLER = join(SITE, 'node_modules', '.bin', 'wrangler')
+
+/** The most time of one request for the list of IndexNow, its pauses after a 429 included: the release is live. */
+const PENDING_BUDGET_MS = 60_000
 
 /**
  * The progress of this deploy (issue 231): its events go to the output and
@@ -639,16 +645,20 @@ async function deploy(
                     token === undefined ? {} : { environment: { CLOUDFLARE_API_TOKEN: token } }
                 )
             },
-            ...(dryRun
+            ...(dryRun || token === undefined
                 ? {}
                 : {
                       live: { ...LIVE_CHECKS, read: () => readHostRecord(url) },
                       // IndexNow only from the canonical host, never noindex (issue 54).
-                      search: searchHostOf(
-                          target,
-                          undefined,
-                          join(folder, 'indexnow-pending.json')
-                      ),
+                      search: searchHostOf(target, undefined, {
+                          storage: r2State({
+                              accountId: target.accountId,
+                              bucket: target.bucket,
+                              token,
+                              budgetMs: PENDING_BUDGET_MS
+                          }),
+                          file: join(folder, 'indexnow-pending.json')
+                      }),
                       atSwitch: values.switch
                   }),
             wait: (milliseconds) => Bun.sleep(milliseconds),
