@@ -6,6 +6,7 @@ import type { AstroIntegration } from 'astro'
 import * as pagefind from 'pagefind'
 import { eachInPool } from '../../../plugin/src/publishing/pool.ts'
 import { capFragments } from './fragment-cap.ts'
+import { indexedHtml } from './index-text.ts'
 import { FULL_TEXT_BASE } from './paths.ts'
 
 // The full-text index of the search (SRCH-01, decision R63), written after
@@ -15,7 +16,8 @@ import { FULL_TEXT_BASE } from './paths.ts'
 // the properties and the text; not the outline, the backlinks, the header
 // and the footer) and the label of its note type (`data-pagefind-meta="type"`);
 // the page of a canvas marks its title and the list of its cards, not the
-// board (D18). Each page is indexed under its canonical path. One index for
+// board (D18). The index reads no web address, no path of a file and no image
+// (`index-text.ts`, R192). Each page is indexed under its canonical path. One index for
 // all languages (spec v1 9.6.2). The fragment of a long page keeps the start
 // of its text only (`fragment-cap.ts`, issue 275, R189).
 
@@ -61,7 +63,8 @@ export async function writeFullTextIndex(output: string): Promise<number> {
             async ([path, file]) => {
                 const read = lastRead.then(async () => await readFile(join(output, file), 'utf8'))
                 lastRead = read.catch(() => undefined)
-                return { file, added: await index.addHTMLFile({ url: path, content: await read }) }
+                const content = indexedHtml(await read)
+                return { file, added: await index.addHTMLFile({ url: path, content }) }
             },
             ({ file, added }) => {
                 if (added.errors.length > 0) {

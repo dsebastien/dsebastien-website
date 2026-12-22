@@ -30,6 +30,7 @@ import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publis
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET, withFixedHashes } from './budgets.ts'
 import { createSearch } from './search/engine.ts'
+import { indexedHtml } from './search/index-text.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
 import { indexedPagesOf, writeFullTextIndex } from './search/search-index.ts'
@@ -1011,7 +1012,7 @@ describe('the step of the full-text index', () => {
                 for (const [path, file] of pages) {
                     await index.addHTMLFile({
                         url: path,
-                        content: await readFile(join(copy, file), 'utf8')
+                        content: indexedHtml(await readFile(join(copy, file), 'utf8'))
                     })
                 }
                 await index.writeFiles({ outputPath: one })

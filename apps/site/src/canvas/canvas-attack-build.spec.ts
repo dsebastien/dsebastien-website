@@ -304,11 +304,8 @@ describe('a built site with one published canvas', () => {
                 >
                 expect(record['url']).toBe('/50+Field+guide/Bed+layout.canvas')
                 expect(record['content']).toBe(INDEXED_TEXT)
-                // Pagefind takes the first image of the page: the image of the
-                // published note on a card, which the page shows.
+                // No image and no address of an image is metadata (R192).
                 expect(record['meta']).toEqual({
-                    image: `/-/attachments/${PLAN_IMAGE_KEY}/garden-plan.png`,
-                    image_alt: 'garden-plan.png',
                     title: 'Bed layout',
                     type: 'Canvas'
                 })
