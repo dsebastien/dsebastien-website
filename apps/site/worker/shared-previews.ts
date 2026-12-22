@@ -24,8 +24,9 @@ import { SHARED_PREVIEWS_KEY, type DeployRun, type StateStorage } from './releas
 //       "images": { "<SHA-256>.webp": "<base64>" } }
 //
 // Before the build, `join()` brings it into the cache of the place: for each
-// target the newer fetch wins (the shared one when both have the same time),
-// and what only one side has is kept. Once the release is live, `share()`
+// target an entry with an image wins over one without, whatever their times;
+// when both or none have one, the newer fetch wins (the shared one when both
+// have the same time); and what only one side has is kept. Once the release is live, `share()`
 // writes the entries of the targets that the build named, and nothing else:
 // the address of a note that was taken down leaves the object. The cache of
 // the place forgets nothing.
@@ -115,6 +116,18 @@ function sharedEntry(key: string, value: unknown, now: Date): Entry | undefined 
     return known ? entry : undefined
 }
 
+/**
+ * True when the entry of the place wins over the shared one. An image wins
+ * over none: it is never fetched again, so a site that refuses one place one
+ * time must not remove a good card everywhere. Else the newer fetch wins.
+ */
+function isBetter(mine: Entry, shared: Entry): boolean {
+    if ((mine.image === undefined) !== (shared.image === undefined)) {
+        return mine.image !== undefined
+    }
+    return Date.parse(mine.fetchedAt) > Date.parse(shared.fetchedAt)
+}
+
 /** The parts of the object; `undefined` when it is not an object of this generation. */
 function contentFrom(
     text: string,
@@ -186,8 +199,7 @@ export function sharedPreviews(options: SharedPreviewsOptions): NonNullable<Depl
             const mine = local.get(key)
             if (
                 mine !== undefined &&
-                (Date.parse(mine.fetchedAt) > Date.parse(entry.fetchedAt) ||
-                    JSON.stringify(mine) === JSON.stringify(entry))
+                (isBetter(mine, entry) || JSON.stringify(mine) === JSON.stringify(entry))
             ) {
                 continue
             }

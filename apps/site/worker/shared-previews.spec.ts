@@ -220,6 +220,51 @@ describe('the shared link previews (issue 290, R197)', () => {
         expect(back.asked).toEqual([])
     })
 
+    // An entry with an image is never fetched again, so a site that refuses one place must not remove it.
+    for (const refusal of ['a failed fetch', 'a page with no image']) {
+        /** A cache of a place that asked at this time and got no image. */
+        const refused = async (place: string, now: Date): Promise<void> => {
+            await readLinkPreviews([SOIL], {
+                cache: join(work, place),
+                now,
+                fetch: () =>
+                    Promise.resolve(
+                        refusal === 'a failed fetch'
+                            ? new Response('no', { status: 403 })
+                            : new Response('', { headers: { 'content-type': 'text/html' } })
+                    ),
+                warn: () => undefined
+            })
+        }
+
+        test(`a shared image wins over ${refusal} of the place that is newer`, async () => {
+            const state = memory()
+            const first = await deploy('machine', state, [SOIL])
+            const text = state.text
+            await refused('cloud', LATER)
+            const second = await deploy('cloud', state, [SOIL], { now: LATER })
+            expect(second.previews).toEqual(first.previews)
+            expect(second.asked).toEqual([])
+            expect(state.text).toBe(text)
+        })
+
+        test(`an image of the place wins over ${refusal} of the object that is newer`, async () => {
+            const state = memory()
+            await refused('cloud', LATER)
+            await deploy('cloud', state, [SOIL], { now: LATER })
+            expect(contentOf(state).images).toEqual({})
+            await readLinkPreviews([SOIL], {
+                cache: join(work, 'machine'),
+                now: NOW,
+                fetch: web().fetch
+            })
+            const result = await deploy('machine', state, [SOIL], { now: LATER })
+            expect(result.previews.get(SOIL.url)?.image).toBeDefined()
+            expect(result.asked).toEqual([])
+            expect(contentOf(state).entries[SOIL.url]?.['image']).toBeDefined()
+        })
+    }
+
     test('at the same time of fetch, the shared entry wins, so two places agree', async () => {
         const state = memory()
         const first = await deploy('machine', state, [SOIL])
