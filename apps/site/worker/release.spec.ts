@@ -19,6 +19,7 @@ import {
     INDEXNOW_PENDING_KEY,
     isPendingName,
     makeVariants,
+    recordOfHost,
     VARIANT_TIME_LIMIT,
     readHostRecord,
     resultLine,
@@ -26,6 +27,8 @@ import {
     revertRelease,
     searchHostOf,
     stoppedResult,
+    uploadAhead,
+    type AheadRun,
     type DeployResult,
     type DeployRun,
     type RevertRun,
@@ -3071,5 +3074,257 @@ describe('the variants of the images of a release', () => {
         const answer = await deployRelease(blind.run)
         expect(answer.deleted).toBe(3)
         expect([...blind.storage.names]).toEqual([PHOTO.key])
+    })
+})
+
+// Issue 290, point 4 (R196): a build at Cloudflare has no attachment folder, so
+// a machine uploads the attachments and their variants before it
+// (`bun run variants`), with no build and no deployment.
+describe('the upload ahead of a build', () => {
+    const COVER = file('the cover of a book')
+    const LIVE_RELEASE = {
+        contentRevision: 'a'.repeat(40),
+        siteRevision: SITE,
+        builtAt: '2031-03-01T08:00:00Z'
+    }
+    const CLOUD_ADVICE =
+        'run `bun run variants` on the machine that has the attachment folder, then start the build again'
+    const imageOf = (key: string): ReleaseImage => ({
+        key,
+        name: 'cover.jpg',
+        width: 700,
+        height: 900,
+        variants: [{ step: 480, width: 480, height: 617 }]
+    })
+    const encode = (): Promise<Uint8Array[]> => Promise.resolve([new Uint8Array([1])])
+    const small = (key: string): string => variantKey(key, 480)
+
+    /** An upload ahead with the storage and the folder of a fixture. */
+    function ahead(
+        options: Parameters<typeof fixture>[0],
+        overrides: Partial<AheadRun> = {}
+    ): Fixture & { ahead: AheadRun } {
+        const site = fixture(options)
+        const step = (name: string) => (): Promise<void> => {
+            site.events.push(name)
+            return Promise.resolve()
+        }
+        return {
+            ...site,
+            ahead: {
+                attachments: site.run.attachments,
+                log: () => undefined,
+                now: () => TIME,
+                encode,
+                storage: site.storage,
+                guard: step('guard'),
+                unmoved: step('unmoved'),
+                usedKeys: () => Promise.resolve(options?.used ?? []),
+                withdrawnKeys: () => Promise.resolve([]),
+                images: () => Promise.resolve([]),
+                ...overrides
+            }
+        }
+    }
+
+    /** A later deployment over the live release, with the storage that the upload ahead left. */
+    function later(names: Iterable<string>, options: Parameters<typeof fixture>[0]): Fixture {
+        const site = fixture({ ...options, stored: [...names] })
+        const checks = site.run.live
+        if (checks === undefined) {
+            throw new Error('the fixture has a host')
+        }
+        return {
+            ...site,
+            run: {
+                ...site.run,
+                releaseKeys: () => Promise.resolve([OLD.key]),
+                live: { ...checks, read: async () => (await checks.read()) ?? LIVE_RELEASE },
+                ...options?.overrides
+            }
+        }
+    }
+
+    test('uploads each attachment that the storage lacks, then the variants, and deletes nothing', async () => {
+        const site = ahead(
+            { stored: [PHOTO.key, OLD.key], folder: [PLAN, COVER], used: [PHOTO.key, COVER.key] },
+            { images: () => Promise.resolve([imageOf(COVER.key)]) }
+        )
+        expect(await uploadAhead(site.ahead)).toEqual({
+            attachments: 1,
+            images: 1,
+            variants: 1,
+            warnings: []
+        })
+        expect(site.events).toEqual([
+            'guard',
+            'unmoved',
+            'list',
+            `put ${COVER.key}`,
+            `put ${small(COVER.key)}`
+        ])
+        // The file of no public entry (PLAN) is never read.
+        expect(new Set(site.reads)).toEqual(new Set([COVER.key]))
+    })
+
+    test.each(['guard', 'unmoved'] as const)(
+        'reaches neither the storage nor a file when the check "%s" of the copy refuses',
+        async (check) => {
+            const site = ahead(
+                { folder: [COVER], used: [COVER.key] },
+                { [check]: () => Promise.reject(new Error('the state is not sealed')) }
+            )
+            expect(await rejectionOf(uploadAhead(site.ahead))).toContain('not sealed')
+            expect(site.events.filter((event) => event !== 'guard')).toEqual([])
+            expect(site.reads).toEqual([])
+        }
+    )
+
+    test('never uploads nor reads a withdrawn file, nor its variants', async () => {
+        const site = ahead(
+            { folder: [PHOTO, COVER], used: [PHOTO.key, COVER.key] },
+            {
+                withdrawnKeys: () => Promise.resolve([COVER.key]),
+                images: () => Promise.resolve([imageOf(COVER.key)])
+            }
+        )
+        expect(await uploadAhead(site.ahead)).toMatchObject({ attachments: 1, variants: 0 })
+        expect([...site.storage.names]).toEqual([PHOTO.key])
+        expect(site.reads).toEqual([PHOTO.key])
+    })
+
+    test('stops on a key in neither place, a wrong file and a file above the limit', async () => {
+        const missing = ahead({ folder: [PHOTO], used: [PHOTO.key, COVER.key] })
+        expect(await rejectionOf(uploadAhead(missing.ahead))).toContain(COVER.key)
+        const wrong = ahead({
+            folder: [{ key: COVER.key, bytes: PHOTO.bytes }],
+            used: [COVER.key]
+        })
+        expect(await rejectionOf(uploadAhead(wrong.ahead))).toContain('not the file of its key')
+        const large = ahead({
+            folder: [COVER],
+            used: [COVER.key],
+            sizes: { [COVER.key]: 101 * 1024 * 1024 }
+        })
+        expect(await rejectionOf(uploadAhead(large.ahead))).toContain('above the size limit')
+        for (const site of [missing, wrong, large]) {
+            expect([...site.storage.names]).toEqual([])
+        }
+    })
+
+    test('stops when an upload fails, and a variant that cannot be made is a warning', async () => {
+        const failed = ahead({ folder: [COVER], used: [COVER.key] })
+        failed.storage.put = () => Promise.reject(new Error('the storage refused it'))
+        expect(await rejectionOf(uploadAhead(failed.ahead))).toContain('refused')
+
+        const site = ahead(
+            { folder: [COVER], used: [COVER.key] },
+            {
+                images: () => Promise.resolve([imageOf(COVER.key)]),
+                encode: () => Promise.reject(new Error('the file is not an image'))
+            }
+        )
+        const result = await uploadAhead(site.ahead)
+        expect(result).toMatchObject({ attachments: 1, variants: 0 })
+        expect(result.warnings.join()).toContain('the file is not an image')
+    })
+
+    test('lets a build with no attachment folder go live, with no warning', async () => {
+        const site = ahead(
+            { stored: [OLD.key], folder: [COVER], used: [OLD.key, COVER.key] },
+            { images: () => Promise.resolve([imageOf(COVER.key)]) }
+        )
+        await uploadAhead(site.ahead)
+        const cloud = later(site.storage.names, {
+            used: [OLD.key, COVER.key],
+            overrides: { place: 'cloud', images: [imageOf(COVER.key)] }
+        })
+        expect(await deployRelease(cloud.run)).toMatchObject({ ...OK, uploaded: 0, warnings: [] })
+    })
+
+    // Design point 3a: the cleanup of an older revision takes the early files away.
+    test('is undone by the cleanup of an older revision: the build at Cloudflare stops first, and the live files stay', async () => {
+        const site = ahead(
+            { stored: [OLD.key], folder: [COVER], used: [OLD.key, COVER.key] },
+            { images: () => Promise.resolve([imageOf(COVER.key)]) }
+        )
+        await uploadAhead(site.ahead)
+        const older = later(site.storage.names, { used: [OLD.key] })
+        expect(await deployRelease(older.run)).toMatchObject({ ...OK, deleted: 2 })
+        expect([...older.storage.names]).toEqual([OLD.key])
+
+        const cloud = later(older.storage.names, {
+            used: [OLD.key, COVER.key],
+            overrides: { place: 'cloud', images: [imageOf(COVER.key)] }
+        })
+        const result = await deployRelease(cloud.run)
+        expect(result).toMatchObject({ build: 'skipped', deploy: 'skipped', deleted: 0 })
+        expect(result.error).toContain(CLOUD_ADVICE)
+        expect(result.error).toContain(COVER.key)
+        expect(cloud.events).not.toContain('build')
+        expect([...cloud.storage.names]).toEqual([OLD.key])
+    })
+
+    // Design point 3b: they leave at once, also when the build then fails.
+    test.each([
+        ['a takedown', { takedown: true, removedKeys: removedNotLive([COVER.key]) }],
+        ['a takedown of another device', { removedKeys: removedNotLive([COVER.key]) }],
+        ['a guard', { withdrawnKeys: [COVER.key] }]
+    ])(
+        'loses the early file and its variant to %s before the build',
+        async (_case, overrides: Partial<DeployRun>) => {
+            const site = ahead(
+                { stored: [OLD.key], folder: [COVER], used: [OLD.key, COVER.key] },
+                { images: () => Promise.resolve([imageOf(COVER.key)]) }
+            )
+            await uploadAhead(site.ahead)
+            expect(site.storage.names.has(small(COVER.key))).toBe(true)
+            const cloud = later(site.storage.names, {
+                used: [OLD.key],
+                overrides: {
+                    place: 'cloud',
+                    build: () => Promise.reject(new Error('the build failed')),
+                    ...overrides
+                }
+            })
+            expect(await deployRelease(cloud.run)).toMatchObject({ build: 'failed', deleted: 2 })
+            expect([...cloud.storage.names]).toEqual([OLD.key])
+        }
+    )
+
+    test('is asked for by one warning of a build at Cloudflare that lacks variants, with keys and no name', async () => {
+        const images = [imageOf(PHOTO.key), imageOf(COVER.key)]
+        const cloud = later([PHOTO.key, COVER.key], {
+            used: [PHOTO.key, COVER.key],
+            overrides: {
+                place: 'cloud',
+                encode,
+                images: [...images, { ...imageOf(PLAN.key), variants: [] }],
+                usedKeys: [PHOTO.key, COVER.key, PLAN.key]
+            }
+        })
+        cloud.storage.names.add(PLAN.key)
+        const result = await deployRelease(cloud.run)
+        expect(result).toMatchObject({ ...OK, uploaded: 0 })
+        expect(result.warnings).toHaveLength(2)
+        const text = result.warnings.join('\n')
+        expect(text).toContain(CLOUD_ADVICE)
+        for (const item of [PHOTO, COVER, PLAN]) {
+            expect(text).toContain(item.key)
+        }
+        expect(text).not.toContain('cover.jpg')
+    })
+})
+
+// The lower bound of the seal (R104): an upload never goes on without knowing it.
+describe('the record of the live release for an upload ahead', () => {
+    const url = 'https://preview.notes.example/'
+
+    test('is null for a host with no release, and refuses a record that cannot be read', async () => {
+        const answer = (status: number, body: string) => (): Promise<Response> =>
+            Promise.resolve(new Response(body, { status }))
+        expect(await recordOfHost(url, answer(404, ''))).toBeNull()
+        expect(await rejectionOf(recordOfHost(url, answer(503, '')))).toContain('503')
+        expect(await rejectionOf(recordOfHost(url, answer(200, '{}')))).toContain('cannot be read')
     })
 })

@@ -44,7 +44,11 @@ import {
     progressOptionsOf
 } from '../apps/site/worker/deploy-progress.ts'
 import { r2State, r2Storage } from '../apps/site/worker/r2.ts'
-import { takeSharedLockFor, type SharedLockAccess } from '../apps/site/worker/shared-lock.ts'
+import {
+    placeOf,
+    takeSharedLockFor,
+    type SharedLockAccess
+} from '../apps/site/worker/shared-lock.ts'
 import { STORE_CATALOG_URL } from '../apps/site/src/site.ts'
 import {
     deployRelease,
@@ -530,6 +534,8 @@ async function deploy(
                       })
                   }),
             attachments: attachmentFolder(attachments),
+            // A build at Cloudflare has no attachment folder: its messages say what to run (R196).
+            place: placeOf(process.env),
             takedown: values.takedown,
             ...(store === undefined || fromSealed === undefined
                 ? {}

@@ -2,30 +2,45 @@ import { readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { checkContentCopy, withdrawnAttachmentKeys } from '../apps/site/worker/content-copy.ts'
+import {
+    checkContentCopy,
+    checkCopyForUpload,
+    withdrawnAttachmentKeys
+} from '../apps/site/worker/content-copy.ts'
 import { processIsAlive, takeDeployLock } from '../apps/site/worker/deploy-lock.ts'
-import { deployToken, releaseImages, targetFrom } from '../apps/site/worker/deployment.ts'
+import {
+    deployToken,
+    releaseImages,
+    targetFrom,
+    usedAttachmentKeys
+} from '../apps/site/worker/deployment.ts'
 import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-variants.ts'
 import { r2Storage } from '../apps/site/worker/r2.ts'
 import { takeSharedLockFor, type SharedLock } from '../apps/site/worker/shared-lock.ts'
-import { makeVariants } from '../apps/site/worker/release.ts'
+import { recordOfHost, uploadAhead } from '../apps/site/worker/release.ts'
 
-// The warm-up of the image variants (issue 87, R92): it makes every variant
-// of the images of the published notes that the object storage of a target
-// lacks, and uploads it, with no build and no deployment. A deployment makes
-// the missing variants too, but a takedown makes none, so run this once
-// before the first deployment after the variants came (the first one would
-// encode every image of the site), and after a change of their generation.
+// The upload ahead of a build (issues 87 and 290, R92 and R196): it uploads
+// each attachment of the published entries that the object storage of a
+// target lacks, then makes and uploads each missing variant of their images,
+// with no build and no deployment. A build at Cloudflare has no attachment
+// folder, so run this on the machine that has it, before that build. A
+// deployment from this machine does both itself, but a takedown makes no
+// variant; run it also after a change of the generation of the variants.
 //
 //     bun run variants --target <file> --content-store <folder> --attachments <folder>
 //
-// It takes the lock of the deployments of the target, and reads the copy of
-// the content store clean and at the `main` of the content store, as a
-// deployment does. The images under a guard (`withdrawn.json`) get no
-// variant. A variant that it cannot make is a warning that names its image:
-// its pages give the file of the image. It deletes nothing: the next
-// deployment cleans the object storage. The token is the one of a
-// deployment.
+// It takes the two locks of the deployments of the target. Before anything
+// leaves the machine, the copy of the content store must be clean, at the
+// `main` of the content store, hold the live release and be sealed (R104), so
+// it needs VAULT_PUBLISH_SEAL_KEY, as a deployment does. A file under a guard
+// (`withdrawn.json`) and its variants are never uploaded. A key that is
+// neither in the folder nor in the storage, a file that is not the file of
+// its key and a file above the size limit stop it. A variant that it cannot
+// make is a warning that names its image: its pages give the file of the
+// image. It ends with the code 0 only when the storage has every attachment.
+// It deletes nothing: the next deployment cleans the object storage. The
+// token is the one of a deployment. The logic is `uploadAhead()` of
+// `apps/site/worker/release.ts`.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -81,30 +96,38 @@ async function main(): Promise<number> {
         if (lock.warning !== undefined) {
             console.warn(lock.warning)
         }
-        await checkContentCopy(store)
-        const withdrawn = new Set(await withdrawnAttachmentKeys(store))
-        const images = (await releaseImages(store)).filter((image) => !withdrawn.has(image.key))
-        const storage = r2Storage({ accountId: target.accountId, bucket: target.bucket, token })
-        const result = await makeVariants(
-            {
-                attachments: attachmentFolder(attachments),
-                encode: encodeVariants,
-                // The warm-up makes them all, with no time limit.
-                now: () => new Date(),
-                encodeTimeLimit: Number.POSITIVE_INFINITY,
-                log: (line) => {
-                    console.error(line)
+        let head: string | undefined
+        const result = await uploadAhead({
+            guard: async () => {
+                head = await checkCopyForUpload(
+                    store,
+                    process.env,
+                    await recordOfHost(`https://${target.host}/`)
+                )
+            },
+            unmoved: async () => {
+                if ((await checkContentCopy(store, false)) !== head) {
+                    throw new Error('the copy of the content store moved: run the command again')
                 }
             },
-            images,
-            storage,
-            new Set(await storage.list())
-        )
+            withdrawnKeys: () => withdrawnAttachmentKeys(store),
+            usedKeys: () => usedAttachmentKeys(store),
+            images: () => releaseImages(store),
+            storage: r2Storage({ accountId: target.accountId, bucket: target.bucket, token }),
+            attachments: attachmentFolder(attachments),
+            encode: encodeVariants,
+            // It makes them all, with no time limit.
+            now: () => new Date(),
+            encodeTimeLimit: Number.POSITIVE_INFINITY,
+            log: (line) => {
+                console.error(line)
+            }
+        })
         for (const warning of result.warnings) {
             console.warn(`warning: ${warning}`)
         }
         console.error(
-            `${String(images.length)} images with variants; ${String(result.uploaded)} variants uploaded, ${String(result.warnings.length)} warning(s)`
+            `${String(result.attachments)} attachments uploaded; ${String(result.images)} images with variants; ${String(result.variants)} variants uploaded, ${String(result.warnings.length)} warning(s)`
         )
         return 0
     } finally {
