@@ -1,18 +1,18 @@
-import type { FullTextHit, FullTextResults, Search } from './engine.ts'
+import { textQuery, type FullTextHit, type FullTextResults, type Search } from './engine.ts'
 import type { TitleMatch } from './titles.ts'
 
 // What the search page does for each query, without the page (issue 51,
-// R63). The titles answer at each key; the full text answers when the reader
-// stops typing for a short time, or at once on Enter, and leaves out the
-// notes that the titles show. The status line counts the notes that the
-// full text can still show: the full text gives the address of a result with
-// its excerpt only, so a note of the titles leaves the count when a step
-// loads it, and a step that changes the count shows the whole line again and
-// says only "Now N notes…" (issue 100). A
-// late answer of an older query is dropped.
-// While a new query loads, the old full-text results are marked as old; a
-// failure clears them. "More results" adds one step at a time, also when the
-// reader taps it twice.
+// R63). The titles answer at each key. The full text loads only when it is
+// wanted (issue 275, R194): the reader asks for it (`searchText()`, or a
+// submit), or no title matches when the reader stops typing for a short
+// time. It leaves out the notes that the titles show. The status line counts
+// the notes that the full text can still show: the full text gives the
+// address of a result with its excerpt only, so a note of the titles leaves
+// the count when a step loads it, and a step that changes the count shows the
+// whole line again and says only "Now N notes…" (issue 100). A late answer
+// of an older query is dropped. A new query goes back to the titles only; a
+// failure of the full text clears its results. "More results" adds one step
+// at a time, also when the reader taps it twice.
 
 /** What the session shows on the page. */
 export interface SearchView {
@@ -20,7 +20,9 @@ export interface SearchView {
     /** The full-text results: in place of the shown ones, or added to them; `more` when more can load. */
     showText(hits: readonly FullTextHit[], options: { append: boolean; more: boolean }): void
     clearText(): void
-    /** True while the shown full-text results belong to an older query. */
+    /** True while the reader can ask for the full text of the query: it has no results yet. */
+    offerText(offered: boolean): void
+    /** True while the full text loads. */
     textPending(pending: boolean): void
     /**
      * The status line, and what the live region says: the line itself, or a
@@ -37,12 +39,18 @@ export interface Timer {
     clear(handle: unknown): void
 }
 
-/** The time without a key before the full text answers. */
+/**
+ * The time without a key before the line says how many titles match, or the
+ * full text starts when none does.
+ */
 export const PAUSE = 250
 /** The full-text results per step of "More results". */
 export const STEP = 10
 /** The fewest characters that the search answers. */
 export const SHORTEST_QUERY = 2
+
+/** What the line says while the full text loads. */
+const SEARCHING = 'Searching the text of the notes…'
 
 // After a new publication, an open page can ask for files that are gone: a reload gets the new ones.
 const FAILED = 'The search could not load. Check the connection, then reload the page.'
@@ -75,10 +83,24 @@ export function createSession(
     search: Search,
     view: SearchView,
     timer: Timer = clock
-): { type(query: string): void; submit(query: string): void; more(): Promise<void> } {
+): {
+    /** A key of the reader: the titles of the query. */
+    type(query: string): void
+    /** The reader asked for a search: the titles and the full text of the query. */
+    submit(query: string): void
+    /** The full text of the query of the field. */
+    searchText(): void
+    more(): Promise<void>
+} {
     /** The number of the newest query: an answer of an older one is dropped. */
     let turn = 0
     let pause: unknown
+    /** The query of the newest turn, as searched. */
+    let query = ''
+    /** The answer of the titles of that query. */
+    let titles: Promise<void> = Promise.resolve()
+    /** True from the start of the full text of the query, until it fails. */
+    let started = false
     let titleCount = 0
     let titlePaths = new Set<string>()
     let text:
@@ -98,8 +120,10 @@ export function createSession(
     const failed = (mine: number): void => {
         if (mine !== turn) return
         text = undefined
+        started = false
         view.clearText()
         view.textPending(false)
+        view.offerText(false)
         view.say(FAILED)
     }
 
@@ -154,14 +178,15 @@ export function createSession(
         }
         const parts = []
         if (titleCount > 0) parts.push(counted(titleCount, 'title', 'titles'))
-        // A query of very frequent words ran no full text (R192): it counts no note.
-        if (text?.results.titlesOnly !== true) {
+        // With no full text, the line counts no note: none was asked for, or the
+        // query holds very frequent words only (R192).
+        if (text !== undefined && text.results.titlesOnly !== true) {
             parts.push(`${counted(total, 'note', 'notes')} with these words in the text`)
         }
         view.say(parts.join(', '), announcement)
     }
 
-    const fullText = async (query: string, mine: number, titles: Promise<void>): Promise<void> => {
+    const fullText = async (mine: number): Promise<void> => {
         const results = await search.fullText(query)
         // The titles answer first, so the full text leaves out the notes that they show.
         await titles
@@ -170,28 +195,48 @@ export function createSession(
         await step(false)
         if (mine !== turn) return
         view.textPending(false)
+        view.offerText(false)
         summary()
     }
 
-    const run = (typed: string, wait: number): void => {
+    const searchable = (): boolean => Array.from(query).length >= SHORTEST_QUERY
+
+    /** Starts the full text of the query, one time. */
+    const start = (): void => {
+        if (started || !searchable()) return
+        started = true
+        timer.clear(pause)
+        const mine = turn
+        view.textPending(true)
+        view.say(SEARCHING)
+        fullText(mine).catch(() => {
+            failed(mine)
+        })
+    }
+
+    const run = (typed: string): void => {
+        view.setQuery(typed)
+        const next = limited(typed)
+        // A space more is the same query: its results stay.
+        if (next === query) return
+        query = next
         turn += 1
         const mine = turn
         timer.clear(pause)
         text = undefined
-        view.setQuery(typed)
-        const query = limited(typed)
-        const trimmed = query
-        if (Array.from(trimmed).length < SHORTEST_QUERY) {
+        started = false
+        view.clearText()
+        view.textPending(false)
+        if (!searchable()) {
             titleCount = 0
             titlePaths = new Set()
             view.showTitles([])
-            view.clearText()
-            view.textPending(false)
-            view.say(trimmed === '' ? '' : 'Type two letters or more.')
+            view.offerText(false)
+            view.say(query === '' ? '' : 'Type two letters or more.')
             return
         }
-        view.textPending(true)
-        const titles = search.titles(query).then(
+        view.offerText(textQuery(query) !== '')
+        titles = search.titles(query).then(
             (matches) => {
                 if (mine !== turn) return
                 titleCount = matches.length
@@ -207,19 +252,21 @@ export function createSession(
             }
         )
         pause = timer.set(() => {
-            fullText(query, mine, titles).catch(() => {
-                failed(mine)
+            void titles.then(() => {
+                if (mine !== turn || started) return
+                if (titleCount > 0) summary()
+                else start()
             })
-        }, wait)
+        }, PAUSE)
     }
 
     return {
-        type: (query) => {
-            run(query, PAUSE)
+        type: run,
+        submit: (typed) => {
+            run(typed)
+            start()
         },
-        submit: (query) => {
-            run(query, 0)
-        },
+        searchText: start,
         more: async () => {
             const mine = turn
             const before = textCount()

@@ -156,6 +156,7 @@ describe('the built site in a browser', () => {
         await page.goto(`${ORIGIN}/-/search`)
         await page.locator('[data-search-input]').fill('drip')
         await page.locator('[data-search-titles]').waitFor({ state: 'visible' })
+        await page.locator('[data-search-input]').press('Enter')
         // The full text comes from Pagefind, which runs WebAssembly in a worker.
         await page
             .locator('[data-search-status]')

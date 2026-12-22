@@ -64,6 +64,11 @@ async function inTheScreen(page: Page, selector: string): Promise<boolean> {
         })
 }
 
+/** The row and the button that ask for the full text of the search. */
+const TEXT_ROW = 'Search in the text of the notes'
+/** A word of the text of the fixture notes that no title and no alias holds. */
+const TEXT_ONLY = 'gutter'
+
 /** True when the project is a desktop size: its outline is a rail, not a folding block. */
 function isDesktop(projectName: string): boolean {
     return projectName.endsWith('-desktop')
@@ -505,15 +510,16 @@ test.describe('the reader mode', () => {
     })
 })
 
-// Issue 257: the full text answers after a pause and draws the list again. A
+// Issue 257: the full text answers late and draws the list again. A
 // press held on a row holds that drawing until its click, so the row stays
 // under the pointer or the finger, and the click opens it.
 test.describe('a press on a row of the palette while the full text arrives', () => {
     /**
      * The palette of a note page with "text" in its field: the command of the
      * reader mode (its keyword) shows under the titles and the notes of the full
-     * text. The files of the full-text index wait until `answer()`, so the full
-     * text comes during the press; the titles are drawn before it starts.
+     * text. The reader asks for the full text with its row (issue 275). The
+     * files of the full-text index wait until `answer()`, so the full text
+     * comes during the press; the titles are drawn before it starts.
      * `answer()` lets the files go and ends when they all came: the page shows
      * nothing of an answer that waits for a press, so the test watches the files.
      */
@@ -561,8 +567,9 @@ test.describe('a press on a row of the palette while the full text arrives', () 
         ).toBeVisible()
         const row = page.getByRole('option', { name: /Turn on the reader mode/u })
         await expect(row).toBeVisible()
+        await page.getByRole('option', { name: TEXT_ROW }).click()
         await expect(list).toHaveAttribute('aria-busy', 'true')
-        // The pause of the full text is over: its first file waits.
+        // The first file of the full text waits.
         await expect.poll(() => asked).toBeGreaterThan(0)
         return { row, list, answer }
     }
@@ -648,6 +655,113 @@ test.describe('a press on a row of the palette while the full text arrives', () 
         await expect(list).toHaveAttribute('aria-busy', 'false')
         await expect(page.locator('html')).not.toHaveAttribute('data-reader', 'on')
         await expect(page.locator('dialog.palette')).toHaveAttribute('open', '')
+    })
+})
+
+// Issue 275 (R194): the titles come as the reader types; the full text loads
+// when the reader asks for it, or when no title matches.
+test.describe('the titles first, the full text when it is wanted (issue 275)', () => {
+    /** The addresses of the files of the full text that the page asked for. */
+    function fullTextRequests(page: Page): string[] {
+        const asked: string[] = []
+        page.on('request', (request) => {
+            if (request.url().includes('/-/search/pagefind/')) asked.push(request.url())
+        })
+        return asked
+    }
+
+    /** Opens the palette of a note page and types the query. */
+    async function paletteWith(page: Page, query: string): Promise<Locator> {
+        await openPage(page, 'short', 'dark')
+        await page.locator('[data-note-title]').click()
+        await page.keyboard.press('/')
+        const palette = page.locator('dialog.palette')
+        await expect(palette.locator('[role="combobox"]')).toBeFocused()
+        await palette.locator('[role="combobox"]').fill(query)
+        return palette
+    }
+
+    /** A click of the mouse, or a tap of the finger on a phone. */
+    async function press(target: Locator, projectName: string): Promise<void> {
+        if (isDesktop(projectName)) await target.click()
+        else await target.tap()
+    }
+
+    test('the palette shows the titles and loads no full text until its row is used', async ({
+        page
+    }, info) => {
+        const asked = fullTextRequests(page)
+        const palette = await paletteWith(page, 'text')
+        await expect(
+            palette.getByRole('option', { name: /Headings with the same text/u })
+        ).toBeVisible()
+        const row = palette.getByRole('option', { name: TEXT_ROW })
+        await expect(row).toBeVisible()
+        // The line counts the titles when the pause is over.
+        await expect(palette.locator('.palette-status')).toHaveText(/^\d+ titles?$/u)
+        expect(asked).toEqual([])
+        await press(row, info.project.name)
+        await expect(palette.locator('.palette-status')).toContainText(
+            'with these words in the text'
+        )
+        await expect(row).toBeHidden()
+        await expect(palette).toHaveAttribute('open', '')
+        expect(asked.length).toBeGreaterThan(0)
+        expect(await outsideTheScreen(page)).toEqual([])
+    })
+
+    test('Enter on the row of the palette runs the full text', async ({ page }) => {
+        const palette = await paletteWith(page, 'text')
+        const titles = palette.getByRole('group', { name: 'Titles' }).getByRole('option')
+        await expect(titles.first()).toBeVisible()
+        const count = await titles.count()
+        for (let step = 0; step < count; step += 1) await page.keyboard.press('ArrowDown')
+        const row = palette.getByRole('option', { name: TEXT_ROW })
+        await expect(row).toHaveAttribute('aria-selected', 'true')
+        await page.keyboard.press('Enter')
+        await expect(palette.locator('.palette-status')).toContainText(
+            'with these words in the text'
+        )
+        await expect(row).toBeHidden()
+        await expect(palette).toHaveAttribute('open', '')
+    })
+
+    test('the palette starts the full text by itself when no title matches', async ({ page }) => {
+        const palette = await paletteWith(page, TEXT_ONLY)
+        await expect(palette.locator('.palette-status')).toContainText(
+            'with these words in the text'
+        )
+        await expect(palette.getByRole('group', { name: 'Titles' })).toHaveCount(0)
+        await expect(palette.getByRole('option', { name: TEXT_ROW })).toBeHidden()
+    })
+
+    test('the search page: the titles as the reader types, then the button or Enter', async ({
+        page
+    }, info) => {
+        const asked = fullTextRequests(page)
+        await page.goto('/-/search')
+        const field = page.locator('[data-search-input]')
+        const status = page.locator('[data-search-status]')
+        const button = page.getByRole('button', { name: TEXT_ROW })
+        await field.fill('text')
+        await expect(status).toHaveText(/^\d+ titles?$/u)
+        expect(asked).toEqual([])
+        await press(button, info.project.name)
+        await expect(status).toContainText('with these words in the text')
+        await expect(button).toBeHidden()
+        await field.fill('heading')
+        await expect(status).toHaveText(/^\d+ titles?$/u)
+        await expect(page.locator('[data-search-text]')).toBeHidden()
+        await field.press('Enter')
+        await expect(status).toContainText('with these words in the text')
+        expect(await outsideTheScreen(page)).toEqual([])
+    })
+
+    test('the search page with a query in its address runs the full text', async ({ page }) => {
+        await page.goto('/-/search?q=text')
+        await expect(page.locator('[data-search-status]')).toContainText(
+            'with these words in the text'
+        )
     })
 })
 

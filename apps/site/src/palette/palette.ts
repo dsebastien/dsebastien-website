@@ -18,9 +18,10 @@ import { typeFamilyOfLabel } from '../type-labels.ts'
 
 // The command palette (SRCH-05 to SRCH-09, issue 122): one native dialog,
 // modal, with a field and a list of results. The search comes first: the
-// titles at each key, then the full text after a pause (the session of the
-// search page, `search/session.ts`), then the commands of the registry that
-// the query finds. With no query the list holds the commands; with `>` in
+// titles at each key, then the full text when the reader asks for it with its
+// row, or when no title matches (the session of the search page,
+// `search/session.ts`), then the commands of the registry that the query
+// finds. With no query the list holds the commands; with `>` in
 // front of the query, the commands alone.
 //
 // The field is a combobox and the list a listbox (the ARIA pattern of a
@@ -74,10 +75,14 @@ interface Row {
     readonly under?: string
     readonly excerpt?: readonly ExcerptPart[]
     readonly keys?: readonly string[]
+    /** True for a row that acts in the palette: it stays open, in this tab. */
+    readonly stays?: boolean
     run(newTab: boolean): Promise<string | undefined> | undefined
 }
 
 const FIELD_NAME = 'Search the notes or run a command'
+/** The key of the row that asks for the full text. */
+const TEXT_KEY = 'search the text'
 
 /** An id that no element of the page has. */
 function freeId(document: Document, base: string): string {
@@ -306,6 +311,8 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     let commands: Command[] = []
     let titles: readonly TitleMatch[] = []
     let hits: FullTextHit[] = []
+    /** True while the row of the full text shows. */
+    let offered = false
     let said = ''
     /** The message of a command, until the next key. */
     let notice = ''
@@ -355,6 +362,18 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             ...(match.aliasOf === undefined ? {} : { under: `Alias of ${match.aliasOf}` }),
             run: goTo(match.path)
         }))
+        if (offered) {
+            found.push({
+                key: TEXT_KEY,
+                group: 'text',
+                title: 'Search in the text of the notes',
+                stays: true,
+                run: () => {
+                    session.searchText()
+                    return undefined
+                }
+            })
+        }
         for (const hit of hits) {
             found.push({
                 key: `note ${hit.path}`,
@@ -431,6 +450,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     const draw = (): void => {
         hold.waiting = false
         showBusy()
+        const before = rows.findIndex((row) => row.key === activeKey)
         rows = rowsNow()
         const groups: HTMLElement[] = []
         let current: { name: Group; box: HTMLElement } | undefined
@@ -455,7 +475,9 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         })
         list.replaceChildren(...groups)
         input.setAttribute('aria-expanded', String(rows.length > 0))
-        const kept = chosen ? rows.findIndex((row) => row.key === activeKey) : 0
+        let kept = chosen ? rows.findIndex((row) => row.key === activeKey) : 0
+        // The results of the full text take the place of its row: the selection stays there.
+        if (kept === -1 && activeKey === TEXT_KEY) kept = Math.min(before, rows.length - 1)
         select(Math.max(kept, 0))
         const count = rows.length
         const line =
@@ -509,6 +531,10 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             hits = []
             render()
         },
+        offerText(offer) {
+            offered = offer
+            render()
+        },
         // The busy state waits with the list: the live region speaks them together.
         textPending(pending) {
             busy = pending
@@ -535,13 +561,18 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     }
 
     const run = async (row: Row, newTab: boolean): Promise<void> => {
+        if (row.stays === true) {
+            // The selection goes to the row, so the results take its place.
+            chosen = true
+            select(rows.indexOf(row))
+        }
         const message = await row.run(newTab)
         if (message !== undefined) {
             notice = message
             render()
             return
         }
-        if (!newTab) palette.close()
+        if (!newTab && row.stays !== true) palette.close()
     }
 
     input.addEventListener('input', changed)

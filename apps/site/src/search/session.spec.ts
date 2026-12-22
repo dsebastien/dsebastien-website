@@ -43,11 +43,17 @@ function resultsOf(paths: string[], asked: [number, number][] = []): FullTextRes
 }
 
 /** A view that records what the session shows. */
-function recordingView(): SearchView & { log: string[]; text: string[]; titles: string[] } {
+function recordingView(): SearchView & {
+    log: string[]
+    text: string[]
+    titles: string[]
+    offered: boolean
+} {
     const view = {
         log: [] as string[],
         text: [] as string[],
         titles: [] as string[],
+        offered: false,
         showTitles(matches: readonly TitleMatch[]) {
             view.titles = matches.map((match) => match.path)
             view.log.push(`titles ${view.titles.join(',')}`)
@@ -65,6 +71,9 @@ function recordingView(): SearchView & { log: string[]; text: string[]; titles: 
         },
         textPending(pending: boolean) {
             view.log.push(pending ? 'text pending' : 'text current')
+        },
+        offerText(offered: boolean) {
+            view.offered = offered
         },
         say(message: string, announcement?: string) {
             view.log.push(`say ${message}${announcement === undefined ? '' : ` | ${announcement}`}`)
@@ -141,7 +150,7 @@ describe('the search session of the search page', () => {
         session.type('comp')
         await settle()
         expect(view.titles).toEqual(['/Compost'])
-        timer.run()
+        session.searchText()
         await settle()
         expect(view.text).toEqual([])
         text.resolve(resultsOf(['/Compost', '/Tea']))
@@ -199,31 +208,133 @@ describe('the search session of the search page', () => {
         expect(view.log.filter((line) => line.startsWith('say ')).length).toBe(said)
     })
 
-    test('waits for a pause before the full text, and runs it at once on Enter', async () => {
+    /** A session whose titles answer the queries that start with "comp", and what the full text was asked. */
+    function titlesFirst(): {
+        view: ReturnType<typeof recordingView>
+        timer: ReturnType<typeof manualTimer>
+        asked: string[]
+        session: ReturnType<typeof createSession>
+    } {
         const view = recordingView()
         const timer = manualTimer()
         const asked: string[] = []
         const session = createSession(
             fakeSearch({
+                titles: (query) =>
+                    Promise.resolve(query.startsWith('comp') ? [title('/Compost')] : []),
                 fullText: (query) => {
                     asked.push(query)
-                    return Promise.resolve(resultsOf(['/A']))
+                    return Promise.resolve(resultsOf(['/Compost', '/Tea']))
                 }
             }),
             view,
             timer
         )
-        session.type('co')
-        session.type('com')
+        return { view, timer, asked, session }
+    }
+
+    test('gives the titles only while the reader types and after the pause (issue 275)', async () => {
+        const { view, timer, asked, session } = titlesFirst()
         session.type('comp')
+        await settle()
+        session.type('compo')
+        await settle()
+        expect(view.log.filter((line) => line.startsWith('say '))).toEqual([])
         timer.run()
         await settle()
-        expect(asked).toEqual(['comp'])
+        expect(asked).toEqual([])
+        expect(timer.waits).toEqual([250, 250])
+        expect(view.offered).toBe(true)
+        expect(view.log.at(-1)).toBe('say 1 title')
+    })
+
+    test('runs the full text when the reader asks for it, one time', async () => {
+        const { view, timer, asked, session } = titlesFirst()
+        session.type('compost')
+        await settle()
+        session.searchText()
+        session.searchText()
+        expect(view.log).toContain('say Searching the text of the notes…')
+        timer.run()
+        await settle()
+        expect(asked).toEqual(['compost'])
+        expect(view.text).toEqual(['/Tea'])
+        expect(view.offered).toBe(false)
+        expect(view.log.at(-1)).toBe('say 1 title, 1 note with these words in the text')
+    })
+
+    test('runs the full text at once on a submit, one time for one query', async () => {
+        const { view, asked, session } = titlesFirst()
+        session.type('compost')
         session.submit('compost')
+        await settle()
+        session.submit('compost')
+        await settle()
+        expect(asked).toEqual(['compost'])
+        expect(view.text).toEqual(['/Tea'])
+    })
+
+    test('starts the full text by itself after the pause when no title matches', async () => {
+        const { view, timer, asked, session } = titlesFirst()
+        session.type('tea')
+        await settle()
+        expect(asked).toEqual([])
         timer.run()
         await settle()
-        expect(timer.waits).toEqual([250, 250, 250, 0])
-        expect(asked).toEqual(['comp', 'compost'])
+        expect(asked).toEqual(['tea'])
+        expect(view.text).toEqual(['/Compost', '/Tea'])
+        expect(view.offered).toBe(false)
+    })
+
+    test('waits for the titles that answer after the pause', async () => {
+        const titles = later<TitleMatch[]>()
+        const asked: string[] = []
+        const timer = manualTimer()
+        const session = createSession(
+            fakeSearch({
+                titles: () => titles.promise,
+                fullText: (query) => {
+                    asked.push(query)
+                    return Promise.resolve(resultsOf([]))
+                }
+            }),
+            recordingView(),
+            timer
+        )
+        session.type('compost')
+        timer.run()
+        await settle()
+        expect(asked).toEqual([])
+        titles.resolve([title('/Compost')])
+        await settle()
+        expect(asked).toEqual([])
+    })
+
+    test('goes back to the titles only for a new query, not for a space', async () => {
+        const { view, timer, asked, session } = titlesFirst()
+        session.submit('compost')
+        await settle()
+        session.type('compost ')
+        await settle()
+        expect(view.text).toEqual(['/Tea'])
+        session.type('compost heap')
+        expect(view.text).toEqual([])
+        expect(view.offered).toBe(true)
+        timer.run()
+        await settle()
+        expect(asked).toEqual(['compost'])
+    })
+
+    test('offers no full text for a short query or for very frequent words only', () => {
+        const { view, session } = titlesFirst()
+        session.type('c')
+        expect(view.offered).toBe(false)
+        session.type('the')
+        expect(view.offered).toBe(false)
+        session.type('the compost')
+        expect(view.offered).toBe(true)
+        session.type('')
+        expect(view.offered).toBe(false)
     })
 
     test('drops a late answer of an older query', async () => {
@@ -301,7 +412,7 @@ describe('the search session of the search page', () => {
         expect(view.text[0]).toBe('/n4')
     })
 
-    test('marks the old results while a new query loads, and clears them when it fails', async () => {
+    test('is busy while the full text loads, says when it fails, and a submit tries again', async () => {
         const view = recordingView()
         const timer = manualTimer()
         let fail = false
@@ -314,19 +425,22 @@ describe('the search session of the search page', () => {
             timer
         )
         session.submit('apple')
-        timer.run()
         await settle()
         expect(view.text).toEqual(['/A'])
         fail = true
         view.log.length = 0
-        session.type('apples')
+        session.submit('apples')
         expect(view.log).toContain('text pending')
-        timer.run()
         await settle()
         expect(view.text).toEqual([])
+        expect(view.offered).toBe(false)
         expect(view.log.at(-1)).toBe(
             'say The search could not load. Check the connection, then reload the page.'
         )
+        fail = false
+        session.submit('apples')
+        await settle()
+        expect(view.text).toEqual(['/A'])
     })
 
     test('keeps the shown results and the button when "More results" fails, and can try again', async () => {
