@@ -17,7 +17,7 @@ import {
     LIVE_SEARCH_SIZE,
     type SearchProfile
 } from '../apps/site/src/budgets.ts'
-import { createSearch, textQuery } from '../apps/site/src/search/engine.ts'
+import { createSearch, FREQUENT_WORDS, textQuery } from '../apps/site/src/search/engine.ts'
 import { capFragments } from '../apps/site/src/search/fragment-cap.ts'
 import { indexedHtml } from '../apps/site/src/search/index-text.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
@@ -70,9 +70,10 @@ interface TitleKeys {
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 /**
- * The most frequent words that the measure searches for, then pairs of them:
- * the frequent words that the full text leaves out (`textQuery()`) are not
- * among them, as a reader cannot search their text with them.
+ * The most frequent words that the measure searches for, then pairs of them.
+ * The first of the ranking stand for the words that a full-text query leaves
+ * out (`FREQUENT_WORDS`, R192), as many as that list holds: the invented words
+ * are not English, so the list itself would drop none of them.
  */
 const WORDS = 12
 
@@ -346,7 +347,9 @@ async function main(): Promise<void> {
                 .map((word, index) => `${word} ${frequent[index + 1] ?? ''}`)
         ]
     }
-    const queries = queriesOf(ranked.filter((word) => textQuery(word) !== ''))
+    const queries = queriesOf(
+        ranked.slice(FREQUENT_WORDS.size).filter((word) => textQuery(word) !== '')
+    )
     const measure = async (query: string, typing: boolean): Promise<number> => {
         const child = Bun.spawn(
             [
@@ -372,12 +375,12 @@ async function main(): Promise<void> {
         searches.push(await measure(query, false))
         sessions.push(await measure(query, true))
     }
-    // For comparison, not a gate: the most frequent words, those that a query
-    // leaves out included. Between quotes, a query goes to Pagefind as it is.
-    const all: number[] = []
+    // For comparison, not a gate: ranks 1 and up, the words that the list of
+    // the query stands for. A real word of that list goes between quotes, which
+    // Pagefind gets as it is.
+    const ungated: number[] = []
     for (const query of queriesOf(ranked)) {
-        const measured = queries.indexOf(query)
-        all.push(searches[measured] ?? (await measure(`"${query}"`, false)))
+        ungated.push(await measure(textQuery(query) === query ? query : `"${query}"`, false))
     }
     const ordered = (values: number[]): number[] => [...values].sort((one, two) => one - two)
     const median = (values: number[]): number => ordered(values)[Math.floor(values.length / 2)] ?? 0
@@ -394,7 +397,7 @@ async function main(): Promise<void> {
                 queries: queries.length,
                 firstSearchMedian: median(searches),
                 firstSearchWorst: worst,
-                firstSearchWorstOfAllWords: Math.max(...all),
+                notTheGateWorstOfDroppedRanks: Math.max(...ungated),
                 budget: FIRST_SEARCH_BROTLI,
                 typingSessionMedian: median(sessions),
                 typingSessionWorst: Math.max(...sessions),

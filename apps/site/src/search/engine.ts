@@ -75,7 +75,7 @@ const NOTHING: FullTextResults = { total: 0, hits: () => Promise.resolve([]) }
  * R192): nearly every note holds them, and the chunk of the index of each one
  * weighs 51 KB or more on the live site, up to 263 KB.
  */
-const FREQUENT_WORDS: ReadonlySet<string> = new Set(
+export const FREQUENT_WORDS: ReadonlySet<string> = new Set(
     'a an and as be for in is it my of on than that the to were what with you your'.split(' ')
 )
 

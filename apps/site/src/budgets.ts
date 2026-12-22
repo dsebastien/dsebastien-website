@@ -347,7 +347,9 @@ export const FIRST_FOLDERS_BROTLI = 30_000
  * on a letter of 450 invented tags (`page-budgets.spec.ts`), about the
  * busiest letter of the 2,940 tags of the real site; it stays within the HTML
  * budget of a page (decision 2). The hub of the canvases has the budgets of a
- * type hub: the ones of a page.
+ * type hub: the ones of a page. The one of the recent lists is 100 bytes
+ * higher since R193: its compressed size moves with the hashes of its script
+ * names.
  */
 export const LIST_PARENT_BUDGET = {
     /** `/-/types`: every note type with its count, and the footer (issue 201, R149); 4,920 bytes measured. */
@@ -355,7 +357,7 @@ export const LIST_PARENT_BUDGET = {
     /** A page of the tag index: the bar of the letters and the tags of one letter, and the footer (issue 201, R149); 8,252 bytes for the letter S of the tag sample. */
     tagsHtmlBrotli: 8_600,
     /** `/-/recent`: the 10 newest notes of each recent list, and the footer (issue 201, R149); 5,039 bytes measured. */
-    recentHtmlBrotli: 5_300
+    recentHtmlBrotli: 5_400
 } as const
 
 /**

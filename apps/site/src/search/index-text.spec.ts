@@ -24,6 +24,7 @@ const PAGE =
     'https://worms.example.org/bin?size=2. Water.</p>' +
     '<pre><code><span>"https://api.example.org/beds"</span></code></pre>' +
     '<p><img src="/-/attachments/9f8e/" alt="Trellis > north.webp"> mulch</p>' +
+    '<p><img src="/-/attachments/7c6d/" alt="Espalier of pears"></p>' +
     '<p>Keep and/or compost.</p></article></body></html>'
 
 describe('the text of a page that the index reads', () => {
@@ -50,6 +51,13 @@ describe('the text of a page that the index reads', () => {
             '<img data-pagefind-ignore="all" src="/-/attachments/9f8e/" alt="Trellis > north.webp">'
         )
     })
+
+    test('has the alternative text of each image as text, without a file extension', () => {
+        expect(read).toContain('alt="Trellis > north.webp"> Trellis &gt; north  mulch')
+        expect(read).toContain('alt="Espalier of pears"> Espalier of pears </p>')
+        const ignored = '<p><img data-pagefind-ignore="" alt="Hidden bed"></p>'
+        expect(indexedHtml(ignored)).not.toContain('> Hidden bed')
+    })
 })
 
 describe('the built index', () => {
@@ -68,10 +76,11 @@ describe('the built index', () => {
         await pagefind.close()
         const engine = await pagefindEngine(`${pathToFileURL(folder).href}/`)()
         const found = async (word: string): Promise<number> => (await engine.search(word)).total
-        for (const word of ['soil', 'mulch', 'orchard', 'water']) {
+        // The last words are the alternative texts: the first image and another.
+        for (const word of ['soil', 'mulch', 'orchard', 'water', 'trellis', 'espalier']) {
             expect([word, await found(word)]).toEqual([word, 1])
         }
-        for (const word of ['worms', 'seeds', 'trellis', 'attachments9f8e', 'webp']) {
+        for (const word of ['worms', 'seeds', 'attachments9f8e', 'webp']) {
             expect([word, await found(word)]).toEqual([word, 0])
         }
     })

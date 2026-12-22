@@ -7,8 +7,10 @@
 // - a web address written as text, in a property, in the text or in a code
 //   block (the label of a link stays, and a link keeps working);
 // - a value of a property that is the path of a file;
-// - the images: Pagefind keeps the address and the alternative text of the
-//   first image of a page as metadata, and its search reads the metadata.
+// - the address of an image: Pagefind keeps it and the alternative text of the
+//   first image of a page as metadata, and its search reads the metadata. So an
+//   image is left out whole, and the alternative text of each image goes into
+//   the text, without the extension of a file name.
 
 /** A comment, a script or a style as one piece, or a tag (a quoted value can hold `>`). */
 const MARKUP =
@@ -25,6 +27,25 @@ const FILE_PATH =
 const FILE_NAME =
     /^[^\n]*\.(?:3gp|avif|bmp|flac|gif|jpe?g|m4a|mkv|mov|mp3|mp4|ogg|ogv|pdf|png|svg|wav|webm|webp|zip)$/iu
 
+/** An attribute of a tag: its name, then its value with its quotes. */
+const ATTRIBUTE = /\s([^\s=<>/"']+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/gu
+
+/** The extension of a file of an image, at the end of a text. */
+const IMAGE_EXTENSION = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/iu
+
+/** The alternative text of an image tag as a text of the page: no address, no extension. */
+function alternativeTextOf(tag: string): string {
+    const found = [...tag.matchAll(ATTRIBUTE)].find(([, name]) => name?.toLowerCase() === 'alt')
+    const value = (found?.[2] ?? '').replace(/^(["'])([\s\S]*)\1$/u, '$2')
+    // A quoted value can hold `<` and `>`, which a text cannot.
+    return value
+        .replace(ADDRESS, '')
+        .trim()
+        .replace(IMAGE_EXTENSION, '')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+}
+
 /** The start of an element of a property value that the index reads (`Properties.astro`). */
 const PROPERTY_START = /^<dd\b[^>]*\bdata-pagefind-body\b/iu
 
@@ -40,7 +61,12 @@ export function indexedHtml(html: string): string {
                 if (PROPERTY_START.test(piece)) inProperty = true
                 else if (/^<\/dd>/iu.test(piece)) inProperty = false
                 attachmentLink = inProperty && /^<a\b[^>]*\bhref="\/-\/attachments\//iu.test(piece)
-                return piece.replace(/^<img\b/iu, '<img data-pagefind-ignore="all"')
+                if (!/^<img\b/iu.test(piece)) return piece
+                const image = `<img data-pagefind-ignore="all"${piece.slice('<img'.length)}`
+                // An image that the page leaves out of the index keeps its text out too.
+                return /\sdata-pagefind-ignore\b/iu.test(piece)
+                    ? image
+                    : `${image} ${alternativeTextOf(piece)} `
             }
             const text = piece.trim()
             if (inProperty && (FILE_PATH.test(text) || (attachmentLink && FILE_NAME.test(text)))) {
