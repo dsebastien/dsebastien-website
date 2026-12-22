@@ -410,7 +410,7 @@ describe('the record of the claims of this clone', () => {
             expect(record.keys).toContain(key)
             fake.fail.put = false
             fake.fail.list = false
-            fake.fail.remove = undefined
+            delete fake.fail.remove
             const lock = await takeSharedLock(options(fake, 'c', { record, at: START + 120_000 }))
             expect(fake.objects.has(key)).toBe(false)
             await lock.release()
@@ -431,7 +431,7 @@ describe('the record of the claims of this clone', () => {
         expect(record.keys).toContain(key)
         expect(warnings.join(' ')).toContain('could not be deleted yet')
         await lock.release()
-        fake.fail.remove = undefined
+        delete fake.fail.remove
         const next = await takeSharedLock(options(fake, 'c', { record, at: START + 120_000 }))
         expect(fake.objects.has(key)).toBe(false)
         await next.release()
