@@ -1262,7 +1262,7 @@ describe('the search engines after a deployment', () => {
                 expect(site.result).toMatchObject({ ...OK, error: null })
                 expect(site.result.warnings).toEqual([
                     'IndexNow did not take 3 URL(s)',
-                    'the list of the URLs that wait for IndexNow cannot be read (it is not a list of URLs) and stays as it is: 3 URL(s) could not be saved'
+                    'the list of the URLs that wait for IndexNow cannot be read (it is not a list of URLs: delete the object -/deploy-state/indexnow-pending.json of the bucket of the target, and the next deployment starts a new list) and stays as it is: 3 URL(s) could not be saved'
                 ])
                 expect(site.text()).toBe(stored)
                 expect(site.puts()).toBe(0)
@@ -3225,7 +3225,9 @@ describe('the upload ahead of a build', () => {
             'guard',
             'unmoved',
             'list',
+            'unmoved',
             `put ${COVER.key}`,
+            'unmoved',
             `put ${small(COVER.key)}`
         ])
         // The file of no public entry (PLAN) is never read.
@@ -3256,6 +3258,69 @@ describe('the upload ahead of a build', () => {
         expect(await uploadAhead(site.ahead)).toMatchObject({ attachments: 1, variants: 0 })
         expect([...site.storage.names]).toEqual([PHOTO.key])
         expect(site.reads).toEqual([PHOTO.key])
+    })
+
+    // The review of issue 290: a key withdrawn during the run left the machine after that.
+    describe('when a key is withdrawn during the run', () => {
+        const files = Array.from({ length: 60 }, (_, index) => file(`file ${String(index)}`))
+        const last =
+            files
+                .map(({ key }) => key)
+                .sort()
+                .at(-1) ?? ''
+
+        test('the later batches leave it on the machine', async () => {
+            let withdrawn: string[] = []
+            const site = ahead(
+                { folder: files, used: files.map(({ key }) => key) },
+                { withdrawnKeys: () => Promise.resolve(withdrawn) }
+            )
+            const put = site.storage.put.bind(site.storage)
+            site.storage.put = async (key, bytes) => {
+                await put(key, bytes)
+                withdrawn = [last]
+            }
+            expect(await uploadAhead(site.ahead)).toMatchObject({ attachments: 59 })
+            expect(site.storage.names.has(last)).toBe(false)
+            expect(site.reads).not.toContain(last)
+            // The checks are for a batch, not for each file.
+            expect(site.events.filter((event) => event === 'unmoved').length).toBeLessThan(6)
+        })
+
+        test('a copy that moved stops the run', async () => {
+            let checks = 0
+            const site = ahead(
+                { folder: files, used: files.map(({ key }) => key) },
+                {
+                    unmoved: () => {
+                        checks += 1
+                        return checks > 2
+                            ? Promise.reject(new Error('the copy moved'))
+                            : Promise.resolve()
+                    }
+                }
+            )
+            expect(await rejectionOf(uploadAhead(site.ahead))).toContain('the copy moved')
+            expect(site.storage.names.size).toBeLessThan(files.length)
+        })
+
+        test('its variants stay on the machine too', async () => {
+            let withdrawn: string[] = []
+            const site = ahead(
+                { folder: [COVER], used: [COVER.key] },
+                {
+                    withdrawnKeys: () => Promise.resolve(withdrawn),
+                    images: () => Promise.resolve([imageOf(COVER.key)])
+                }
+            )
+            const put = site.storage.put.bind(site.storage)
+            site.storage.put = async (key, bytes) => {
+                await put(key, bytes)
+                withdrawn = [COVER.key]
+            }
+            expect(await uploadAhead(site.ahead)).toMatchObject({ variants: 0, warnings: [] })
+            expect([...site.storage.names]).toEqual([COVER.key])
+        })
     })
 
     test('stops on a key in neither place, a wrong file and a file above the limit', async () => {

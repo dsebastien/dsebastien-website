@@ -1412,7 +1412,8 @@ async function upload(
     usedKeys: readonly string[],
     storage: AttachmentStorage,
     stored: ReadonlySet<string>,
-    uploaded: () => void
+    uploaded: () => void,
+    recheck?: Recheck
 ): Promise<void> {
     const progress = run.progress
     const wanted = [...new Set(usedKeys)].filter((key) => !stored.has(key)).sort()
@@ -1447,19 +1448,54 @@ async function upload(
     }
     progress?.start('upload', wanted.length)
     let sent = 0
-    await eachItem(wanted, async (key) => {
-        await progress?.checkpoint()
-        const bytes = await run.attachments.read(key)
-        if (createHash('sha256').update(bytes).digest('hex') !== key) {
-            throw new Error(`the file ${key} of the attachment folder is not the file of its key`)
+    await inBatches(
+        wanted,
+        (key) => key,
+        recheck,
+        async (key) => {
+            await progress?.checkpoint()
+            const bytes = await run.attachments.read(key)
+            if (createHash('sha256').update(bytes).digest('hex') !== key) {
+                throw new Error(
+                    `the file ${key} of the attachment folder is not the file of its key`
+                )
+            }
+            await storage.put(key, bytes)
+            uploaded()
+            sent += 1
+            progress?.count('upload', sent, wanted.length)
         }
-        await storage.put(key, bytes)
-        uploaded()
-        sent += 1
-        progress?.count('upload', sent, wanted.length)
-    })
+    )
     progress?.end('upload')
-    run.log(`uploaded ${String(wanted.length)} attachments to the attachment storage`)
+    run.log(`uploaded ${String(sent)} attachments to the attachment storage`)
+}
+
+/** The check of the copy during a run that uploads: it gives the keys withdrawn now, and throws when the copy moved. */
+type Recheck = () => Promise<ReadonlySet<string>>
+
+/** How many files leave the machine between two checks of the copy (`uploadAhead()`). */
+const UPLOAD_BATCH = 20
+
+/** `eachItem()`, with the check before each batch: an item whose key is withdrawn by then is left out. */
+async function inBatches<T>(
+    items: readonly T[],
+    keyOf: (item: T) => string,
+    recheck: Recheck | undefined,
+    task: (item: T) => Promise<void>,
+    parallel?: number
+): Promise<void> {
+    if (recheck === undefined) {
+        await eachItem(items, task, parallel)
+        return
+    }
+    for (let start = 0; start < items.length; start += UPLOAD_BATCH) {
+        const withdrawn = await recheck()
+        await eachItem(
+            items.slice(start, start + UPLOAD_BATCH).filter((item) => !withdrawn.has(keyOf(item))),
+            task,
+            parallel
+        )
+    }
 }
 
 /** How many images are encoded at the same time: each holds its pixels in memory. */
@@ -1487,6 +1523,8 @@ export interface VariantRun {
     readonly encodeTimeLimit?: number
     /** Where the run is, as `DeployRun.place`. */
     readonly place?: Place
+    /** Runs before each batch of images: an image of a key that it gives stays on the machine. */
+    readonly recheck?: Recheck
 }
 
 /** What the making of the variants did. */
@@ -1510,7 +1548,7 @@ export interface VariantResult {
  * time. No image starts after the time limit of the run: the ones that wait
  * give one warning, and the next run makes them. A build at Cloudflare has no
  * attachment folder: the images whose files it lacks give one warning, with
- * their keys and never a name (R196). It never throws.
+ * their keys and never a name (R196). It throws only when `recheck` does.
  *
  * @param stored the names that the storage has
  */
@@ -1638,9 +1676,12 @@ export async function makeVariants(
     }
     const large = (image: ReleaseImage): boolean => image.width * image.height > LARGE_IMAGE_PIXELS
     progress?.start('images', ready.length)
-    await eachItem(ready.filter(large), make, 1)
-    await eachItem(
+    const imageKey = (image: ReleaseImage): string => image.key
+    await inBatches(ready.filter(large), imageKey, run.recheck, make, 1)
+    await inBatches(
         ready.filter((image) => !large(image)),
+        imageKey,
+        run.recheck,
         make,
         PARALLEL_ENCODES
     )
@@ -1690,7 +1731,8 @@ export interface AheadResult {
  * storage lacks, with the checks of a deployment (`upload()`), then the
  * missing variants of their images. Nothing leaves the machine before the
  * copy passed its checks, a withdrawn key never does, and nothing is
- * deleted. It throws when an attachment is not in the storage at its end; a
+ * deleted. The withdrawn keys and the copy are checked again before each batch
+ * of files, so a key withdrawn during the run stays on the machine from there. It throws when an attachment is not in the storage at its end; a
  * variant that cannot be made is a warning.
  *
  * No page names these files yet, so the site serves none of them. The next
@@ -1703,12 +1745,24 @@ export async function uploadAhead(run: AheadRun): Promise<AheadResult> {
     const used = (await run.usedKeys()).filter((key) => !withdrawn.has(key))
     const images = (await run.images()).filter((image) => !withdrawn.has(image.key))
     await run.unmoved()
+    const recheck: Recheck = async () => {
+        const now = new Set(await run.withdrawnKeys())
+        await run.unmoved()
+        return now
+    }
     const stored = new Set(await run.storage.list())
     let attachments = 0
-    await upload(run, used, run.storage, stored, () => {
-        attachments += 1
-    })
-    const made = await makeVariants(run, images, run.storage, stored)
+    await upload(
+        run,
+        used,
+        run.storage,
+        stored,
+        () => {
+            attachments += 1
+        },
+        recheck
+    )
+    const made = await makeVariants({ ...run, recheck }, images, run.storage, stored)
     return {
         attachments,
         images: images.length,
@@ -1901,7 +1955,14 @@ export function pendingUrls(storage: StateStorage): NonNullable<SearchHost['pend
     return {
         read: async () => {
             const text = await storage.read(INDEXNOW_PENDING_KEY)
-            return text === undefined ? [] : urlListFrom(text, 'it')
+            try {
+                return text === undefined ? [] : urlListFrom(text, 'it')
+            } catch (error) {
+                throw new Error(
+                    `${messageOf(error)}: delete the object ${INDEXNOW_PENDING_KEY} of the bucket of the target, and the next deployment starts a new list`,
+                    { cause: error }
+                )
+            }
         },
         write: (urls) =>
             storage.put(
