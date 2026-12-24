@@ -301,11 +301,13 @@ describe('the output of a build that others can read', () => {
         const shown =
             output.add('$ astro build\n[store-catalog] old copy\n[Error] manifest/sec') +
             output.add(
-                'ret.json is not a manifest entry\n    at Secret note.md\nFATAL ERROR: heap\n'
+                'ret.json is not a manifest entry\n    at Secret note.md\nFATAL ERROR: heap\n# Fatal process out of memory: Zone\n'
             ) +
             output.add('the note "Secret') +
             output.end()
-        expect(shown).toBe('$ astro build\n[store-catalog] old copy\nFATAL ERROR: heap\n')
+        expect(shown).toBe(
+            '$ astro build\n[store-catalog] old copy\nFATAL ERROR: heap\n# Fatal process out of memory: Zone\n'
+        )
         expect(output.hidden).toBe(3)
     })
 

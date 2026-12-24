@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# The trial of Workers Builds for full deploys (issue 290). This is the deploy
-# command of the build of the preview Worker at Cloudflare: it clones the
-# content store, then runs the deploy of the preview target. It runs only in
-# Workers Builds, and never for the production host.
+# The full deploys at Cloudflare (issue 290). This is the deploy command of the
+# build of a Worker in Workers Builds: it clones the content store, then runs
+# the deploy of the target of that Worker. It runs only in Workers Builds. The
+# production host is deployed only from the branch deploy/production, and only
+# while the build variable PRODUCTION_BUILDS is `on` (point 7 of issue 290).
 #
 # Each branch has one fixed Worker (point 6 of issue 290): the build token can
 # edit every Worker of the account, so a target copied to the wrong build
 # stops here. The names are SHA-256 hashes: this repository names no Worker.
 #
 # Build variables: NOTES_TARGET (the JSON of the target file),
-# CONTENT_STORE_REPO (owner/name), NODE_OPTIONS (the heap limit).
+# CONTENT_STORE_REPO (owner/name), NODE_OPTIONS (the heap limit), and on the
+# production Worker PRODUCTION_BUILDS (`on` or nothing: no build deploys).
 # Build secrets: CONTENT_STORE_TOKEN (read-only, the content store only) and
 # VAULT_PUBLISH_SEAL_KEY. No value is printed.
 set -euo pipefail
 
 stamp() {
-    printf '[trial %(%H:%M:%S)T +%ss] %s\n' -1 "${SECONDS}" "$1"
+    printf '[build %(%H:%M:%S)T +%ss] %s\n' -1 "${SECONDS}" "$1"
 }
 
 [[ "${WORKERS_CI:-}" == "1" ]] || { echo 'this script runs only in Workers Builds'; exit 1; }
@@ -31,8 +33,12 @@ const worker = production
 const name = require("node:crypto").createHash("sha256").update(String(target.worker)).digest("hex")
 process.exit(name === worker && (target.noindex === true) === !production ? 0 : 1)
 ' || { echo 'the target does not match the branch'; exit 1; }
-node -e 'process.exit(JSON.parse(process.env.NOTES_TARGET).noindex === true ? 0 : 1)' \
-    || { echo 'the target is not a noindex host: the trial is for the preview host only'; exit 1; }
+# A host that is indexed needs the switch: a build that starts by mistake (the
+# setup, a first push of the branch) stops here, before any step.
+node -e '
+const { NOTES_TARGET, PRODUCTION_BUILDS } = process.env
+process.exit(JSON.parse(NOTES_TARGET).noindex === true || PRODUCTION_BUILDS === "on" ? 0 : 1)
+' || { echo 'PRODUCTION_BUILDS is not on: this build does not deploy the production host'; exit 1; }
 
 stamp "token of the build: $([[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] && echo set || echo 'not set')"
 stamp "cpus $(nproc), memory $(awk '/MemTotal/ { print int($2 / 1024) " MB" }' /proc/meminfo), free disk $(df -h . | awk 'NR == 2 { print $4 }')"
@@ -77,7 +83,8 @@ stamp "content revision $(git -C "${work}/store" rev-parse --short HEAD)"
 
 stamp 'install'
 # The scripts of a package never see the secrets of the deploy.
-env -u VAULT_PUBLISH_SEAL_KEY -u CLOUDFLARE_API_TOKEN bun install --frozen-lockfile
+env -u VAULT_PUBLISH_SEAL_KEY -u CLOUDFLARE_API_TOKEN \
+    -u NOTES_DEPLOY_CLOUDFLARE_API_TOKEN bun install --frozen-lockfile
 
 stamp 'deploy'
 status=0
