@@ -17,6 +17,7 @@ import {
     PageCounter,
     pagesIn,
     progressOptionsOf,
+    PublicOutput,
     StopRequested
 } from './deploy-progress.ts'
 
@@ -290,5 +291,35 @@ describe('the environment of the deploy', () => {
         // The last line counts once the output ends.
         expect(counter.end()).toBe(4)
         expect(pagesIn('  └─ /a/index.html\n')).toBe(1)
+    })
+})
+
+// The review of issue 290: others can read the log of a build at Cloudflare.
+describe('the output of a build that others can read', () => {
+    test('shows the known lines of the error output, and counts the others', () => {
+        const output = new PublicOutput('errors')
+        const shown =
+            output.add('$ astro build\n[store-catalog] old copy\n[Error] manifest/sec') +
+            output.add(
+                'ret.json is not a manifest entry\n    at Secret note.md\nFATAL ERROR: heap\n'
+            ) +
+            output.add('the note "Secret') +
+            output.end()
+        expect(shown).toBe('$ astro build\n[store-catalog] old copy\nFATAL ERROR: heap\n')
+        expect(output.hidden).toBe(3)
+    })
+
+    test('hides the warnings of the standard output, but the ones of the site checks', () => {
+        const output = new PublicOutput('text')
+        const lines = [
+            '08:00:01   ├─ /-/note/a.html (+3ms)',
+            '08:00:02 [WARN] [site-checks] a has 1 link(s) that lead to no page',
+            '\u001b[33m08:00:03 [WARN] [glob-loader] Secret note.md\u001b[39m',
+            '  also Secret note.md',
+            '08:00:04 [build] Complete!'
+        ]
+        const shown = output.add(`${lines.join('\n')}\n`) + output.end()
+        expect(shown).toBe(`${[lines[0], lines[1], lines[4]].join('\n')}\n`)
+        expect(output.hidden).toBe(2)
     })
 })

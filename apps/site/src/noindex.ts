@@ -77,6 +77,15 @@ export function unusedNoindexFolders(
         })
 }
 
+/** The warning of an unused noindex folder. In a build at Cloudflare it names no folder: others can read its log (issue 290). */
+export function unusedNoindexWarning(unused: UnusedNoindexFolder, cloud: boolean): string {
+    if (cloud) {
+        return 'a noindex folder of configuration.json covers no published note: run the deployment on the machine to see which'
+    }
+    const hint = unused.near === undefined ? '' : `: did you mean "${unused.near}"?`
+    return `the noindex folder "${unused.folder}" of configuration.json covers no published note${hint}`
+}
+
 /** What the signals of a note read of its manifest entry. */
 export interface IndexedNote {
     readonly noteType?: NoteType | undefined

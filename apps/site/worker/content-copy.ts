@@ -6,10 +6,12 @@ import {
     differenceText,
     SEAL_KEY_VARIABLE,
     sealKeyOf,
-    UNSEALED_FILE
+    UNSEALED_FILE,
+    type StoreDifference
 } from '../../plugin/src/publishing/seal.ts'
 import { parseWithdrawn, WITHDRAWN_FILE } from '../../plugin/src/publishing/withdrawn.ts'
 import { publishedCanvasesOf, publishedNotesOf } from '../src/content-store.ts'
+import type { Place } from './shared-lock.ts'
 
 // The copy of the content store on the machine that deploys (issue 32), as
 // git sees it. A release is built from a copy that is clean and at the last
@@ -65,6 +67,30 @@ async function gitText(folder: string, ...args: string[]): Promise<string> {
 }
 
 /**
+ * A read of the copy whose failure can name a note, a folder or a file of the
+ * manifest. In the cloud the error says `what` only: others can read the log
+ * of a build at Cloudflare (issue 290).
+ */
+export async function withoutNames<T>(
+    place: Place,
+    what: string,
+    read: () => Promise<T>
+): Promise<T> {
+    try {
+        return await read()
+    } catch (error) {
+        if (place !== 'cloud') {
+            throw error
+        }
+        // No `cause`: it would bring the names back.
+        // eslint-disable-next-line preserve-caught-error
+        throw new Error(
+            `${what} cannot be read, and the cause can name a note: run the deployment on the machine to see it`
+        )
+    }
+}
+
+/**
  * The ref of the copy that the fetch of a deployment writes: the tool
  * fetches and pushes with `refs/remotes/origin/main`, which the deployment
  * never writes.
@@ -79,8 +105,13 @@ export const DEPLOY_REF = 'refs/deploy/origin-main'
  *
  * @param fetch false after the build: the copy must still be what the build
  * read, also when another device pushed since.
+ * @param place in the cloud, a refusal has the count of the changes only.
  */
-export async function checkContentCopy(store: string, fetch = true): Promise<string> {
+export async function checkContentCopy(
+    store: string,
+    fetch = true,
+    place: Place = 'machine'
+): Promise<string> {
     if (fetch) {
         // `--refmap=`: no update of the remote-tracking ref that the
         // configuration of the remote names, only the ref of the refspec.
@@ -93,7 +124,14 @@ export async function checkContentCopy(store: string, fetch = true): Promise<str
             `+refs/heads/main:${DEPLOY_REF}`
         )
     }
-    const changes = await gitText(store, 'status', '--porcelain', '--untracked-files=all')
+    const changes = await withoutNames(place, 'the state of the copy of the content store', () =>
+        gitText(store, 'status', '--porcelain', '--untracked-files=all')
+    )
+    if (changes !== '' && place === 'cloud') {
+        throw new Error(
+            `the copy of the content store has ${String(changes.split('\n').length)} change(s), so the build would not be the commit of the record`
+        )
+    }
     if (changes !== '') {
         throw new Error(
             `the copy of the content store has changes, so the build would not be the commit of the record: ${store}\n${changes}`
@@ -117,7 +155,8 @@ export async function checkContentCopy(store: string, fetch = true): Promise<str
  * files left. A fetch that fails throws: nothing is known then.
  */
 export async function inspectContentCopy(
-    store: string
+    store: string,
+    place: Place = 'machine'
 ): Promise<{ head: string; atMain: boolean; refusal?: string }> {
     await gitText(
         store,
@@ -130,7 +169,7 @@ export async function inspectContentCopy(
     const head = await gitText(store, 'rev-parse', 'HEAD')
     const atMain = head === (await gitText(store, 'rev-parse', DEPLOY_REF))
     try {
-        await checkContentCopy(store, false)
+        await checkContentCopy(store, false, place)
         return { head, atMain }
     } catch (error) {
         return { head, atMain, refusal: error instanceof Error ? error.message : String(error) }
@@ -152,6 +191,25 @@ export async function sealRefusal(
     return (await sealOfCopy(store, environment, floor)).refusal
 }
 
+/** The difference of a state that is not sealed for the log of a build at Cloudflare: counts and commits, no name. */
+function differenceCounts(difference: StoreDifference): string {
+    const settings = [
+        difference.denyListAdded,
+        difference.denyListRemoved,
+        difference.namePatternsAdded,
+        difference.namePatternsRemoved,
+        difference.excludedNoteTypesAdded,
+        difference.excludedNoteTypesRemoved,
+        difference.noindexAdded,
+        difference.noindexRemoved
+    ].reduce((count, list) => count + list.length, 0)
+    const from =
+        difference.base === 'none'
+            ? 'it has no sealed state yet'
+            : `against ${difference.sealed}, the last commit that it can trust`
+    return `the state of the content store at ${difference.head} is not sealed (${from}; manifest entries: ${String(difference.entries.length)}, settings of the guards: ${String(settings)}, other files: ${String(difference.files.length)}). This log gives no name: check the changes on the machine, in the publication center, and confirm the state there or take the commits back`
+}
+
 /**
  * The seal of the commit of the copy (R104, rules 10 and 11 of "The seal of
  * the content store"): nothing when it is sealed; else why it must not be
@@ -159,12 +217,13 @@ export async function sealRefusal(
  * the commit of the copy descends from (`trusted`): a takedown builds it
  * without the notes that it removes, and the withdrawn keys come from it.
  * `floor` is the live content revision of the host: the lower bound of a
- * copy with no mark.
+ * copy with no mark. In the cloud, the refusal has counts and commits only.
  */
 export async function sealOfCopy(
     store: string,
     environment: Readonly<Record<string, string | undefined>>,
-    floor?: string
+    floor?: string,
+    place: Place = 'machine'
 ): Promise<{ readonly refusal?: string; readonly trusted?: string }> {
     const key = sealKeyOf(environment[SEAL_KEY_VARIABLE], undefined)
     if ('problem' in key) {
@@ -181,7 +240,7 @@ export async function sealOfCopy(
         return {}
     }
     const { base, sealed } = checked.difference
-    const refusal = `the deploy builds only a state of the content store that the tool sealed, so nothing is built: ${differenceText(checked.difference)}, then deploy again`
+    const refusal = `the deploy builds only a state of the content store that the tool sealed, so nothing is built: ${place === 'cloud' ? differenceCounts(checked.difference) : differenceText(checked.difference)}, then deploy again`
     // The base of the difference is trusted when the last commit descends from it.
     const trusted =
         base !== 'none' && (await descendsFrom(store, sealed)) === true ? sealed : undefined

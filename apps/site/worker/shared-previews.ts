@@ -13,6 +13,7 @@ import {
     type Entry
 } from '../src/link-previews/previews.ts'
 import { SHARED_PREVIEWS_KEY, type DeployRun, type StateStorage } from './release.ts'
+import type { Place } from './shared-lock.ts'
 
 // The link previews that every place that deploys shares (issue 290, R197):
 // a build at Cloudflare starts with no cache, so its cards would differ from
@@ -26,7 +27,8 @@ import { SHARED_PREVIEWS_KEY, type DeployRun, type StateStorage } from './releas
 // Before the build, `join()` brings it into the cache of the place: for each
 // target an entry with an image wins over one without, whatever their times;
 // when both or none have one, the newer fetch wins (the shared one when both
-// have the same time); and what only one side has is kept. Once the release is live, `share()`
+// have the same time); and what only one side has is kept. A machine takes no
+// failed entry: a site that refuses Cloudflare never delays its own try. Once the release is live, `share()`
 // writes the entries of the targets that the build named, and nothing else:
 // the address of a note that was taken down leaves the object. The cache of
 // the place forgets nothing.
@@ -54,6 +56,8 @@ export interface SharedPreviewsOptions {
     readonly log: (line: string) => void
     /** The most characters of the object. */
     readonly limit?: number
+    /** Where the run is. By default a machine. */
+    readonly place?: Place
 }
 
 /** The previews of a run: only a run that changes the host with a build of its own shares them. */
@@ -196,6 +200,10 @@ export function sharedPreviews(options: SharedPreviewsOptions): NonNullable<Depl
                 dropped += 1
                 continue
             }
+            // Another place failed: that says nothing of a try of this machine.
+            if (options.place !== 'cloud' && entry.failed === true && file === undefined) {
+                continue
+            }
             const mine = local.get(key)
             if (
                 mine !== undefined &&
@@ -222,10 +230,15 @@ export function sharedPreviews(options: SharedPreviewsOptions): NonNullable<Depl
         return dropped
     }
 
-    /** The text of the object for these keys, and the count of the entries whose image is not whole. */
+    /**
+     * The text of the object for these keys, and the count of the entries
+     * whose image is not whole. Above the size limit, the object keeps the
+     * entries but not the images, or else nothing: it is always written, so
+     * that the address of a note that was taken down leaves it.
+     */
     async function textFor(
         used: ReadonlySet<string>
-    ): Promise<{ text: string; count: number; broken: number }> {
+    ): Promise<{ text: string; count: number; broken: number; cut?: string }> {
         const local = await readIndex(cache, () => undefined)
         const entries: [string, Entry][] = []
         const images = new Map<string, string>()
@@ -244,12 +257,31 @@ export function sharedPreviews(options: SharedPreviewsOptions): NonNullable<Depl
             }
             entries.push([key, entry])
         }
-        const text = JSON.stringify({
-            generation: PREVIEW_GENERATION,
-            entries: Object.fromEntries(entries),
-            images: Object.fromEntries(images)
-        })
-        return { text, count: entries.length, broken }
+        const textOf = (
+            some: readonly [string, Entry][],
+            files: ReadonlyMap<string, string>
+        ): string =>
+            JSON.stringify({
+                generation: PREVIEW_GENERATION,
+                entries: Object.fromEntries(some),
+                images: Object.fromEntries(files)
+            })
+        const text = textOf(entries, images)
+        if (text.length <= limit) return { text, count: entries.length, broken }
+        const bare = textOf(entries, new Map())
+        return bare.length <= limit
+            ? {
+                  text: bare,
+                  count: entries.length,
+                  broken,
+                  cut: 'the link previews are too large to share: they are shared without the images'
+              }
+            : {
+                  text: textOf([], new Map()),
+                  count: 0,
+                  broken,
+                  cut: 'the link previews are too large to share, also without the images: the shared object is empty'
+              }
     }
 
     return {
@@ -296,20 +328,15 @@ export function sharedPreviews(options: SharedPreviewsOptions): NonNullable<Depl
                     'the build did not say which link previews it used: the shared ones stay as they are'
                 ]
             }
-            const { text, count, broken } = await textFor(used)
+            const { text, count, broken, cut } = await textFor(used)
             const warnings =
                 broken === 0
                     ? []
                     : [
                           `${String(broken)} link previews have no whole image in the cache: they are not shared`
                       ]
+            if (cut !== undefined) warnings.push(cut)
             if (text === held.text || (held.text === undefined && count === 0)) return warnings
-            if (text.length > limit) {
-                return [
-                    ...warnings,
-                    'the link previews are too large to share: nothing was written'
-                ]
-            }
             try {
                 await storage.put(SHARED_PREVIEWS_KEY, new TextEncoder().encode(text))
                 log(`link previews: ${String(count)} shared in the storage`)

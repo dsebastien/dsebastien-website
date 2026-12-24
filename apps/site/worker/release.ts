@@ -722,6 +722,7 @@ async function previewStep(run: DeployRun, step: 'join' | 'share'): Promise<read
 /** Runs a deployment. It never throws: a failure is in the result. */
 export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     const progress = run.progress
+    const cloud = run.place === 'cloud'
     const withdrawn = new Set(run.withdrawnKeys ?? [])
     // The keys of the copy, once read (`readKeys()`).
     let used = new Set<string>()
@@ -744,6 +745,23 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     let uploaded = 0
     let deleted = 0
     let stored: string[] | undefined
+
+    /** The files of failed deletions. The log of a build at Cloudflare names no removed file. */
+    const filesOf = (failed: readonly string[]): string =>
+        cloud
+            ? `${String(failed.length)} file(s): run the deployment on the machine to see them`
+            : failed.join('; ')
+
+    /** Adds the warnings of the history of the copy. They name files of the manifest, so in the cloud only their count. */
+    function warnOfHistory(found: readonly string[] | undefined): void {
+        if (cloud && found !== undefined && found.length > 0) {
+            warnings.push(
+                `${String(found.length)} warning(s) of the history of the copy: run the deployment on the machine to see them`
+            )
+        } else {
+            warnings.push(...(found ?? []))
+        }
+    }
 
     /** Deletes these keys. It gives the failures, one text per key. */
     async function remove(
@@ -807,7 +825,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             )
             removed = { notLive: [], inLive: [] }
         }
-        warnings.push(...(removed.warnings ?? []))
+        warnOfHistory(removed.warnings)
         forced = new Set([...withdrawn, ...removed.notLive.filter((key) => !used.has(key))])
         earlier = removed.inLive.filter((key) => !used.has(key) && !forced.has(key))
     }
@@ -833,7 +851,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                     ? null
                     : replaced.contentRevision
             )) ?? { notLive: [], inLive: [] }
-            warnings.push(...(removed.warnings ?? []))
+            warnOfHistory(removed.warnings)
             keys = withVariants(
                 [...new Set([...removed.notLive, ...removed.inLive])].filter(
                     (key) => !withdrawn.has(key)
@@ -870,7 +888,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         )
         if (failed.length > 0) {
             failures.push(
-                `the attachment storage kept files that must leave it: ${failed.join('; ')}`
+                `the attachment storage kept files that must leave it: ${filesOf(failed)}`
             )
         }
         warnings.push(
@@ -977,7 +995,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                 'a file can still be public: the attachment storage kept files of a takedown, of a forced removal or under a guard'
             )
             failures.push(
-                `the attachment storage kept files that must leave it: ${failed.join('; ')}`
+                `the attachment storage kept files that must leave it: ${filesOf(failed)}`
             )
         }
         // As the takedown of the tool: such a name can be a file of the takedown.
@@ -1006,7 +1024,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                 'a file can still be public: the attachment storage kept files under a guard'
             )
             failures.push(
-                `the attachment storage kept files that must leave it: ${failed.join('; ')}`
+                `the attachment storage kept files that must leave it: ${filesOf(failed)}`
             )
         }
     }
@@ -1043,7 +1061,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             return false
         }
         warnings.push(
-            `a takedown or a forced removal lies between the live release and this one (${between.join('; ')}), so the deployment counts as a takedown: its pages can still be live until a deployment is seen live`
+            `a takedown or a forced removal lies between the live release and this one (${cloud ? `${String(between.length)} commit(s)` : between.join('; ')}), so the deployment counts as a takedown: its pages can still be live until a deployment is seen live`
         )
         return true
     }
@@ -1112,7 +1130,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         const failed = await remove(storage, unused, false)
         if (failed.length > 0) {
             throw new Error(
-                `the attachment storage kept files that no release uses: ${failed.join('; ')}`
+                `the attachment storage kept files that no release uses: ${filesOf(failed)}`
             )
         }
         run.log(`deleted ${String(deleted)} files that no release uses from the attachment storage`)
@@ -1412,7 +1430,8 @@ async function upload(
     usedKeys: readonly string[],
     storage: AttachmentStorage,
     stored: ReadonlySet<string>,
-    uploaded: () => void
+    uploaded: () => void,
+    recheck?: Recheck
 ): Promise<void> {
     const progress = run.progress
     const wanted = [...new Set(usedKeys)].filter((key) => !stored.has(key)).sort()
@@ -1447,19 +1466,54 @@ async function upload(
     }
     progress?.start('upload', wanted.length)
     let sent = 0
-    await eachItem(wanted, async (key) => {
-        await progress?.checkpoint()
-        const bytes = await run.attachments.read(key)
-        if (createHash('sha256').update(bytes).digest('hex') !== key) {
-            throw new Error(`the file ${key} of the attachment folder is not the file of its key`)
+    await inBatches(
+        wanted,
+        (key) => key,
+        recheck,
+        async (key) => {
+            await progress?.checkpoint()
+            const bytes = await run.attachments.read(key)
+            if (createHash('sha256').update(bytes).digest('hex') !== key) {
+                throw new Error(
+                    `the file ${key} of the attachment folder is not the file of its key`
+                )
+            }
+            await storage.put(key, bytes)
+            uploaded()
+            sent += 1
+            progress?.count('upload', sent, wanted.length)
         }
-        await storage.put(key, bytes)
-        uploaded()
-        sent += 1
-        progress?.count('upload', sent, wanted.length)
-    })
+    )
     progress?.end('upload')
-    run.log(`uploaded ${String(wanted.length)} attachments to the attachment storage`)
+    run.log(`uploaded ${String(sent)} attachments to the attachment storage`)
+}
+
+/** The check of the copy during a run that uploads: it gives the keys withdrawn now, and throws when the copy moved. */
+type Recheck = () => Promise<ReadonlySet<string>>
+
+/** How many files leave the machine between two checks of the copy (`uploadAhead()`). */
+const UPLOAD_BATCH = 20
+
+/** `eachItem()`, with the check before each batch: an item whose key is withdrawn by then is left out. */
+async function inBatches<T>(
+    items: readonly T[],
+    keyOf: (item: T) => string,
+    recheck: Recheck | undefined,
+    task: (item: T) => Promise<void>,
+    parallel?: number
+): Promise<void> {
+    if (recheck === undefined) {
+        await eachItem(items, task, parallel)
+        return
+    }
+    for (let start = 0; start < items.length; start += UPLOAD_BATCH) {
+        const withdrawn = await recheck()
+        await eachItem(
+            items.slice(start, start + UPLOAD_BATCH).filter((item) => !withdrawn.has(keyOf(item))),
+            task,
+            parallel
+        )
+    }
 }
 
 /** How many images are encoded at the same time: each holds its pixels in memory. */
@@ -1487,6 +1541,8 @@ export interface VariantRun {
     readonly encodeTimeLimit?: number
     /** Where the run is, as `DeployRun.place`. */
     readonly place?: Place
+    /** Runs before each batch of images: an image of a key that it gives stays on the machine. */
+    readonly recheck?: Recheck
 }
 
 /** What the making of the variants did. */
@@ -1510,7 +1566,7 @@ export interface VariantResult {
  * time. No image starts after the time limit of the run: the ones that wait
  * give one warning, and the next run makes them. A build at Cloudflare has no
  * attachment folder: the images whose files it lacks give one warning, with
- * their keys and never a name (R196). It never throws.
+ * their keys and never a name (R196). It throws only when `recheck` does.
  *
  * @param stored the names that the storage has
  */
@@ -1638,9 +1694,12 @@ export async function makeVariants(
     }
     const large = (image: ReleaseImage): boolean => image.width * image.height > LARGE_IMAGE_PIXELS
     progress?.start('images', ready.length)
-    await eachItem(ready.filter(large), make, 1)
-    await eachItem(
+    const imageKey = (image: ReleaseImage): string => image.key
+    await inBatches(ready.filter(large), imageKey, run.recheck, make, 1)
+    await inBatches(
         ready.filter((image) => !large(image)),
+        imageKey,
+        run.recheck,
         make,
         PARALLEL_ENCODES
     )
@@ -1690,7 +1749,8 @@ export interface AheadResult {
  * storage lacks, with the checks of a deployment (`upload()`), then the
  * missing variants of their images. Nothing leaves the machine before the
  * copy passed its checks, a withdrawn key never does, and nothing is
- * deleted. It throws when an attachment is not in the storage at its end; a
+ * deleted. The withdrawn keys and the copy are checked again before each batch
+ * of files, so a key withdrawn during the run stays on the machine from there. It throws when an attachment is not in the storage at its end; a
  * variant that cannot be made is a warning.
  *
  * No page names these files yet, so the site serves none of them. The next
@@ -1703,12 +1763,24 @@ export async function uploadAhead(run: AheadRun): Promise<AheadResult> {
     const used = (await run.usedKeys()).filter((key) => !withdrawn.has(key))
     const images = (await run.images()).filter((image) => !withdrawn.has(image.key))
     await run.unmoved()
+    const recheck: Recheck = async () => {
+        const now = new Set(await run.withdrawnKeys())
+        await run.unmoved()
+        return now
+    }
     const stored = new Set(await run.storage.list())
     let attachments = 0
-    await upload(run, used, run.storage, stored, () => {
-        attachments += 1
-    })
-    const made = await makeVariants(run, images, run.storage, stored)
+    await upload(
+        run,
+        used,
+        run.storage,
+        stored,
+        () => {
+            attachments += 1
+        },
+        recheck
+    )
+    const made = await makeVariants({ ...run, recheck }, images, run.storage, stored)
     return {
         attachments,
         images: images.length,
@@ -1901,7 +1973,14 @@ export function pendingUrls(storage: StateStorage): NonNullable<SearchHost['pend
     return {
         read: async () => {
             const text = await storage.read(INDEXNOW_PENDING_KEY)
-            return text === undefined ? [] : urlListFrom(text, 'it')
+            try {
+                return text === undefined ? [] : urlListFrom(text, 'it')
+            } catch (error) {
+                throw new Error(
+                    `${messageOf(error)}: delete the object ${INDEXNOW_PENDING_KEY} of the bucket of the target, and the next deployment starts a new list`,
+                    { cause: error }
+                )
+            }
         },
         write: (urls) =>
             storage.put(

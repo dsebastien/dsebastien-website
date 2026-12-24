@@ -28,7 +28,8 @@ import {
     removedAttachmentKeys,
     sealOfCopy,
     takedownStore,
-    withdrawnAttachmentKeys
+    withdrawnAttachmentKeys,
+    withoutNames
 } from '../apps/site/worker/content-copy.ts'
 import {
     inheritedLockWarning,
@@ -41,6 +42,7 @@ import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-vari
 import {
     DeployProgress,
     PageCounter,
+    PublicOutput,
     progressOptionsOf
 } from '../apps/site/worker/deploy-progress.ts'
 import { r2State, r2Storage } from '../apps/site/worker/r2.ts'
@@ -131,6 +133,13 @@ const progress = new DeployProgress(
     })
 )
 
+/**
+ * Where this run is. Others can read the log of a build at Cloudflare, so in
+ * the cloud no line and no result names a note, a folder or a file of the
+ * manifest: counts and commits only (issue 290).
+ */
+const PLACE = placeOf(process.env)
+
 const OPTIONS = {
     'target': { type: 'string' },
     'content-store': { type: 'string' },
@@ -154,6 +163,8 @@ async function run(
         environment?: Record<string, string>
         /** Sees each piece of the standard output of the command (the pages of a build). */
         onOutput?: (text: string) => void
+        /** True when the output can name a note: a build at Cloudflare shows its public lines only (issue 290). */
+        namesNotes?: boolean
         /** True when the author's stop request ends the command at once. */
         stoppable?: boolean
     } = {}
@@ -168,16 +179,31 @@ async function run(
     const forward = async (stream: ReadableStream<Uint8Array>, error: boolean): Promise<void> => {
         const decoder = new TextDecoder()
         const reader = stream.getReader()
-        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-            const text = decoder.decode(chunk.value, { stream: true })
+        const show = (text: string): void => {
             try {
                 ;(error ? process.stderr : process.stdout).write(text)
             } catch {
                 // A closed pipe.
             }
+        }
+        const shown =
+            options.namesNotes === true && PLACE === 'cloud'
+                ? new PublicOutput(error ? 'errors' : 'text')
+                : undefined
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+            const text = decoder.decode(chunk.value, { stream: true })
+            show(shown === undefined ? text : shown.add(text))
             // The errors never name a page: only the standard output is counted.
             if (!error) {
                 options.onOutput?.(text)
+            }
+        }
+        if (shown !== undefined) {
+            show(shown.end())
+            if (shown.hidden > 0) {
+                show(
+                    `${String(shown.hidden)} line(s) of the output of the build can name a note and are not shown: run the deployment on the machine to see them\n`
+                )
             }
         }
     }
@@ -452,7 +478,7 @@ async function deploy(
         // The fetch comes first (a fetch that fails refuses with no deletion);
         // a copy that cannot be built is refused inside the run, after the
         // withdrawn files left when that is safe (review round 3 of issue 120).
-        const inspected = store === undefined ? undefined : await inspectContentCopy(store)
+        const inspected = store === undefined ? undefined : await inspectContentCopy(store, PLACE)
         // The seal of the state (R104, rules 10 and 11). A copy with no mark
         // takes the revision that the live release was built from as its
         // lower bound; a move to another content store has none.
@@ -460,7 +486,12 @@ async function deploy(
             store === undefined || dryRun || move !== undefined
                 ? undefined
                 : await liveSourceOf(url)
-        const seal = store === undefined ? {} : await sealOfCopy(store, process.env, floor)
+        const seal =
+            store === undefined
+                ? {}
+                : await withoutNames(PLACE, 'the seal of the content store', () =>
+                      sealOfCopy(store, process.env, floor, PLACE)
+                  )
         // A takedown on a state that is not sealed never waits: it builds the
         // trusted sealed state without the notes that the last commit lacks,
         // so its pages leave and no change of another pusher goes live. Every
@@ -484,7 +515,9 @@ async function deploy(
         let unbuilt: Error | undefined
         if (store !== undefined && fromSealed !== undefined && buildStore !== undefined) {
             try {
-                const { removed } = await takedownStore(store, fromSealed, buildStore)
+                const { removed } = await withoutNames(PLACE, 'the sealed state', () =>
+                    takedownStore(store, fromSealed, buildStore)
+                )
                 process.stdout.write(
                     `the state of the content store is not sealed: the takedown builds the sealed state ${fromSealed} without ${String(removed.length)} file(s) that the last commit lacks\n`
                 )
@@ -504,11 +537,13 @@ async function deploy(
         const withdrawnKeys =
             store === undefined
                 ? []
-                : seal.refusal === undefined
-                  ? await withdrawnAttachmentKeys(store)
-                  : seal.trusted === undefined
-                    ? []
-                    : await withdrawnAttachmentKeys(store, seal.trusted)
+                : await withoutNames(PLACE, 'the list of the withdrawn files', async () =>
+                      seal.refusal === undefined
+                          ? await withdrawnAttachmentKeys(store)
+                          : seal.trusted === undefined
+                            ? []
+                            : await withdrawnAttachmentKeys(store, seal.trusted)
+                  )
         // The link previews that the places share (R197), also for a noindex target.
         const previewsUsed = join(folder, 'link-previews-used.txt')
         const previews = sharedPreviewsFor({ dryRun, token, contentStore: store }, (secret) => ({
@@ -521,6 +556,7 @@ async function deploy(
             // The folder that the build reads: it runs in the folder of the site.
             cache: previewSettingsOf({ ...process.env, LINK_PREVIEWS: 'fetch' }, SITE).cache,
             used: previewsUsed,
+            place: PLACE,
             now: () => new Date(),
             log: (line) => {
                 process.stdout.write(`${line}\n`)
@@ -538,15 +574,26 @@ async function deploy(
                     ? Promise.reject(unbuilt)
                     : buildStore === undefined
                       ? Promise.resolve([])
-                      : usedAttachmentKeys(buildStore),
+                      : withoutNames(PLACE, 'the manifest of the copy', () =>
+                            usedAttachmentKeys(buildStore)
+                        ),
             // The variants of the images (issue 87): made here, from the attachment folder.
             images: () =>
-                buildStore === undefined ? Promise.resolve([]) : releaseImages(buildStore),
+                buildStore === undefined
+                    ? Promise.resolve([])
+                    : withoutNames(PLACE, 'the images of the release', () =>
+                          releaseImages(buildStore)
+                      ),
             encode: encodeVariants,
             // The files of the takedowns and of the forced removals leave at once (issue 120).
             ...(store === undefined
                 ? {}
-                : { removedKeys: (live: string | null) => removedAttachmentKeys(store, live) }),
+                : {
+                      removedKeys: (live: string | null) =>
+                          withoutNames(PLACE, 'the history of the copy', () =>
+                              removedAttachmentKeys(store, live)
+                          )
+                  }),
             withdrawnKeys,
             ...(copy?.refusal === undefined ? {} : { copyRefusal: copy.refusal }),
             ...(copy === undefined ? {} : { copyAtMain: copy.atMain }),
@@ -563,7 +610,7 @@ async function deploy(
                   }),
             attachments: attachmentFolder(attachments),
             // A build at Cloudflare has no attachment folder: its messages say what to run (R196).
-            place: placeOf(process.env),
+            place: PLACE,
             takedown: values.takedown,
             ...(store === undefined || fromSealed === undefined
                 ? {}
@@ -578,13 +625,18 @@ async function deploy(
                 ? {}
                 : {
                       descendsFrom: (revision: string) => descendsFrom(store, revision),
-                      releaseKeys: (revision: string) => releaseAttachmentKeys(store, revision),
+                      releaseKeys: (revision: string) =>
+                          withoutNames(PLACE, 'the manifest of a release', () =>
+                              releaseAttachmentKeys(store, revision)
+                          ),
                       removalsBetween: (from: string, to: string) =>
-                          removalsBetween(store, from, to),
+                          withoutNames(PLACE, 'the history of the copy', () =>
+                              removalsBetween(store, from, to)
+                          ),
                       contentStoreHas: (revision: string) => contentStoreHas(store, revision),
                       beforeDeploy: async () => {
                           // No fetch: the copy must still be what the build read.
-                          if ((await checkContentCopy(store, false)) !== contentRevision) {
+                          if ((await checkContentCopy(store, false, PLACE)) !== contentRevision) {
                               throw new Error(
                                   'the copy of the content store moved during the build'
                               )
@@ -614,6 +666,7 @@ async function deploy(
                 const before = Number(await readFile(pagesFile, 'utf8').catch(() => '0'))
                 const counter = new PageCounter()
                 await run(['bun', 'run', 'build:site'], {
+                    namesNotes: true,
                     stoppable: true,
                     onOutput: (text) => {
                         const pages = counter.add(text)
