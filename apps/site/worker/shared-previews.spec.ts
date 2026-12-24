@@ -14,6 +14,7 @@ import {
     type PreviewTarget
 } from '../src/link-previews/previews.ts'
 import { SHARED_PREVIEWS_KEY, type StateStorage } from './release.ts'
+import type { Place } from './shared-lock.ts'
 import { sharedPreviews, sharedPreviewsFor } from './shared-previews.ts'
 
 // The link previews that every place that deploys shares (issue 290, R197):
@@ -122,7 +123,13 @@ async function deploy(
     place: string,
     state: Memory,
     targets: readonly PreviewTarget[],
-    options: { now?: Date; shade?: number; limit?: number; report?: boolean } = {}
+    options: {
+        now?: Date
+        shade?: number
+        limit?: number
+        report?: boolean
+        place?: Place
+    } = {}
 ): Promise<Deploy> {
     const now = options.now ?? NOW
     const cache = join(work, place)
@@ -134,6 +141,7 @@ async function deploy(
         used,
         now: () => now,
         log: (line) => lines.push(line),
+        ...(options.place === undefined ? {} : { place: options.place }),
         ...(options.limit === undefined ? {} : { limit: options.limit })
     })
     const warnings = [...(await shared.join())]
@@ -299,6 +307,44 @@ describe('the shared link previews (issue 290, R197)', () => {
         expect(state.puts).toBe(0)
     })
 
+    describe('a failed entry of the object', () => {
+        const refused = (): Memory =>
+            memory(
+                JSON.stringify({
+                    generation: 1,
+                    entries: { [SOIL.url]: { fetchedAt: NOW.toISOString(), failed: true } },
+                    images: {}
+                })
+            )
+
+        test('never delays the try of a machine: no entry', async () => {
+            const result = await deploy('machine', refused(), [SOIL], { now: LATER })
+            expect(result.asked).toContain(SOIL.url)
+            expect(result.warnings).toEqual([])
+        })
+
+        test('never delays the try of a machine: an entry that is due, or that is due soon', async () => {
+            for (const days of [LINK_PREVIEW_RETRY_DAYS + 1, LINK_PREVIEW_RETRY_DAYS - 1]) {
+                const place = `machine-${String(days)}`
+                const cache = join(work, place)
+                await mkdir(cache, { recursive: true })
+                const fetchedAt = new Date(LATER.getTime() - days * DAY).toISOString()
+                await writeFile(
+                    join(cache, 'previews.json'),
+                    JSON.stringify({ generation: 1, entries: { [SOIL.url]: { fetchedAt } } })
+                )
+                const now = new Date(LATER.getTime() + 2 * DAY)
+                const result = await deploy(place, refused(), [SOIL], { now })
+                expect(result.asked).toContain(SOIL.url)
+            }
+        })
+
+        test('counts in the cloud, which waits for the retry delay', async () => {
+            const result = await deploy('cloud', refused(), [SOIL], { now: LATER, place: 'cloud' })
+            expect(result.asked).toEqual([])
+        })
+    })
+
     test('keep the retry rule on the joined cache', async () => {
         const state = memory()
         await deploy('machine', state, [BARE])
@@ -330,14 +376,33 @@ describe('the shared link previews (issue 290, R197)', () => {
             })
         }
 
-        test('an object over the size limit is not read, and none is written', async () => {
+        test('an object over the size limit is not read, and the entries go without the images', async () => {
             const state = memory('x'.repeat(301))
             const result = await deploy('machine', state, [SOIL], { limit: 300 })
             expect(result.warnings).toHaveLength(2)
             expect(result.warnings[0]).toContain('not valid')
-            expect(result.warnings[1]).toContain('too large')
-            expect(state.puts).toBe(0)
+            expect(result.warnings[1]).toContain('without the images')
+            expect(Object.keys(contentOf(state).entries)).toEqual([SOIL.url])
+            expect(contentOf(state).images).toEqual({})
+            // A place that has the image keeps its card; another one fetches it.
+            expect((await deploy('machine', state, [SOIL], { limit: 300 })).asked).toEqual([])
+            expect((await deploy('cloud', state, [SOIL], { limit: 300 })).asked).not.toEqual([])
         })
+
+        // The review of issue 290: a removed address stayed when the new text was too large.
+        test.each([300, 100])(
+            'the address of a removed note leaves the object above a limit of %d',
+            async (limit) => {
+                const state = memory()
+                await deploy('machine', state, [BARE])
+                expect(state.text).toContain(BARE.url)
+                const targets = limit === 300 ? [SOIL] : [SOIL, SEEDS]
+                const result = await deploy('machine', state, targets, { limit })
+                expect(state.text).not.toContain(BARE.url)
+                expect(result.warnings.at(-1)).toContain('too large')
+                expect(Object.keys(contentOf(state).entries)).toHaveLength(limit === 300 ? 1 : 0)
+            }
+        )
 
         const image = (content: Content): { file: string } =>
             content.entries[SOIL.url]?.['image'] as { file: string }
