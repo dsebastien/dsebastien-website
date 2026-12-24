@@ -98,7 +98,7 @@ export function startSearchPage(document: Document): void {
     const textBlock = part(document, '[data-search-text]', window.HTMLElement)
     const textList = part(textBlock, '[data-search-list]', window.HTMLElement)
     const more = part(textBlock, '[data-search-more]', window.HTMLButtonElement)
-    const updating = part(textBlock, '[data-search-updating]', window.HTMLElement)
+    const fullText = part(document, '[data-search-full-text]', window.HTMLButtonElement)
 
     const view: SearchView = {
         showTitles(matches) {
@@ -127,11 +127,14 @@ export function startSearchPage(document: Document): void {
             textBlock.hidden = true
             more.hidden = true
         },
+        offerText(offered) {
+            const focused = document.activeElement === fullText
+            fullText.hidden = !offered
+            // A reader who used the button goes on with the first result, else with the line.
+            if (!offered && focused) (textList.querySelector('a') ?? status).focus()
+        },
         textPending(pending) {
-            // The old results stay readable, with a mark that new ones come.
-            updating.hidden = !pending
-            textBlock.setAttribute('aria-busy', String(pending))
-            if (pending) more.hidden = true
+            fullText.setAttribute('aria-busy', String(pending))
         },
         say(message, announcement = message) {
             // The line shows; the hidden live region speaks, one time per change.
@@ -153,14 +156,17 @@ export function startSearchPage(document: Document): void {
         view
     )
     // Every input event counts, also while a word is composed: Android
-    // keyboards compose each Latin word until the space. The pause of the
-    // session holds the full text back while the reader types.
+    // keyboards compose each Latin word until the space. A key gives the titles
+    // only; the pause of the session starts the full text when none matches.
     input.addEventListener('input', () => {
         session.type(input.value)
     })
     form.addEventListener('submit', (event) => {
         event.preventDefault()
         session.submit(input.value)
+    })
+    fullText.addEventListener('click', () => {
+        session.searchText()
     })
     more.addEventListener('click', () => {
         void session.more()

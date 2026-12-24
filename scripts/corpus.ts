@@ -14,6 +14,34 @@ export interface CorpusOptions {
     seed: number
     /** The number of notes. The default is the size of the public notes. */
     notes?: number
+    /**
+     * The shape of the text of the notes (issue 275): without it, the text
+     * has the shape of the research. With it, the length of each note and the
+     * spread of its words copy the profile of a full-text index.
+     */
+    text?: TextShape
+}
+
+/**
+ * The shape of the text of the notes: the numbers of the profile of a
+ * full-text index (`search-profile.ts`) that the text copies.
+ */
+export interface TextShape {
+    /** The pages of the index: the shares of the pages below count from it. */
+    readonly pages: number
+    /** The words of the index. */
+    readonly words: number
+    /** The words of a page, at each share of `PROFILE_SHARES`. */
+    readonly wordsPerPage: readonly number[]
+    /** The headings of a page with an id (the anchors of its fragment), at each share. */
+    readonly anchorsPerPage: readonly number[]
+    /**
+     * The most frequent words: their pages, their occurrences in a page that
+     * has them, and 1 for a word of 4 letters or more.
+     */
+    readonly frequentWords: readonly (readonly [number, number, number])[]
+    /** The pages of the word of some ranks after them, up to the last word. */
+    readonly wordSpread: readonly (readonly [number, number])[]
 }
 
 /** One file of the corpus. */
@@ -22,6 +50,9 @@ export interface CorpusFile {
     path: string
     bytes: Uint8Array
 }
+
+/** The shares of the quantiles of a text shape and of a search profile (`search-profile.ts`). */
+export const PROFILE_SHARES = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1] as const
 
 /** The number of public notes that the research counted. */
 export const DEFAULT_NOTES = 20_735
@@ -123,6 +154,15 @@ class Random {
 function word(random: Random): string {
     let text = ''
     for (let syllable = random.between(2, 3); syllable > 0; syllable -= 1) {
+        text += random.pick(CONSONANTS) + random.pick(VOWELS)
+    }
+    return text
+}
+
+/** A word of syllables only, of `count` syllables. */
+function syllables(random: Random, count: number): string {
+    let text = ''
+    for (let syllable = count; syllable > 0; syllable -= 1) {
         text += random.pick(CONSONANTS) + random.pick(VOWELS)
     }
     return text
@@ -433,6 +473,258 @@ function body(
 }
 
 /**
+ * The value of a spread of quantiles (at `PROFILE_SHARES`) at a share: between
+ * its two points, on the scale of the logarithm of 1 + the value.
+ */
+function quantileAt(values: readonly number[], share: number): number {
+    for (let point = 1; point < PROFILE_SHARES.length; point += 1) {
+        const low = PROFILE_SHARES[point - 1] ?? 0
+        const high = PROFILE_SHARES[point] ?? 1
+        if (share <= high) {
+            const from = Math.log(1 + (values[point - 1] ?? 0))
+            const to = Math.log(1 + (values[point] ?? 0))
+            return Math.exp(from + ((to - from) * (share - low)) / (high - low)) - 1
+        }
+    }
+    return values.at(-1) ?? 0
+}
+
+/**
+ * The spread of the density of a frequent word between the pages that have
+ * it: a Pareto law of this index. A few pages hold the word often and rank
+ * first for it, as on the live site, where the first hits of a frequent word
+ * are heavier than most fragments (issue 275).
+ */
+const DENSITY_INDEX = 1.5
+const DENSITY_MEAN = 1 - 1 / DENSITY_INDEX
+/** The largest share of a page that one frequent word takes. */
+const DENSEST = 0.05
+
+/** The lengths of the pages that the draw chances of the words are computed on. */
+const SAMPLED_PAGES = 64
+/** The draw chances of the grid that the draw chance of each word is taken from. */
+const CHANCE_STEPS = 600
+
+/** The words of a text of a shape, and how a note draws them. */
+class TextModel {
+    /** The words by rank: the frequent words first, then the others. */
+    private readonly vocabulary: string[] = []
+    /** The draws of the other words: the sum of their weights up to each. */
+    private readonly upTo: Float64Array
+    /** The words of a page on average. */
+    private readonly meanLength: number
+
+    constructor(
+        private readonly shape: TextShape,
+        random: Random
+    ) {
+        if (
+            shape.wordsPerPage.length !== PROFILE_SHARES.length ||
+            shape.anchorsPerPage.length !== PROFILE_SHARES.length
+        ) {
+            throw new Error(
+                'the words and the anchors per page of a text shape need one value per share'
+            )
+        }
+        const taken = new Set<string>()
+        const fresh = (make: () => string): string => {
+            let text = make()
+            while (taken.has(text)) text = make()
+            taken.add(text)
+            return text
+        }
+        // A frequent word of 4 letters or more has 2 or 3 syllables; a short
+        // one has 1, as the short words of a text, which a first search skips.
+        for (const [, , long] of shape.frequentWords) {
+            this.vocabulary.push(
+                fresh(() => syllables(random, long === 1 ? random.between(2, 3) : 1))
+            )
+        }
+        let sum = 0
+        const steps = 10_000
+        for (let step = 0; step < steps; step += 1) {
+            sum += quantileAt(shape.wordsPerPage, (step + 0.5) / steps)
+        }
+        this.meanLength = sum / steps
+        const first = shape.frequentWords.length
+        const last = Math.max(first + 1, shape.words)
+        const lastFrequent = shape.frequentWords.at(-1)?.[0] ?? 1
+        // The pages of the other words, between the points of the spread in log space.
+        const points: (readonly [number, number])[] = [
+            [Math.max(1, first), lastFrequent],
+            ...shape.wordSpread.filter(([rank]) => rank > first && rank < last),
+            [last, 1]
+        ].map(([rank, pages]) => [Math.log(rank), Math.log(Math.max(1, pages))])
+        // A page of n other words holds a word of draw chance q with the chance
+        // 1 - e^(-q n). The draw chance of each word is the one that puts it in
+        // its share of the pages, over the lengths of the pages of the shape.
+        const others = Array.from({ length: SAMPLED_PAGES }, (_, page) => {
+            const length = quantileAt(shape.wordsPerPage, (page + 0.5) / SAMPLED_PAGES)
+            return Math.max(0, length - this.frequentTokens(length))
+        })
+        const grid = Array.from({ length: CHANCE_STEPS + 1 }, (_, step) => {
+            const chance = Math.pow(10, -10 + (10 * step) / CHANCE_STEPS)
+            const share =
+                others.reduce((total, count) => total + 1 - Math.exp(-chance * count), 0) /
+                SAMPLED_PAGES
+            return [chance, share] as const
+        })
+        this.upTo = new Float64Array(last - first)
+        let total = 0
+        let segment = 0
+        let step = 0
+        for (let rank = first + 1; rank <= last; rank += 1) {
+            this.vocabulary.push(fresh(() => syllables(random, random.between(2, 4))))
+            const place = Math.log(rank)
+            while (segment < points.length - 2 && place > (points[segment + 1]?.[0] ?? place)) {
+                segment += 1
+            }
+            const [fromRank, fromPages] = points[segment] ?? [place, 0]
+            const [toRank, toPages] = points[segment + 1] ?? [place, 0]
+            const along = toRank === fromRank ? 0 : (place - fromRank) / (toRank - fromRank)
+            const share = Math.exp(fromPages + (toPages - fromPages) * along) / shape.pages
+            // The shares fall with the rank, so the search on the grid goes back only.
+            while (step > 0 && (grid[step - 1]?.[1] ?? 0) >= share) step -= 1
+            while (step < CHANCE_STEPS && (grid[step]?.[1] ?? 1) < share) step += 1
+            total += grid[step]?.[0] ?? 0
+            this.upTo[rank - first - 1] = total
+        }
+    }
+
+    /** The occurrences of the frequent words in a page of `length` words, on average. */
+    private frequentTokens(length: number): number {
+        return this.shape.frequentWords.reduce(
+            (total, [pages, occurrences]) =>
+                total + this.occurrences(occurrences, length) * (pages / this.shape.pages),
+            0
+        )
+    }
+
+    /** The occurrences of a frequent word in a page of `length` words that has it, on average. */
+    private occurrences(occurrences: number, length: number): number {
+        return 1 + (Math.max(0, occurrences - 1) * length) / this.meanLength
+    }
+
+    /** A number of occurrences of the mean `mean`, as a whole number. */
+    private count(random: Random, mean: number): number {
+        const whole = Math.floor(mean)
+        return whole + (random.chance(mean - whole) ? 1 : 0)
+    }
+
+    /**
+     * One of the words after the frequent ones: a new draw by the draw chances,
+     * or, for the part of the words that the draw chances leave, a word that
+     * the page has already.
+     */
+    private other(random: Random, page: readonly string[]): string {
+        const total = this.upTo[this.upTo.length - 1] ?? 0
+        const repeat = page[Math.floor(random.next() * page.length)]
+        if (repeat !== undefined && !random.chance(total)) return repeat
+        const target = random.next() * total
+        let low = 0
+        let high = this.upTo.length - 1
+        while (low < high) {
+            const middle = (low + high) >> 1
+            if ((this.upTo[middle] ?? 0) < target) low = middle + 1
+            else high = middle
+        }
+        return this.vocabulary[this.shape.frequentWords.length + low] ?? 'ba'
+    }
+
+    /**
+     * The words of a page of `length` words, in sentences: each frequent word
+     * in its share of the pages, more often in a long page, and the other
+     * words drawn by their pages.
+     */
+    text(random: Random, length: number, headings: number): string[] {
+        const tokens: string[] = []
+        for (const [rank, [pages, occurrences]] of this.shape.frequentWords.entries()) {
+            if (!random.chance(pages / this.shape.pages)) continue
+            const text = this.vocabulary[rank] ?? 'ba'
+            // The density of the word in this page: a Pareto law of mean 1.
+            const density = Math.pow(1 - random.next(), -1 / DENSITY_INDEX) * DENSITY_MEAN
+            // A word is never more than a share of its page.
+            const extra = Math.min(
+                (this.occurrences(occurrences, length) - 1) * density,
+                Math.max(0, length) * DENSEST
+            )
+            const count = 1 + this.count(random, extra)
+            for (let left = count; left > 0; left -= 1) tokens.push(text)
+        }
+        const others: string[] = []
+        while (tokens.length + others.length < length) others.push(this.other(random, others))
+        tokens.push(...others)
+        for (let index = tokens.length - 1; index > 0; index -= 1) {
+            const other = random.between(0, index)
+            const kept = tokens[index] ?? ''
+            tokens[index] = tokens[other] ?? ''
+            tokens[other] = kept
+        }
+        const paragraphs: string[] = []
+        let sentences: string[] = []
+        for (let start = 0; start < tokens.length;) {
+            const end = Math.min(tokens.length, start + random.between(8, 20))
+            sentences.push(`${capital(tokens.slice(start, end).join(' '))}.`)
+            start = end
+            if (sentences.length >= random.between(3, 6) || start >= tokens.length) {
+                paragraphs.push(sentences.join(' '))
+                sentences = []
+            }
+        }
+        // The headings go between the paragraphs, at even steps; the headings
+        // that have no paragraph after them go at the end.
+        const lines: string[] = []
+        const every = Math.max(1, paragraphs.length / Math.max(1, headings))
+        let next = 0
+        for (const [index, paragraph] of paragraphs.entries()) {
+            while (next < headings && index >= Math.floor(next * every)) {
+                lines.push(`## ${this.heading(random)}`, '')
+                next += 1
+            }
+            lines.push(paragraph, '')
+        }
+        for (; next < headings; next += 1) lines.push(`## ${this.heading(random)}`, '')
+        return lines
+    }
+
+    /** A heading: one to three of the other words. */
+    private heading(random: Random): string {
+        const words = Array.from({ length: random.between(1, 3) }, () => this.other(random, []))
+        return capital(words.join(' '))
+    }
+
+    /** The words of a page, drawn from the spread of the shape. */
+    length(random: Random): number {
+        return Math.max(1, Math.round(quantileAt(this.shape.wordsPerPage, random.next())))
+    }
+
+    /** The headings of a page, drawn from the spread of the shape. */
+    headings(random: Random): number {
+        return Math.round(quantileAt(this.shape.anchorsPerPage, random.next()))
+    }
+}
+
+/**
+ * The text of a note of a text shape: its embed, then the words and the
+ * headings of the shape. The title is the heading of the page, so the text
+ * has no heading of its own for it.
+ */
+function shapedBody(
+    random: Random,
+    outline: Outline,
+    model: TextModel,
+    image: string | undefined
+): string[] {
+    // The page holds the title and the label of its type too, and the words of the headings (2 on
+    // average).
+    const others = outline.name.split(/\s+/u).length + 2
+    const headings = model.headings(random)
+    const embed = image === undefined ? [] : [`![[${image}|300]]`, '']
+    const length = model.length(random) - others - 2 * headings
+    return ['', ...embed, ...model.text(random, length, headings)]
+}
+
+/**
  * Generates the files of an invented vault: the notes, and one small image for
  * each note that embeds a cover.
  *
@@ -445,6 +737,10 @@ export function* generateCorpus(options: CorpusOptions): Generator<CorpusFile> {
     }
     const random = new Random(options.seed)
     const outlines = makeOutlines(random, count)
+    // The text of a shape draws from a generator of its own, so that the rest
+    // of the corpus stays the same.
+    const textRandom = new Random((options.seed + 0x9e3779b9) >>> 0)
+    const model = options.text === undefined ? undefined : new TextModel(options.text, textRandom)
     const encoder = new TextEncoder()
 
     for (const [index, outline] of outlines.entries()) {
@@ -464,7 +760,12 @@ export function* generateCorpus(options: CorpusOptions): Generator<CorpusFile> {
         const cover = outline.type.media ? image : undefined
         const lines = [
             ...properties(random, outline, cover),
-            ...body(random, outline, outlines, image)
+            // The text of a shape replaces the text of the research, which still
+            // draws its numbers, so that the rest of the corpus stays the same.
+            ...((plain) =>
+                model === undefined ? plain : shapedBody(textRandom, outline, model, image))(
+                body(random, outline, outlines, image)
+            )
         ]
         yield { path: outline.path, bytes: encoder.encode(`${lines.join('\n').trimEnd()}\n`) }
     }

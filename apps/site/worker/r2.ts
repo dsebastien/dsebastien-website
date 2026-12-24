@@ -1,5 +1,7 @@
 import type { AttachmentStorage } from '../../plugin/src/publishing/ports.ts'
 import { imageKeyOf } from '@dsebastien-website/resolver'
+import type { StateStorage } from './release.ts'
+import type { ClaimObject, ClaimStorage } from './shared-lock.ts'
 
 // The object storage of the host as the deployment reaches it (issue 32):
 // the REST API of Cloudflare for the objects of a bucket of an account, with
@@ -11,7 +13,9 @@ import { imageKeyOf } from '@dsebastien-website/resolver'
 // The API (developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/objects/):
 // `GET .../objects` lists 1,000 objects at most per page, with a cursor while
 // `result_info.is_truncated` is true; `PUT .../objects/<key>` stores the body
-// of the request as the object; `DELETE .../objects/<key>` deletes it. An
+// of the request as the object; `DELETE .../objects/<key>` deletes it;
+// `GET .../objects/<key>` gives its bytes as the body. A key that is not there
+// is the error 10007 (developers.cloudflare.com/r2/api/error-codes/). An
 // object of the storage is complete or does not exist: the storage shows an
 // object only when its upload ended.
 //
@@ -37,6 +41,23 @@ export interface R2Access {
     readonly fetch?: Fetch
     /** A pause of a number of milliseconds, before a try again. By default a timer. */
     readonly wait?: (ms: number) => Promise<void>
+    /**
+     * The most time that one request may take in all, its pauses after a 429
+     * included, in milliseconds: the request is cut and fails when it runs
+     * out (the release of a claim of the shared lock, R191). None by default.
+     */
+    readonly budgetMs?: number
+}
+
+/** A refusal of the object storage, with the status of the answer. */
+export class R2Refusal extends Error {
+    constructor(
+        message: string,
+        readonly status: number
+    ) {
+        super(message)
+        this.name = 'R2Refusal'
+    }
 }
 
 const API = 'https://api.cloudflare.com/client/v4'
@@ -74,7 +95,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** True when the value is the `result` of a list: objects with their names. */
-function isObjectList(value: unknown): value is { key: string }[] {
+function isObjectList(value: unknown): value is { key: string; last_modified?: unknown }[] {
     return (
         Array.isArray(value) &&
         value.every((item) => isRecord(item) && typeof item['key'] === 'string')
@@ -94,7 +115,6 @@ function errorsOf(body: unknown): string {
     return messages.length === 0 ? '' : `: ${messages.join('; ')}`
 }
 
-/** The JSON body of an answer, or `undefined` when it has none. */
 /** The code of the API for a key that the bucket does not have. */
 const NO_SUCH_KEY = 10007
 
@@ -109,6 +129,7 @@ function isMissingKey(body: unknown): boolean {
     )
 }
 
+/** The JSON body of an answer, or `undefined` when it has none. */
 async function bodyOf(response: Response): Promise<unknown> {
     try {
         return await response.json()
@@ -117,8 +138,52 @@ async function bodyOf(response: Response): Promise<unknown> {
     }
 }
 
-/** The object storage of a bucket, through the REST API. */
+/** The calls on the objects of a bucket, with no rule on the names (the guard is in {@link r2Storage}). */
+interface RawObjects {
+    list(prefix?: string): Promise<ClaimObject[]>
+    put(key: string, bytes: Uint8Array): Promise<void>
+    remove(name: string): Promise<boolean>
+    read(key: string): Promise<string | undefined>
+}
+
+/**
+ * The attachment storage of a bucket, through the REST API. It stores only
+ * the keys of the attachments and of their variants.
+ */
 export function r2Storage(access: R2Access): AttachmentStorage {
+    const objects = rawObjects(access)
+    return {
+        list: async () => (await objects.list()).map((object) => object.name),
+        async put(key, bytes) {
+            // A key, or a variant of the image of a key (issue 87).
+            if (imageKeyOf(key) === undefined) {
+                throw new Error(`"${key}" is not a key of the attachment storage`)
+            }
+            await objects.put(key, bytes)
+        },
+        remove: (name) => objects.remove(name)
+    }
+}
+
+/**
+ * The same bucket for the claims of the shared lock of the deployments
+ * (issue 290, R191): the same requests with the same retry, and a list by
+ * prefix, so that the list does not read the whole bucket. The names are the
+ * rule of `shared-lock.ts`.
+ */
+export function r2Claims(access: R2Access): ClaimStorage {
+    return rawObjects(access)
+}
+
+/**
+ * The same bucket for the state that the deployments share (issue 290, R195):
+ * the text of one object, read and written with the same retry.
+ */
+export function r2State(access: R2Access): StateStorage {
+    return rawObjects(access)
+}
+
+function rawObjects(access: R2Access): RawObjects {
     const platformFetch = access.fetch ?? ((url, init) => globalThis.fetch(url, init))
     const wait =
         access.wait ??
@@ -138,16 +203,25 @@ export function r2Storage(access: R2Access): AttachmentStorage {
         url: string,
         init: RequestInit
     ): Promise<{ response: Response; tooMany: boolean }> {
+        const began = Date.now()
+        const budget = access.budgetMs
         for (let tried = 1; ; tried++) {
-            const response = await platformFetch(url, init)
+            const left = budget === undefined ? undefined : budget - (Date.now() - began)
+            const response = await platformFetch(
+                url,
+                left === undefined
+                    ? init
+                    : { ...init, signal: AbortSignal.timeout(Math.max(left, 1)) }
+            )
             if (response.status !== TOO_MANY_REQUESTS) {
                 return { response, tooMany: false }
             }
-            if (tried >= MOST_TRIES) {
+            const pause = pauseAfter(response, tried)
+            if (tried >= MOST_TRIES || (left !== undefined && pause >= left)) {
                 return { response, tooMany: true }
             }
             await response.body?.cancel()
-            await wait(pauseAfter(response, tried))
+            await wait(pause)
         }
     }
 
@@ -163,8 +237,9 @@ export function r2Storage(access: R2Access): AttachmentStorage {
         const { response, tooMany } = await send(url, { ...init, headers })
         const body = await bodyOf(response)
         if (!response.ok || !isRecord(body) || body['success'] !== true) {
-            throw new Error(
-                `the object storage refused to ${what} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`
+            throw new R2Refusal(
+                `the object storage refused to ${what} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`,
+                response.status
             )
         }
         return body
@@ -176,11 +251,12 @@ export function r2Storage(access: R2Access): AttachmentStorage {
     }
 
     return {
-        async list() {
-            const names: string[] = []
+        async list(prefix) {
+            const names: ClaimObject[] = []
             let cursor: string | undefined
+            const only = prefix === undefined ? '' : `&prefix=${encodeURIComponent(prefix)}`
             for (;;) {
-                const query = cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`
+                const query = `${only}${cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`}`
                 const body = await call(
                     'list the bucket',
                     `${objects}?per_page=${String(PAGE_SIZE)}${query}`
@@ -190,7 +266,18 @@ export function r2Storage(access: R2Access): AttachmentStorage {
                 if (!isObjectList(result)) {
                     throw new Error('the object storage gave an answer that is not a list')
                 }
-                names.push(...result.map((item) => item.key))
+                names.push(
+                    ...result.map((item) => {
+                        // The upload time of the object, as the storage gives it.
+                        const time =
+                            typeof item.last_modified === 'string'
+                                ? Date.parse(item.last_modified)
+                                : Number.NaN
+                        return Number.isFinite(time)
+                            ? { name: item.key, uploadedAt: time }
+                            : { name: item.key }
+                    })
+                )
                 const next = isRecord(info) ? info['cursor'] : undefined
                 const truncated = isRecord(info) ? info['is_truncated'] : undefined
                 if (typeof truncated !== 'boolean' && result.length >= PAGE_SIZE) {
@@ -208,16 +295,35 @@ export function r2Storage(access: R2Access): AttachmentStorage {
             }
         },
         async put(key, bytes) {
-            // A key, or a variant of the image of a key (issue 87).
-            if (imageKeyOf(key) === undefined) {
-                throw new Error(`"${key}" is not a key of the attachment storage`)
-            }
             await call(`store ${key}`, objectUrl(key), {
                 method: 'PUT',
                 headers: { 'content-type': 'application/octet-stream' },
                 // A copy in its own buffer: the type that a body takes.
                 body: new Uint8Array(bytes)
             })
+        },
+        async read(key) {
+            const { response, tooMany } = await send(objectUrl(key), {
+                headers: { authorization }
+            })
+            const text = await response.text()
+            let body: unknown
+            try {
+                body = JSON.parse(text)
+            } catch {
+                body = undefined
+            }
+            // Only the error 10007: a 404 can also be a bucket that does not exist.
+            if (isMissingKey(body)) {
+                return undefined
+            }
+            if (!response.ok) {
+                throw new R2Refusal(
+                    `the object storage refused to read ${key} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`,
+                    response.status
+                )
+            }
+            return text
         },
         async remove(name) {
             const { response, tooMany } = await send(objectUrl(name), {
@@ -234,8 +340,9 @@ export function r2Storage(access: R2Access): AttachmentStorage {
                 return false
             }
             if (!response.ok || !isRecord(body) || body['success'] !== true) {
-                throw new Error(
-                    `the object storage refused to delete ${name} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`
+                throw new R2Refusal(
+                    `the object storage refused to delete ${name} (${String(response.status)})${triesOf(tooMany)}${errorsOf(body)}`,
+                    response.status
                 )
             }
             return true

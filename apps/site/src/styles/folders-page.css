@@ -60,6 +60,11 @@
     @apply text-link-hover underline;
 }
 
+/* A note that the filter found by its title (issue 293): marked by its weight, not by its colour alone. */
+.folder-match {
+    @apply font-semibold;
+}
+
 /* The row of "Show all N notes", and the line of the notes of a folder that load (issue 211). */
 .folder-more,
 .folder-wait {

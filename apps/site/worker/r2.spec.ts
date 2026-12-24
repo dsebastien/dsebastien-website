@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { variantKey } from '@dsebastien-website/resolver'
 import { rejectionOf } from '@dsebastien-website/testing'
-import { r2Storage, type Fetch } from './r2.ts'
+import { r2Claims, r2State, r2Storage, type Fetch } from './r2.ts'
 
 // The object storage of the host through the REST API of Cloudflare
 // (issue 32): the deployment lists, uploads and deletes the attachments of
@@ -303,5 +303,135 @@ describe('the object storage through the API', () => {
             await storage(fake.fetch, clock.wait).put(KEY, new Uint8Array([1]))
             expect(clock.waited).toEqual([])
         })
+    })
+})
+
+describe('the claims of the shared lock through the API (issue 290)', () => {
+    const claims = (fetch: Fetch): ReturnType<typeof r2Claims> =>
+        r2Claims({ accountId: ACCOUNT, bucket: BUCKET, token: TOKEN, fetch, wait: pauses().wait })
+
+    test('lists by prefix, so that the list does not read the whole bucket', async () => {
+        const fake = api([page(['-/deploy-claims/1-2-machine-a'])])
+        expect(await claims(fake.fetch).list('-/deploy-claims/')).toEqual([
+            { name: '-/deploy-claims/1-2-machine-a' }
+        ])
+        expect(fake.asked.map((request) => request.url)).toEqual([
+            `${BASE}?per_page=1000&prefix=-%2Fdeploy-claims%2F`
+        ])
+    })
+
+    test('stores and deletes a claim, which is not the key of an attachment', async () => {
+        const fake = api([STORED(), STORED()])
+        const store = claims(fake.fetch)
+        await store.put('-/deploy-claims/1-2-machine-a', new Uint8Array([1]))
+        expect(await store.remove('-/deploy-claims/1-2-machine-a')).toBe(true)
+        expect(fake.asked.map((request) => `${request.method} ${request.url}`)).toEqual([
+            `PUT ${BASE}/-/deploy-claims/1-2-machine-a`,
+            `DELETE ${BASE}/-/deploy-claims/1-2-machine-a`
+        ])
+    })
+
+    test('the attachment storage still refuses a claim name', async () => {
+        const fake = api([])
+        expect(
+            await rejectionOf(
+                storage(fake.fetch).put('-/deploy-claims/1-2-machine-a', new Uint8Array())
+            )
+        ).toContain('not a key')
+        expect(fake.asked).toEqual([])
+    })
+
+    test('gives the upload time of an object when the API gives last_modified', async () => {
+        const fake = api([
+            json({
+                success: true,
+                errors: [],
+                messages: [],
+                result: [{ key: 'a', last_modified: '2031-04-01T08:00:00.000Z' }, { key: 'b' }],
+                result_info: { is_truncated: false, per_page: 1000 }
+            })
+        ])
+        expect(await claims(fake.fetch).list('a')).toEqual([
+            { name: 'a', uploadedAt: Date.parse('2031-04-01T08:00:00Z') },
+            { name: 'b' }
+        ])
+    })
+
+    test('a refusal carries the status of the answer', async () => {
+        const fake = api([json({ success: false, errors: [{ code: 10000, message: 'x' }] }, 403)])
+        const error = await claims(fake.fetch)
+            .put('-/deploy-claims/1-2-machine-a', new Uint8Array([1]))
+            .catch((caught: unknown) => caught)
+        expect(error).toMatchObject({ name: 'R2Refusal', status: 403 })
+    })
+
+    test('a request with a budget does not wait for a pause that passes it', async () => {
+        const fake = api([tooMany('120')])
+        const waits = pauses()
+        const short = r2Claims({
+            accountId: ACCOUNT,
+            bucket: BUCKET,
+            token: TOKEN,
+            fetch: fake.fetch,
+            wait: waits.wait,
+            budgetMs: 10_000
+        })
+        const message = await rejectionOf(short.remove('-/deploy-claims/1-2-machine-a'))
+        expect(message).toContain('429')
+        expect(waits.waited).toEqual([])
+        expect(fake.asked).toHaveLength(1)
+    })
+})
+
+describe('the state of the deployments through the API (issue 290, R195)', () => {
+    const NAME = '-/deploy-state/list.json'
+    const state = (fetch: Fetch, wait = pauses().wait): ReturnType<typeof r2State> =>
+        r2State({ accountId: ACCOUNT, bucket: BUCKET, token: TOKEN, fetch, wait })
+
+    test('reads the body of an object as it is, with the token', async () => {
+        const fake = api([new Response('["é"]')])
+        expect(await state(fake.fetch).read(NAME)).toBe('["é"]')
+        expect(fake.asked[0]).toMatchObject({
+            method: 'GET',
+            url: `${BASE}/${NAME}`,
+            authorization: `Bearer ${TOKEN}`
+        })
+    })
+
+    test('stores an object that is not the key of an attachment', async () => {
+        const fake = api([STORED()])
+        await state(fake.fetch).put(NAME, new TextEncoder().encode('[]'))
+        expect(fake.asked[0]).toMatchObject({ method: 'PUT', url: `${BASE}/${NAME}` })
+        expect(new TextDecoder().decode(fake.asked[0]?.body)).toBe('[]')
+    })
+
+    test('says that an object is not there only for the error 10007', async () => {
+        const missing = { success: false, errors: [{ code: 10007, message: 'gone' }] }
+        for (const status of [404, 200]) {
+            expect(await state(api([json(missing, status)]).fetch).read(NAME)).toBeUndefined()
+        }
+        // A bucket that does not exist, or a 404 of something else, is a failure.
+        const bucket = { success: false, errors: [{ code: 10006, message: 'no bucket' }] }
+        for (const answer of [json(bucket, 404), new Response('not found', { status: 404 })]) {
+            expect(await rejectionOf(state(api([answer]).fetch).read(NAME))).toContain('(404)')
+        }
+    })
+
+    test('fails with the status and the messages of the API, never with the token', async () => {
+        const denied = {
+            success: false,
+            errors: [{ code: 10000, message: 'Authentication error' }]
+        }
+        const message = await rejectionOf(state(api([json(denied, 403)]).fetch).read(NAME))
+        expect(message).toContain('(403)')
+        expect(message).toContain('Authentication error')
+        expect(message).not.toContain(TOKEN)
+    })
+
+    test('reads again after a 429', async () => {
+        const clock = pauses()
+        const fake = api([tooMany(), new Response('[]')])
+        expect(await state(fake.fetch, clock.wait).read(NAME)).toBe('[]')
+        expect(clock.waited).toEqual([1000])
     })
 })

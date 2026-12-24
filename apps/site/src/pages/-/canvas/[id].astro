@@ -1,16 +1,16 @@
 ---
-import {
-    canvasDownloadName,
-    canvasDownloadPath,
-    SITE_ORIGIN,
-    TYPES_PATH
-} from '@dsebastien-website/resolver'
+import { canvasDownloadPath, SITE_ORIGIN, TYPES_PATH } from '@dsebastien-website/resolver'
 import { pageTrail } from '../../../breadcrumb.ts'
 import Breadcrumb from '../../../components/Breadcrumb.astro'
 import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
-import { CANVAS_LABEL, canvasDescription, holdsVideoCard } from '../../../canvas/canvas-pages.ts'
+import {
+    CANVAS_LABEL,
+    canvasDescription,
+    canvasFileName,
+    holdsVideoCard
+} from '../../../canvas/canvas-pages.ts'
 import { TYPES_NAME } from '../../../list-indexes.ts'
 import { fullTitle } from '../../../page-titles.ts'
 import { publishedSite } from '../../../published-site.ts'
@@ -28,7 +28,7 @@ import { publishedSite } from '../../../published-site.ts'
 // page, a part of the shared script, which loads the player after a click
 // (issue 169, issue 232). A plain link with `download` gives the file of
 // the canvas, JSON Canvas 1.0, named with its title, the host of the site
-// and the day of the build (issue 189): no script.
+// and the day of its last change (issue 189, R198): no script.
 
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
@@ -47,11 +47,7 @@ const parents =
               { name: TYPES_NAME, path: TYPES_PATH },
               { name: hub.label, path: hub.pages[0]?.path ?? TYPES_PATH }
           ]
-const fileName = canvasDownloadName(
-    canvas.title,
-    (Astro.site ?? new URL(SITE_ORIGIN)).host,
-    site.buildDate
-)
+const fileName = canvasFileName(canvas, (Astro.site ?? new URL(SITE_ORIGIN)).host)
 ---
 
 <Page

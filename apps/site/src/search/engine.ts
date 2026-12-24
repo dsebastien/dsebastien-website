@@ -29,6 +29,8 @@ export interface FullTextResults {
     readonly total: number
     /** The notes from `from`, at most `count` of them, the best first. */
     hits(from: number, count: number): Promise<readonly FullTextHit[]>
+    /** True when no full text ran: the query holds very frequent words only. */
+    readonly titlesOnly?: boolean
 }
 
 /** A library of full-text search. */
@@ -67,6 +69,31 @@ export interface Search {
 }
 
 const NOTHING: FullTextResults = { total: 0, hits: () => Promise.resolve([]) }
+
+/**
+ * The English function words that a full-text query leaves out (issue 275,
+ * R192): nearly every note holds them, and the chunk of the index of each one
+ * weighs 51 KB or more on the live site, up to 263 KB.
+ */
+const FREQUENT_WORDS: ReadonlySet<string> = new Set(
+    'a an and as be for in is it my of on than that the to were what with you your'.split(' ')
+)
+
+/**
+ * The query that the full text gets: without the very frequent words, or empty
+ * when it holds only those. An exact phrase, between quotes, stays as it is.
+ */
+export function textQuery(query: string): string {
+    if (query.includes('"')) return query
+    return query
+        .split(/\s+/u)
+        .filter((word) => {
+            const bare = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+            return !FREQUENT_WORDS.has(bare.toLowerCase())
+        })
+        .join(' ')
+        .trim()
+}
 
 /** A value that loads at its first use, one time; a failed load is tried again at the next use. */
 function once<T>(load: () => Promise<T>): () => Promise<T> {
@@ -135,7 +162,11 @@ export function createSearch(sources: SearchSources): Search {
             if (query.trim() === '') {
                 return NOTHING
             }
-            return (await engine()).search(query)
+            const words = textQuery(query)
+            if (words === '') {
+                return { ...NOTHING, titlesOnly: true }
+            }
+            return (await engine()).search(words)
         }
     }
 }

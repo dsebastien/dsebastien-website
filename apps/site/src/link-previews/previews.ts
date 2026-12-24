@@ -21,6 +21,8 @@ import { videoOf } from './video.ts'
 // never fails the build; it is tried again after `LINK_PREVIEW_RETRY_DAYS`,
 // as is a page that gave no image.
 // A build that only reads the cache (no `fetch`) makes no request at all.
+// The cache forgets no address. The places that deploy share the part of it
+// that the live release uses (`apps/site/worker/shared-previews.ts`, R197).
 //
 // The rules of a fetch: `http` and `https` only, at most five redirects, a
 // time limit, a size limit, a neutral user agent and no cookies. The build
@@ -74,10 +76,13 @@ export const LINK_PREVIEW_FETCHES = 200
 const CARD_IMAGE = { width: 320, height: 168 } as const
 /** The size of the still image of a video card: 16 by 9. */
 const VIDEO_IMAGE = { width: 480, height: 270 } as const
+/** The sizes that the image of a preview can have. */
+export const PREVIEW_SIZES = [CARD_IMAGE, VIDEO_IMAGE] as const
 
 const INDEX = 'previews.json'
 const IMAGES = 'images'
-const GENERATION = 1
+/** The generation of the entries: an entry of another one is not read. */
+export const PREVIEW_GENERATION = 1
 const TIMEOUT = 10_000
 const MAX_REDIRECTS = 5
 const MAX_HTML = 1_000_000
@@ -99,7 +104,7 @@ const DAY = 86_400_000
 const IMAGE_NAME = /^[0-9a-f]{64}\.webp$/u
 
 /** What the cache knows of one address. */
-interface Entry {
+export interface Entry {
     readonly fetchedAt: string
     readonly failed?: true
     readonly image?: { readonly file: string; readonly width: number; readonly height: number }
@@ -145,7 +150,7 @@ function isNumber(value: unknown): value is number {
 }
 
 /** One entry of the file, checked; `undefined` when it is not one. */
-function entryFrom(value: unknown): Entry | undefined {
+export function entryFrom(value: unknown): Entry | undefined {
     if (typeof value !== 'object' || value === null) return undefined
     const record = value as Record<string, unknown>
     const { fetchedAt, failed, image, title } = record
@@ -167,7 +172,10 @@ function entryFrom(value: unknown): Entry | undefined {
 }
 
 /** The entries of the cache. A file that cannot be read is an empty cache. */
-async function readIndex(cache: string, warn: (line: string) => void): Promise<Map<string, Entry>> {
+export async function readIndex(
+    cache: string,
+    warn: (line: string) => void
+): Promise<Map<string, Entry>> {
     let text: string
     try {
         text = await readFile(join(cache, INDEX), 'utf8')
@@ -177,7 +185,7 @@ async function readIndex(cache: string, warn: (line: string) => void): Promise<M
     try {
         const parsed: unknown = JSON.parse(text)
         const { generation, entries } = (parsed ?? {}) as Record<string, unknown>
-        if (generation !== GENERATION || typeof entries !== 'object' || entries === null) {
+        if (generation !== PREVIEW_GENERATION || typeof entries !== 'object' || entries === null) {
             throw new Error('not a cache of this generation')
         }
         const read = new Map<string, Entry>()
@@ -192,9 +200,13 @@ async function readIndex(cache: string, warn: (line: string) => void): Promise<M
     }
 }
 
-async function writeIndex(cache: string, entries: ReadonlyMap<string, Entry>): Promise<void> {
+/** Writes the index of the cache, whole or not at all. */
+export async function writeIndex(
+    cache: string,
+    entries: ReadonlyMap<string, Entry>
+): Promise<void> {
     const sorted = [...entries].sort(([one], [two]) => (one < two ? -1 : one > two ? 1 : 0))
-    const text = `${JSON.stringify({ generation: GENERATION, entries: Object.fromEntries(sorted) }, null, 4)}\n`
+    const text = `${JSON.stringify({ generation: PREVIEW_GENERATION, entries: Object.fromEntries(sorted) }, null, 4)}\n`
     const file = join(cache, INDEX)
     await writeFile(`${file}.tmp`, text)
     await rename(`${file}.tmp`, file)

@@ -66,8 +66,10 @@ export const ANALYTICS_SCRIPT_BROTLI = 1_100
  * The budget of the first search of a reader (R57, PERF-21): what the title
  * index and the full-text index load for one query, with Brotli where the
  * host compresses a file. A page loads nothing of the search before it.
+ * 350 KB until R189: Pagefind alone loads about 228 KB before any word at
+ * the live size (its metadata, engine and script).
  */
-export const FIRST_SEARCH_BROTLI = 350_000
+export const FIRST_SEARCH_BROTLI = 450_000
 
 /**
  * The size of the search data of the live site (issue 275), counted from its
@@ -85,6 +87,118 @@ export const LIVE_SEARCH_SIZE = {
     /** The parts of the title index (the keys of its keys file). */
     titleKeys: 1_811
 } as const
+
+/**
+ * The profile of a built full-text index (issue 275, `bun scripts/search-profile.ts`):
+ * what the bytes of a first search depend on. Numbers only. The shares of the
+ * quantiles are `PROFILE_SHARES` of `scripts/corpus.ts`.
+ */
+export interface SearchProfile {
+    /** The pages of the index. */
+    readonly pages: number
+    /** The words of the index, after the stemming of Pagefind. */
+    readonly words: number
+    /** The words of a page, at each share. */
+    readonly wordsPerPage: readonly number[]
+    /** The anchors (the headings with an id) of a page, at each share. */
+    readonly anchorsPerPage: readonly number[]
+    /**
+     * The most frequent words: their pages, their occurrences in a page that
+     * has them, and 1 for a word of 4 letters or more.
+     */
+    readonly frequentWords: readonly (readonly [pages: number, occurrences: number, long: number])[]
+    /** The pages of the word of some ranks after them, up to the last word. */
+    readonly wordSpread: readonly (readonly [rank: number, pages: number])[]
+    /** The bytes of the metadata of Pagefind, which each search loads. */
+    readonly metaBytes: number
+    /** The chunks of the index, and their bytes. */
+    readonly chunks: number
+    readonly chunkBytes: number
+    /** The bytes of the chunk of each of the 12 most frequent words of 4 letters or more. */
+    readonly frequentChunkBytes: readonly number[]
+    /** The bytes of a fragment (the result of one page), at each share. */
+    readonly fragmentBytes: readonly number[]
+}
+
+/**
+ * The profile of the full-text index of the live site (issue 275), from its
+ * built files (site 79a3373e, content of 2026-12-20). The invented notes of
+ * `bun run budgets:search` copy its words per page and the spread of its
+ * words; the other numbers are there to compare. To update it, run
+ * `bun scripts/search-profile.ts <the -/search folder of a build of the live
+ * content>` and paste its output here.
+ */
+export const LIVE_SEARCH_PROFILE: SearchProfile = {
+    pages: 21_721,
+    words: 319_543,
+    wordsPerPage: [2, 32, 40, 74, 168, 555, 3_376, 56_580],
+    anchorsPerPage: [0, 0, 2, 6, 6, 8, 22, 250],
+    frequentWords: [
+        [16_948, 3.7, 1],
+        [16_208, 1.2, 1],
+        [15_867, 1.2, 1],
+        [15_853, 8, 0],
+        [15_484, 3.3, 1],
+        [14_140, 2.8, 0],
+        [13_961, 18.2, 0],
+        [13_253, 1, 0],
+        [12_730, 2.2, 0],
+        [12_447, 0.4, 0],
+        [12_266, 1, 1],
+        [12_141, 1.1, 1],
+        [12_064, 1.1, 1],
+        [11_880, 1.2, 0],
+        [11_736, 1.2, 0],
+        [11_656, 1.4, 1],
+        [11_510, 2.1, 0],
+        [11_462, 1.1, 1],
+        [11_320, 1, 0],
+        [11_307, 1, 0],
+        [11_275, 0.8, 1],
+        [10_964, 8, 0],
+        [10_957, 12.9, 0],
+        [10_468, 1, 1],
+        [10_130, 1, 0],
+        [9_839, 12, 0],
+        [9_623, 1.2, 1],
+        [9_154, 7.1, 0],
+        [9_076, 1.1, 0],
+        [8_671, 1, 0],
+        [8_563, 7.8, 0],
+        [8_171, 7.1, 0],
+        [8_126, 1.8, 0],
+        [7_748, 10.6, 0],
+        [6_947, 5.5, 1],
+        [6_568, 1.2, 1],
+        [6_442, 6.1, 0],
+        [6_425, 1.4, 1],
+        [6_349, 11.4, 0],
+        [6_347, 1.3, 1]
+    ],
+    wordSpread: [
+        [50, 5_459],
+        [100, 3_275],
+        [200, 2_046],
+        [500, 1_113],
+        [1_000, 606],
+        [2_000, 231],
+        [5_000, 59],
+        [10_000, 20],
+        [20_000, 7],
+        [50_000, 2],
+        [100_000, 1],
+        [200_000, 1],
+        [319_543, 0]
+    ],
+    metaBytes: 152_181,
+    chunks: 546,
+    chunkBytes: 21_247_311,
+    frequentChunkBytes: [
+        94_286, 37_648, 38_573, 91_673, 25_300, 31_691, 20_728, 53_115, 39_309, 36_400, 35_609,
+        17_772
+    ],
+    fragmentBytes: [152, 308, 495, 644, 1_014, 2_078, 8_962, 91_038]
+}
 
 /** The size of the search data that `inventedSearchData()` makes. */
 export interface SearchDataSize {
@@ -233,7 +347,9 @@ export const FIRST_FOLDERS_BROTLI = 30_000
  * on a letter of 450 invented tags (`page-budgets.spec.ts`), about the
  * busiest letter of the 2,940 tags of the real site; it stays within the HTML
  * budget of a page (decision 2). The hub of the canvases has the budgets of a
- * type hub: the ones of a page.
+ * type hub: the ones of a page. The one of the recent lists is 100 bytes
+ * higher since R193: its compressed size moves with the hashes of its script
+ * names.
  */
 export const LIST_PARENT_BUDGET = {
     /** `/-/types`: every note type with its count, and the footer (issue 201, R149); 4,920 bytes measured. */
@@ -241,7 +357,7 @@ export const LIST_PARENT_BUDGET = {
     /** A page of the tag index: the bar of the letters and the tags of one letter, and the footer (issue 201, R149); 8,252 bytes for the letter S of the tag sample. */
     tagsHtmlBrotli: 8_600,
     /** `/-/recent`: the 10 newest notes of each recent list, and the footer (issue 201, R149); 5,039 bytes measured. */
-    recentHtmlBrotli: 5_300
+    recentHtmlBrotli: 5_400
 } as const
 
 /**
@@ -315,10 +431,12 @@ export interface TimeBudget {
 export const TIME_BUDGET = {
     mobile: { lcp: 1_200, tbt: 100, cls: 0.02 },
     /**
-     * A media note: its cover is the largest paint. 2.0 s (R57), with the
-     * variants of the cover in WebP (PERF-25, issue 87, R92; 2.2 s before, R58).
+     * A media note: its cover is the largest paint. 2.2 s (R190): with the
+     * variants of the cover in WebP (PERF-25, R92) its LCP takes only two
+     * values, about 1.95 s or 2.10 s, by chance of the simulation, so 2.0 s
+     * failed one run in two with no change of the site.
      */
-    mobileMedia: { lcp: 2_000, tbt: 100, cls: 0.02 },
+    mobileMedia: { lcp: 2_200, tbt: 100, cls: 0.02 },
     /**
      * A note with music blocks: the drawing of a chord chart in the library
      * blocks the main thread for 38 to 121 ms from one run to the next. 150 ms

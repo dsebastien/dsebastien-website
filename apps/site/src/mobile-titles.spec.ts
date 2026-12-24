@@ -31,6 +31,19 @@ import {
 // (issue 185). The phones and the site: `mobile-phones.ts`.
 usePhoneSite()
 
+/**
+ * Asks for the full text in the palette (issue 275) and waits for it: it draws
+ * every row again.
+ */
+async function askForText(page: Page): Promise<void> {
+    await page.getByRole('option', { name: 'Search in the text of the notes' }).tap()
+    await page
+        .locator('.palette-status')
+        .filter({ hasText: 'with these words in the text' })
+        .waitFor()
+    await page.locator('.palette-list[aria-busy="false"]').waitFor()
+}
+
 describe('the mobile rules (issue 91)', () => {
     test('the site builds and Chrome starts', () => {
         const { exitCode, browser } = phoneSite()
@@ -122,9 +135,7 @@ describe('the mobile rules (issue 91)', () => {
                     const field = page.getByRole('dialog').getByRole('combobox')
                     await field.waitFor()
                     await field.fill('gar')
-                    // The full text answers after the titles and draws every row again.
-                    await page.locator('.palette-list[aria-busy="false"]').waitFor()
-                    await page.getByRole('dialog').getByRole('option').first().waitFor()
+                    await askForText(page)
                 }
             },
             // Issue 173: a canvas in the results of the search page and of the
@@ -147,8 +158,7 @@ describe('the mobile rules (issue 91)', () => {
                     const field = page.getByRole('dialog').getByRole('combobox')
                     await field.waitFor()
                     await field.fill('garden board')
-                    await page.locator('.palette-list[aria-busy="false"]').waitFor()
-                    await page.getByRole('dialog').getByRole('option').first().waitFor()
+                    await askForText(page)
                     await markCanvasRows(page, '.palette-option')
                 }
             }

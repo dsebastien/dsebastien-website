@@ -1,5 +1,6 @@
 import { graphPathOf } from '../graph/graph-format.ts'
 import { foldedWords } from '../search/folded-words.ts'
+import type { TitleRow } from '../search/titles.ts'
 
 // The form of the files of the folder tree (issue 205, NAV-15, PERF-26; split
 // in issue 211) and what the page reads from them. The page imports this
@@ -65,6 +66,12 @@ export interface FolderNode {
     /** Its number, which names the file of its notes. */
     readonly file: number
     readonly folders: readonly FolderNode[]
+    /**
+     * The notes of this folder that a filter found by their titles (issue
+     * 293), in the order of the tree. Only a folder of a filter, above a
+     * match, has them.
+     */
+    readonly found?: readonly TreeNote[]
 }
 
 /** A note of the tree as a link shows it. */
@@ -167,25 +174,211 @@ function matches(wanted: readonly string[], words: readonly string[]): boolean {
     return wanted.every((one) => words.some((word) => word.includes(one)))
 }
 
+/** The order of the notes of a folder, as the build sorts them (`folder-tree.ts`). */
+const READER_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+
+// The title index of the search, as the filter reads it (issue 293): the
+// same files as the palette, at the same URLs, so the browser keeps one copy.
+// The palette reads them with `site-sources.ts` and `titles.ts`; the drawer
+// imports neither, since a module that both load would leave the bundle of
+// the palette for a chunk of its own, and its loader has no bytes left
+// (R93). These few functions mirror theirs, and `folder-tree.spec.ts` checks
+// that both give the same answers.
+
+/** The fewest letters of a key of the title index (`SHORTEST_KEY` of `titles.ts`). */
+const TITLE_WORD_LETTERS = 2
+/** The most letters of a key of the title index (`LONGEST_KEY` of `titles.ts`). */
+const TITLE_KEY_LETTERS = 8
+
+/** The keys file of the title index: the key of each part, complete or split, and its hash. */
+export interface TitleKeys {
+    readonly keys: Readonly<Record<string, boolean>>
+    readonly parts: Readonly<Record<string, string>>
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The keys file of the title index, checked; throws on another form. */
+export function titleKeysFrom(value: unknown): TitleKeys {
+    const keys = isRecord(value) ? value['keys'] : undefined
+    const parts = isRecord(value) ? value['parts'] : undefined
+    if (!isRecord(keys) || !isRecord(parts)) throw new Error('the title index has no keys')
+    const hashes: Record<string, string> = {}
+    for (const [key, hash] of Object.entries(parts)) {
+        if (typeof hash === 'string') hashes[key] = hash
+    }
+    return {
+        keys: Object.fromEntries(Object.entries(keys).map(([key, one]) => [key, one === true])),
+        parts: hashes
+    }
+}
+
+/** The rows of a part of the title index, as `site-sources.ts` keeps them; throws when it is not a list. */
+export function titleRowsFrom(value: unknown): TitleRow[] {
+    if (!Array.isArray(value)) throw new Error('a part of the title index is not a list')
+    return value.filter(
+        (row): row is TitleRow =>
+            Array.isArray(row) &&
+            (row.length === 3 || row.length === 4) &&
+            row.every((cell) => typeof cell === 'string')
+    )
+}
+
+/** The file name of a part, without `.json` (`partFileName()` of `titles.ts`). */
+export function titlePartFile(key: string, hash: string): string {
+    const hex = [...new TextEncoder().encode(key)]
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join('')
+    return `${hex}.${hash}`
+}
+
+/** The part of the title index that answers a query (`partOf()` of `titles.ts`). */
+export function titlePartOf(
+    query: string,
+    keys: Readonly<Record<string, boolean>>
+): { key: string; complete: boolean } | undefined {
+    const found: { key: string; complete: boolean }[] = []
+    for (const word of foldedWords(query)) {
+        const letters = Array.from(word)
+        if (letters.length < TITLE_WORD_LETTERS) continue
+        let size = TITLE_WORD_LETTERS
+        let key = letters.slice(0, size).join('')
+        if (!Object.hasOwn(keys, key)) return undefined
+        while (keys[key] === false && letters.length > size && size < TITLE_KEY_LETTERS) {
+            size += 1
+            key = letters.slice(0, size).join('')
+            if (!Object.hasOwn(keys, key)) return undefined
+        }
+        found.push({ key, complete: keys[key] === true })
+    }
+    found.sort(
+        (one, two) =>
+            (one.complete ? 0 : 1) - (two.complete ? 0 : 1) ||
+            Array.from(two.key).length - Array.from(one.key).length
+    )
+    return found[0]
+}
+
+/** The folded words of the names of the folders under a node, at any depth. */
+const nameWords = new WeakMap<FolderNode, ReadonlySet<string>>()
+
+function folderWordsOf(root: FolderNode): ReadonlySet<string> {
+    let words = nameWords.get(root)
+    if (words === undefined) {
+        const all = new Set<string>()
+        const walk = (node: FolderNode): void => {
+            for (const inside of node.folders) {
+                for (const word of foldedWords(inside.name)) all.add(word)
+                walk(inside)
+            }
+        }
+        walk(root)
+        words = all
+        nameWords.set(root, words)
+    }
+    return words
+}
+
+/**
+ * The words of a query that choose the part of the title index that the
+ * filter reads (issue 293): its words of two letters or more that no name of
+ * a folder holds, as the title of a match must hold them, else all its words
+ * of two letters or more. `undefined` when it has none: the filter then reads
+ * no title.
+ */
+export function titleQueryOf(root: FolderNode, query: string): string | undefined {
+    const words = foldedWords(query).filter((word) => Array.from(word).length >= TITLE_WORD_LETTERS)
+    if (words.length === 0) return undefined
+    const names = [...folderWordsOf(root)]
+    const inNoName = words.filter((word) => !names.some((name) => name.includes(word)))
+    return (inNoName.length > 0 ? inNoName : words).join(' ')
+}
+
+/** The vault folder of a canonical path, by its segments (`graphPathOf`); `undefined` when it is not one. */
+function folderOfPath(path: string): string[] | undefined {
+    const segments = path.split('/').slice(1, -1)
+    try {
+        return segments.map((segment) => decodeURIComponent(segment.replaceAll('+', ' ')))
+    } catch {
+        return undefined
+    }
+}
+
+/**
+ * The notes of the rows of the title index that match the words: each in its
+ * folder of the tree, by the path of its folder. A row of an alias, of a
+ * canvas (its page ends in `.canvas`, and a canvas is not in the tree) or of
+ * a folder that the tree does not have is left out.
+ */
+function foundNotes(
+    root: FolderNode,
+    wanted: readonly string[],
+    rows: readonly TitleRow[]
+): Map<FolderNode, TreeNote[]> {
+    const found = new Map<FolderNode, TreeNote[]>()
+    const seen = new Set<string>()
+    for (const row of rows) {
+        if (row.length !== 3) continue
+        const [title, path] = row
+        if (seen.has(path) || path.endsWith('.canvas')) continue
+        const names = folderOfPath(path)
+        if (names === undefined) continue
+        let node: FolderNode | undefined = root
+        const words: string[] = []
+        for (const name of names) {
+            node = node.folders.find((inside) => inside.name === name)
+            if (node === undefined) break
+            words.push(...foldedWords(name))
+        }
+        if (node === undefined) continue
+        const titleWords = foldedWords(title)
+        // One word at least is in the title: the note is found by its title.
+        if (!wanted.some((one) => titleWords.some((word) => word.includes(one)))) continue
+        if (!matches(wanted, [...words, ...titleWords])) continue
+        seen.add(path)
+        const list = found.get(node) ?? []
+        list.push({ title, path })
+        found.set(node, list)
+    }
+    for (const list of found.values()) {
+        // A stable sort: two notes of one title keep the order of the rows of the build.
+        list.sort((one, two) => READER_ORDER.compare(one.title, two.title))
+    }
+    return found
+}
+
 /**
  * The tree with only the folders whose names hold every word of the query
- * (no letter case, no accents), each whole, and the folders above them,
- * which show the way to them with none of their own notes. The filter reads
- * no title of a note: the notes load only when a folder opens. The count of
- * a folder above a match is the count of the matches under it. `undefined`
- * when nothing matches; the tree itself for a query with no word.
+ * (no letter case, no accents), each whole, the notes that the rows of the
+ * title index find (issue 293), and the folders above them, which show the
+ * way to them with none of their own notes but the notes found in them. A
+ * note matches when each word is in its title or in the name of a folder of
+ * its path, and one word at least in its title; a note of a folder that
+ * matches is in that folder. The notes of a folder load only when it opens:
+ * without rows the filter finds no note. The count of a folder above a match
+ * is the count of the matches under it. `undefined` when nothing matches; the
+ * tree itself for a query with no word.
  */
-export function filteredTree(root: FolderNode, query: string): FolderNode | undefined {
+export function filteredTree(
+    root: FolderNode,
+    query: string,
+    rows: readonly TitleRow[] = []
+): FolderNode | undefined {
     const wanted = foldedWords(query)
     if (wanted.length === 0) return root
+    const found = foundNotes(root, wanted, rows)
     const keep = (node: FolderNode, top: boolean): FolderNode | undefined => {
         if (!top && matches(wanted, foldedWords(node.name))) return node
         const folders = node.folders.flatMap((inside) => {
             const kept = keep(inside, false)
             return kept === undefined ? [] : [kept]
         })
-        const count = folders.reduce((sum, inside) => sum + inside.count, 0)
-        return count === 0 ? undefined : { ...node, count, own: 0, folders }
+        const notes = found.get(node) ?? []
+        const count = folders.reduce((sum, inside) => sum + inside.count, notes.length)
+        if (count === 0) return undefined
+        return { ...node, count, own: 0, folders, ...(notes.length > 0 ? { found: notes } : {}) }
     }
     return keep(root, true)
 }

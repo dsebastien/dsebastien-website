@@ -934,14 +934,14 @@ describe('the times of a note page in Lighthouse (R57)', () => {
     })
 
     test('the budget of a media note and of the desktop', () => {
-        // 2.0 s again with the variants of the cover (issue 87, R92; 2.2 s in R58).
-        expect(TIME_BUDGET.mobileMedia.lcp).toBe(2_000)
+        // 2.2 s (R190): the LCP of this page takes about 1.95 s or 2.10 s by chance.
+        expect(TIME_BUDGET.mobileMedia.lcp).toBe(2_200)
         expect(TIME_BUDGET.desktop).toEqual({ lcp: 800, tbt: 50, cls: 0.02 })
         expect(
-            judgeTimes(TIME_BUDGET.mobileMedia, [run(1_990), run(2_100), run(1_950)]).verdict
+            judgeTimes(TIME_BUDGET.mobileMedia, [run(2_103), run(2_150), run(1_954)]).verdict
         ).toBe('pass')
         expect(
-            judgeTimes(TIME_BUDGET.mobileMedia, [run(2_050), run(2_100), run(1_950)]).verdict
+            judgeTimes(TIME_BUDGET.mobileMedia, [run(2_250), run(2_300), run(1_950)]).verdict
         ).toBe('again')
     })
 })

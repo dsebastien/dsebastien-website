@@ -42,18 +42,24 @@ const HITS: FullTextHit[] = [
     { path: '/10+Garden/Compost+basics', title: 'Compost basics', excerpt: [] }
 ]
 
+/** The queries that the full text got. */
+let asked: string[]
+/** The full text answers when this settles. */
+let gate: Promise<void>
+
 /** A search that answers at once: titles for queries that start with "co", the full text for "com". */
 const search: Search = {
     titles: (query) => Promise.resolve(TITLES[query.slice(0, 2)] ?? []),
-    fullText: (query) =>
-        Promise.resolve(
-            query.startsWith('com')
-                ? {
-                      total: HITS.length,
-                      hits: (from, count) => Promise.resolve(HITS.slice(from, from + count))
-                  }
-                : { total: 0, hits: () => Promise.resolve([]) }
-        )
+    fullText: async (query) => {
+        asked.push(query)
+        await gate
+        return query.startsWith('com')
+            ? {
+                  total: HITS.length,
+                  hits: (from, count) => Promise.resolve(HITS.slice(from, from + count))
+              }
+            : { total: 0, hits: () => Promise.resolve([]) }
+    }
 }
 
 /** A clock that runs its callbacks when the test says; a cleared callback never runs. */
@@ -106,6 +112,8 @@ beforeEach(() => {
     document = window.document as unknown as Document
     document.body.innerHTML = PAGE
     done = []
+    asked = []
+    gate = Promise.resolve()
     timer = manualTimer()
     palette = createPalette(document, { search, actions, timer })
 })
@@ -148,6 +156,23 @@ function key(init: {
 async function type(text: string): Promise<void> {
     field().value = text
     field().dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event)
+    await settle()
+}
+
+const TEXT_ROW = 'Search in the text of the notes'
+
+/** The row of this title. */
+function option(title: string): HTMLElement | undefined {
+    return [...dialog().querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (row) => row.querySelector('[data-palette-title]')?.textContent === title
+    )
+}
+
+/** The reader activates the row of the full text. */
+async function ask(): Promise<void> {
+    const row = option(TEXT_ROW)
+    if (row === undefined) throw new Error('no row of the full text')
+    row.click()
     await settle()
 }
 
@@ -237,20 +262,33 @@ describe('the opening (SRCH-08)', () => {
 })
 
 describe('the results as the reader types (SRCH-01)', () => {
-    test('the titles answer at each key, then the full text after the pause, without the notes of the titles', async () => {
+    test('the titles answer at each key; the pause loads no full text (issue 275)', async () => {
         palette.open(null, '')
         await type('com')
-        expect(shown()).toEqual([
+        const before = [
             '# Titles',
             'Compost basics',
             'Compost tea',
             '# In the text',
+            TEXT_ROW,
             'All results for “com”'
-        ])
+        ]
+        expect(shown()).toEqual(before)
         expect(active()).toBe('Compost basics')
 
         timer.run()
         await settle()
+        expect(asked).toEqual([])
+        expect(shown()).toEqual(before)
+        expect(status()).toBe('2 titles')
+    })
+
+    test('the row of the text runs the full text, without the notes of the titles, and keeps the palette open', async () => {
+        palette.open(null, '')
+        await type('com')
+        await ask()
+        expect(asked).toEqual(['com'])
+        expect(dialog().open).toBe(true)
         expect(shown()).toEqual([
             '# Titles',
             'Compost basics',
@@ -259,14 +297,100 @@ describe('the results as the reader types (SRCH-01)', () => {
             'Rain barrel',
             'All results for “com”'
         ])
+        // The selection goes to the first result of the text, in the place of the row.
+        expect(active()).toBe('Rain barrel')
         expect(status()).toBe('2 titles, 1 note with these words in the text')
+    })
+
+    test('Enter on the row of the text searches, and says that it does while it loads', async () => {
+        let open = (): void => undefined
+        gate = new Promise((resolve) => {
+            open = resolve
+        })
+        palette.open(null, '')
+        await type('com')
+        key({ key: 'ArrowDown' })
+        key({ key: 'ArrowDown' })
+        expect(active()).toBe(TEXT_ROW)
+        expect(key({ key: 'Enter', ctrlKey: true })).toBe(true)
+        await settle()
+        expect(status()).toBe('Searching the text of the notes…')
+        expect(active()).toBe(TEXT_ROW)
+        open()
+        await settle()
+        expect(active()).toBe('Rain barrel')
+        expect(done).toEqual([])
+    })
+
+    test('with no title, Enter before the pause searches the text, and the pause does it by itself', async () => {
+        palette.open(null, '')
+        await type('rain')
+        expect(active()).toBe(TEXT_ROW)
+        key({ key: 'Enter' })
+        await settle()
+        expect(asked).toEqual(['rain'])
+        expect(done).toEqual([])
+        await type('water')
+        timer.run()
+        await settle()
+        expect(asked).toEqual(['rain', 'water'])
+        expect(option(TEXT_ROW)).toBeUndefined()
+    })
+
+    test('a fast Enter, before the titles answer, does not ask for the text', async () => {
+        for (const fails of [false, true]) {
+            let answer = (): void => undefined
+            const titles = new Promise<TitleMatch[]>((resolve, reject) => {
+                answer = () => {
+                    if (fails) reject(new Error('offline'))
+                    else resolve(TITLES['co'] ?? [])
+                }
+            })
+            document.querySelector('dialog')?.remove()
+            palette = createPalette(document, {
+                search: { ...search, titles: () => titles },
+                actions,
+                timer
+            })
+            palette.open(null, '')
+            await type('com')
+            expect(shown()).not.toContain(TEXT_ROW)
+            key({ key: 'Enter' })
+            await settle()
+            expect(asked).toEqual([])
+            answer()
+            await settle()
+            expect(shown()).toContain(TEXT_ROW)
+        }
+    })
+
+    test('the row of the text stays selected when the text fails, so Enter tries again', async () => {
+        gate = Promise.reject(new Error('offline'))
+        gate.catch(() => undefined)
+        palette.open(null, '')
+        await type('com')
+        await ask()
+        expect(status()).toStartWith('The search could not load.')
+        expect(active()).toBe(TEXT_ROW)
+        gate = Promise.resolve()
+        key({ key: 'Enter' })
+        await settle()
+        expect(active()).toBe('Rain barrel')
+    })
+
+    test('a new query goes back to the titles only', async () => {
+        palette.open(null, '')
+        await type('com')
+        await ask()
+        await type('comp')
+        expect(option('Rain barrel')).toBeUndefined()
+        expect(option(TEXT_ROW)).toBeDefined()
     })
 
     test('a row shows the type, the alias and the excerpt, with the words of the query marked', async () => {
         palette.open(null, '')
         await type('com')
-        timer.run()
-        await settle()
+        await ask()
         const rows = [...dialog().querySelectorAll('[role="option"]')]
         expect(rows[0]?.querySelector('.badge')?.textContent).toBe('Permanent note')
         expect(rows[0]?.querySelector<HTMLElement>('.badge')?.dataset['typeFamily']).toBe(
@@ -319,8 +443,10 @@ describe('the keys and the mouse in the palette (SRCH-06)', () => {
     test('the arrows move the selection and wrap; the field keeps the focus', async () => {
         palette.open(null, '')
         await type('com')
-        timer.run()
-        await settle()
+        await ask()
+        // The activation selected a row: the arrows go on from it.
+        await type('compost')
+        await type('com')
         expect(active()).toBe('Compost basics')
         expect(key({ key: 'ArrowDown' })).toBe(true)
         expect(active()).toBe('Compost tea')
@@ -337,11 +463,16 @@ describe('the keys and the mouse in the palette (SRCH-06)', () => {
     })
 
     test('the selection stays on its row when the full text arrives', async () => {
+        let open = (): void => undefined
+        gate = new Promise((resolve) => {
+            open = resolve
+        })
         palette.open(null, '')
         await type('com')
-        key({ key: 'ArrowDown' })
+        await ask()
+        key({ key: 'ArrowUp' })
         expect(active()).toBe('Compost tea')
-        timer.run()
+        open()
         await settle()
         expect(active()).toBe('Compost tea')
     })
@@ -454,9 +585,20 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
         ;(under === pressed ? pressed : list()).click()
     }
 
-    /** The full text answers after the pause. */
+    let open: () => void
+
+    /** A query whose full text the reader asked for, and that did not answer yet. */
+    async function asking(): Promise<void> {
+        gate = new Promise((resolve) => {
+            open = resolve
+        })
+        await type('com')
+        await ask()
+    }
+
+    /** The full text answers. */
     async function fullText(): Promise<void> {
-        timer.run()
+        open()
         await settle()
     }
 
@@ -465,6 +607,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
         'Compost basics',
         'Compost tea',
         '# In the text',
+        TEXT_ROW,
         'All results for “com”'
     ]
     const AFTER = [
@@ -478,7 +621,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('a click whose press came before the full text opens the row, which stays still', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         const row = press(1)
         await fullText()
         expect(row.isConnected).toBe(true)
@@ -497,7 +640,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('a tap: the release of the finger draws nothing before the click, which opens the row', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         const row = press(0, 'touch')
         await fullText()
         release(row, 0, 'touch')
@@ -543,7 +686,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
         }
         for (const [name, end] of Object.entries(ends)) {
             await type('')
-            await type('com')
+            await asking()
             press(1)
             await fullText()
             expect(shown(), name).toEqual(BEFORE)
@@ -555,7 +698,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('a second press soon after a tap with no click holds again: the wait of the first one ends nothing', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         press(1, 'touch')
         pointer(list(), 'pointerup', 'touch', 0)
         const row = press(1, 'touch')
@@ -569,7 +712,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('a moving finger and a move of the mouse with its button held keep the hold', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         press(1, 'touch')
         await fullText()
         pointer(options()[0] ?? list(), 'pointermove', 'touch', 1)
@@ -579,7 +722,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('the busy state and the count wait with the list, as the live region speaks them', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         const busy = (): string | null => list().getAttribute('aria-busy')
         const before = status()
         expect(busy()).toBe('true')
@@ -617,24 +760,25 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('the keys work during a press: the arrows move on the shown rows, and a key of the field draws at once', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         press(1)
         await fullText()
-        key({ key: 'ArrowDown' })
+        // The reader activated the row of the text: the selection is on it.
+        key({ key: 'ArrowUp' })
         expect(active()).toBe('Compost tea')
         // The next row of the rows that the reader sees, not of the waiting answer.
         key({ key: 'ArrowDown' })
-        expect(active()).toBe('All results for “com”')
+        expect(active()).toBe(TEXT_ROW)
         await type('h')
         expect(shown()).toEqual(['# Commands', 'Go to the home page'])
-        await type('com')
+        await asking()
         await fullText()
         expect(shown()).toEqual(AFTER)
     })
 
     test('a press that the closing ends holds nothing at the next opening', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         press(1)
         palette.close()
         palette.open(null, 'com')
@@ -645,7 +789,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
 
     test('a press of another button or off the rows holds nothing', async () => {
         palette.open(null, '')
-        await type('com')
+        await asking()
         options()[1]?.dispatchEvent(
             new window.PointerEvent('pointerdown', {
                 bubbles: true,
@@ -658,7 +802,7 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
         await fullText()
         expect(shown()).toEqual(AFTER)
         await type('')
-        await type('com')
+        await asking()
         pointer(list(), 'pointerdown', 'mouse', 1)
         await fullText()
         expect(shown()).toEqual(AFTER)

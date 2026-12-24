@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import * as pagefind from 'pagefind'
 import { generateCorpus } from './corpus.ts'
+import { searchProfileOf } from './search-profile.ts'
 import { sourceOf } from '../apps/plugin/src/publishing/clean.ts'
 import { aliasesOf } from '../apps/plugin/src/publishing/frontmatter.ts'
 import {
@@ -12,11 +13,15 @@ import {
     FIRST_SEARCH_BROTLI,
     firstSearchFailure,
     inventedSearchData,
-    LIVE_SEARCH_SIZE
+    LIVE_SEARCH_PROFILE,
+    LIVE_SEARCH_SIZE,
+    type SearchProfile
 } from '../apps/site/src/budgets.ts'
 import { createSearch } from '../apps/site/src/search/engine.ts'
+import { capFragments } from '../apps/site/src/search/fragment-cap.ts'
+import { indexedHtml } from '../apps/site/src/search/index-text.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
-import { createSession, type SearchView } from '../apps/site/src/search/session.ts'
+import { createSession, SHORTEST_QUERY, type SearchView } from '../apps/site/src/search/session.ts'
 import { noindexFileOf, titleFilesOf } from '../apps/site/src/search/title-files.ts'
 import {
     foldedWords,
@@ -39,17 +44,25 @@ interface TitleKeys {
 // search page (`createSearch`, `createSession`) over the files of the indexes
 // and counts what it reads. One search (the budget, as the author decided in
 // R63): the reader types the query, the titles answer at each key, and the
-// full text answers the query. A typing session (reported, not a gate): the
-// reader stops after each letter, so each prefix runs the full text too.
-// Each measure runs in a process of its own, as a reader who searches for
+// reader asks for the full text of the query (issue 275). A search that ends
+// on a title (reported, not a gate): the titles only, for words of titles. A
+// typing session (reported, not a gate): the reader asks for the text of each
+// prefix. Each measure runs in a process of its own, as a reader who searches for
 // the first time.
 //
 //   bun run budgets:search [--vault <folder>]
 //
 // Without a vault, the data is invented and of the size of the live site
-// (issue 275, `LIVE_SEARCH_SIZE`): its notes for the full text, titles of
-// invented words with about its parts, and its noindex list, which the
-// random note reads from a file of its own that no search loads. With a vault
+// (issue 275, `LIVE_SEARCH_SIZE`): its notes for the full text, whose text
+// copies the profile of its full-text index (`LIVE_SEARCH_PROFILE`: the words
+// and the headings of a page, the spread of the words, see
+// `search-profile.ts`), titles of invented words with about its parts, and
+// its noindex list, which the random note reads from a file of its own that
+// no search loads. The full text indexes each note as the part of a note page
+// that the build marks (`pageOf()`), then cuts the long fragments as the
+// build does (`capFragments()`, R189), and the output gives the profile of
+// what it indexed next to the live one, the share of cut fragments and the
+// time of the cut. With a vault
 // (the export of the published notes of the author, `.cache/published/vault`)
 // the titles are the ones of its notes. The script prints numbers only, never
 // a word or a name of a note, so its numbers can stay out of this repository.
@@ -76,16 +89,25 @@ function signal(): { done: Promise<void>; fire(): void } {
 }
 
 /**
- * The bytes that the search page loads for a query, in a process of its own:
- * the reader types it letter by letter, and the full text answers the query
- * alone, or each prefix of it when the reader stops after each letter.
+ * The searches of the measure: the reader asks for the text of the query
+ * (`one`, the budget), or of each prefix of it (`typing`), or ends on a title
+ * and loads no full text (`title`).
  */
-async function measureQuery(folder: string, query: string, typing: boolean): Promise<number> {
+type Kind = 'one' | 'typing' | 'title'
+
+/**
+ * The bytes that the search page loads for a query, in a process of its own:
+ * the reader types it letter by letter.
+ */
+async function measureQuery(folder: string, query: string, kind: Kind): Promise<number> {
     let bytes = 0
     const fetchFile = globalThis.fetch
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const answer = await fetchFile(input, init)
-        bytes += wireSize(new Uint8Array(await answer.clone().arrayBuffer()))
+        // The size first, then the sum: Pagefind loads files at the same time, and
+        // `bytes += await …` would add to the sum of before the wait and lose the others.
+        const size = wireSize(new Uint8Array(await answer.clone().arrayBuffer()))
+        bytes += size
         return answer
     }) as typeof fetch
     const read = async (file: string): Promise<unknown> => {
@@ -114,38 +136,32 @@ async function measureQuery(folder: string, query: string, typing: boolean): Pro
         }
     })
     let titles = signal()
-    let said = signal()
+    let answered = signal()
     let message = ''
+    let found = 0
     const view: SearchView = {
-        showTitles: () => {
+        showTitles: (matches) => {
+            found = matches.length
             titles.fire()
         },
         showText: () => undefined,
         clearText: () => undefined,
-        textPending: () => undefined,
+        offerText: () => undefined,
+        textPending: (pending) => {
+            if (!pending) answered.fire()
+        },
         say: (text) => {
             message = text
-            said.fire()
         },
         setQuery: () => undefined
     }
-    let waiting: (() => void) | undefined
-    const session = createSession(search, view, {
-        set: (callback) => {
-            waiting = callback
-            return 1
-        },
-        clear: () => {
-            waiting = undefined
-        }
-    })
-    /** Runs the full text that waits for its pause, and waits for its answer. */
+    // The pause never ends here: the reader of the measure asks for the text.
+    const session = createSession(search, view, { set: () => 1, clear: () => undefined })
+    /** Asks for the full text of the typed query, and waits for its answer. */
     const answer = async (): Promise<void> => {
-        said = signal()
-        const run = waiting
-        waiting = undefined
-        run?.()
-        await said.done
+        answered = signal()
+        session.searchText()
+        await answered.done
         if (message.startsWith('The search could not load')) {
             throw new Error('the search failed')
         }
@@ -153,12 +169,19 @@ async function measureQuery(folder: string, query: string, typing: boolean): Pro
     const letters = Array.from(query)
     for (let size = 1; size <= letters.length; size += 1) {
         const typed = letters.slice(0, size).join('')
+        // A space more is the same query: the session asks for nothing.
+        if (typed.trim() !== typed) {
+            session.type(typed)
+            continue
+        }
         titles = signal()
         session.type(typed)
+        // One letter is no query: the titles of the session answer from two on.
         await titles.done
-        if (typing && waiting !== undefined) await answer()
+        if (kind === 'typing' && size >= SHORTEST_QUERY) await answer()
     }
-    if (!typing) await answer()
+    if (kind === 'one') await answer()
+    if (kind === 'title' && found === 0) throw new Error('a query of the titles matched none')
     return bytes
 }
 
@@ -171,7 +194,12 @@ interface MeasuredNote {
 /** The notes of a vault folder, or the invented notes of the size of the live site. */
 async function* measuredNotes(vault: string | undefined): AsyncGenerator<MeasuredNote> {
     if (vault === undefined) {
-        for (const file of generateCorpus({ seed: 1, notes: LIVE_SEARCH_SIZE.entries })) {
+        const corpus = generateCorpus({
+            seed: 1,
+            notes: LIVE_SEARCH_SIZE.entries,
+            text: LIVE_SEARCH_PROFILE
+        })
+        for (const file of corpus) {
             if (file.path.endsWith('.md')) {
                 yield { path: file.path, source: new TextDecoder().decode(file.bytes) }
             }
@@ -196,6 +224,55 @@ function bodyOf(source: string): string {
     return source.startsWith('---\n') ? source.slice(source.indexOf('\n---', 4) + 4) : source
 }
 
+function escaped(text: string): string {
+    return text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+}
+
+/**
+ * The part of a note page that the full-text index reads, as the build marks
+ * it: the title, the label of the type, then the text, where a heading has an
+ * id (an anchor of the fragment) and an embed is an image (the image of the
+ * fragment). The Markdown of a line stays as it is.
+ */
+function pageOf(title: string, body: string): string {
+    const parts = [`<h1>${escaped(title)}</h1>`, '<p data-pagefind-meta="type">Permanent note</p>']
+    for (const line of body.split('\n')) {
+        const heading = /^(#{1,6})\s+(.+)$/u.exec(line)
+        const embed = /^!\[\[([^|\]]+)/u.exec(line)
+        if (heading !== null) {
+            const level = Math.max(2, heading[1]?.length ?? 2)
+            const text = heading[2] ?? ''
+            const id = text.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, '-')
+            parts.push(
+                `<h${String(level)} id="${escaped(id)}">${escaped(text)}</h${String(level)}>`
+            )
+        } else if (embed !== null) {
+            parts.push(
+                `<img src="/-/attachments/${escaped(embed[1] ?? '')}" alt="${escaped(title)}">`
+            )
+        } else if (line.trim() !== '') {
+            parts.push(`<p>${escaped(line)}</p>`)
+        }
+    }
+    return `<html lang="en"><body><main data-pagefind-body>${parts.join('')}</main></body></html>`
+}
+
+/** The numbers of a profile that the bytes of a first search follow most. */
+function weightOf(profile: SearchProfile): Record<string, number | readonly number[]> {
+    return {
+        metaBytes: profile.metaBytes,
+        chunks: profile.chunks,
+        frequentChunkBytes: profile.frequentChunkBytes,
+        fragmentBytes: profile.fragmentBytes,
+        wordsPerPage: profile.wordsPerPage,
+        anchorsPerPage: profile.anchorsPerPage
+    }
+}
+
 async function main(): Promise<void> {
     const { values } = parseArgs({
         args: Bun.argv.slice(2),
@@ -203,13 +280,13 @@ async function main(): Promise<void> {
             vault: { type: 'string' },
             folder: { type: 'string' },
             query: { type: 'string' },
-            typing: { type: 'boolean', default: false }
+            kind: { type: 'string', default: 'one' }
         },
         strict: true
     })
     if (values.folder !== undefined && values.query !== undefined) {
         process.stdout.write(
-            `${String(await measureQuery(values.folder, values.query, values.typing))}\n`
+            `${String(await measureQuery(values.folder, values.query, values.kind as Kind))}\n`
         )
         return
     }
@@ -238,16 +315,17 @@ async function main(): Promise<void> {
         for (const word of new Set(foldedWords(body))) {
             if (/^\p{L}{4,}$/u.test(word)) counts.set(word, (counts.get(word) ?? 0) + 1)
         }
-        await index.addCustomRecord({
-            url,
-            content: `${title}. ${body}`,
-            language: 'en',
-            // The type label of a real note page goes into each fragment too.
-            meta: { title, type: 'Permanent note' }
-        })
+        const content = indexedHtml(pageOf(title, body))
+        const added = await index.addHTMLFile({ url, content })
+        if (added.errors.length > 0) throw new Error('Pagefind refused a page')
     }
     await index.writeFiles({ outputPath: join(output, 'pagefind') })
     await pagefind.close()
+    // The cut of the long fragments, as the build does it (R189).
+    const capStart = performance.now()
+    const cap = await capFragments(join(output, 'pagefind'))
+    const capMs = Math.round(performance.now() - capStart)
+    const profile = await searchProfileOf(join(output, 'pagefind'))
 
     // The files of the title index, as the build writes them.
     const titles = titleFilesOf(titleIndexOf(entries))
@@ -266,11 +344,13 @@ async function main(): Promise<void> {
         .sort((one, two) => two[1] - one[1])
         .slice(0, WORDS)
         .map(([word]) => word)
+    // Lever D (R192) drops the frequent words from a query, but a word in the same chunk
+    // as a frequent word still loads it: the heaviest chunks stay the worst case.
     const queries = [
         ...frequent,
         ...frequent.slice(0, WORDS / 2).map((word, index) => `${word} ${frequent[index + 1] ?? ''}`)
     ]
-    const measure = async (query: string, typing: boolean): Promise<number> => {
+    const measure = async (query: string, kind: Kind): Promise<number> => {
         const child = Bun.spawn(
             [
                 'bun',
@@ -279,7 +359,8 @@ async function main(): Promise<void> {
                 output,
                 '--query',
                 query,
-                ...(typing ? ['--typing'] : [])
+                '--kind',
+                kind
             ],
             { stdout: 'pipe', stderr: 'inherit' }
         )
@@ -292,8 +373,15 @@ async function main(): Promise<void> {
     const searches: number[] = []
     const sessions: number[] = []
     for (const query of queries) {
-        searches.push(await measure(query, false))
-        sessions.push(await measure(query, true))
+        searches.push(await measure(query, 'one'))
+        sessions.push(await measure(query, 'typing'))
+    }
+    // The searches that end on a title: the first word of titles spread over the list.
+    const titleSearches: number[] = []
+    for (let query = 0; query < queries.length; query += 1) {
+        const entry = entries[Math.floor((query * entries.length) / queries.length)]
+        const word = foldedWords(entry?.title ?? '').find((one) => one.length >= SHORTEST_QUERY)
+        if (word !== undefined) titleSearches.push(await measure(word, 'title'))
     }
     const ordered = (values: number[]): number[] => [...values].sort((one, two) => one - two)
     const median = (values: number[]): number => ordered(values)[Math.floor(values.length / 2)] ?? 0
@@ -311,10 +399,19 @@ async function main(): Promise<void> {
                 firstSearchMedian: median(searches),
                 firstSearchWorst: worst,
                 budget: FIRST_SEARCH_BROTLI,
+                // Reported, no gate: a search that ends on a title loads no full text.
+                titleSearchMedian: median(titleSearches),
+                titleSearchWorst: Math.max(...titleSearches),
                 typingSessionMedian: median(sessions),
                 typingSessionWorst: Math.max(...sessions),
                 typingSessionsAboveBudget: sessions.filter((bytes) => bytes > FIRST_SEARCH_BROTLI)
-                    .length
+                    .length,
+                fragments: cap.fragments,
+                cutFragments: cap.capped,
+                cutMs: capMs,
+                // What the measure read, next to the live site (`LIVE_SEARCH_PROFILE`).
+                fullText: weightOf(profile),
+                liveFullText: weightOf(LIVE_SEARCH_PROFILE)
             },
             null,
             2

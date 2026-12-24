@@ -10,6 +10,7 @@ import {
 } from '@dsebastien-website/testing'
 import {
     checkContentCopy,
+    checkCopyForUpload,
     contentStoreHas,
     descendsFrom,
     inspectContentCopy,
@@ -572,6 +573,18 @@ describe('the attachments in the history of the copy', () => {
         })
     })
 
+    // Issue 290, R196: its file can be in the storage before any release used it.
+    test('counts a note that was published and taken down after the live release', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        const live = await git(copy, 'rev-parse', 'HEAD')
+        await change(copy, 'Publish: 1 new', {
+            [`manifest/${A}.json`]: entry(A, 'A.md', [key('1')])
+        })
+        await change(copy, 'Takedown: 1 note', { [`manifest/${A}.json`]: undefined })
+        expect((await removedAttachmentKeys(copy, live)).notLive).toEqual([key('1')])
+    })
+
     // Review round 3, T2: a merge is read against each of its parents.
     test('counts the entries that a merge or one of its sides deleted, and the revert still refuses a merge', async () => {
         await using stores = await makeTestStores()
@@ -733,6 +746,48 @@ describe('the seal of the copy of a deployment', () => {
             const refused = await sealRefusal(copy, environment)
             expect(refused).toContain('VAULT_PUBLISH_SEAL_KEY of its environment')
             expect(refused).not.toContain('7c7c')
+        }
+    })
+})
+
+// Issue 290, R196: the upload of a file ahead of a build has the guards of a deployment.
+describe('the copy of an upload ahead of a build', () => {
+    const key = { VAULT_PUBLISH_SEAL_KEY: '5e'.repeat(32) }
+
+    test('gives its commit when it is clean, at main and sealed', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        const head = await git(copy, 'rev-parse', 'HEAD')
+        expect(await checkCopyForUpload(copy, key, null)).toBe(head)
+        expect(await checkCopyForUpload(copy, key, { contentRevision: head })).toBe(head)
+    })
+
+    test('is refused with changes, with no key and when its state is not sealed', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        expect(await rejectionOf(checkCopyForUpload(copy, {}, null))).toContain(
+            'VAULT_PUBLISH_SEAL_KEY'
+        )
+        await writeFile(join(copy, 'draft.md'), 'changed\n')
+        expect(await rejectionOf(checkCopyForUpload(copy, key, null))).toContain('changes')
+        await rm(join(copy, 'draft.md'))
+        await commit(copy, 'A commit by hand')
+        expect(await rejectionOf(checkCopyForUpload(copy, key, null))).toContain(
+            'files of the store: notes.txt (added)'
+        )
+    })
+
+    test('is refused when it does not hold the live release', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        const older = await git(copy, 'rev-parse', 'HEAD')
+        await commit(copy, 'Publish: 1 note', false)
+        const newer = await git(copy, 'rev-parse', 'HEAD')
+        await git(copy, 'reset', '--quiet', '--hard', older)
+        for (const live of [newer, 'f'.repeat(40)]) {
+            expect(
+                await rejectionOf(checkCopyForUpload(copy, key, { contentRevision: live }))
+            ).toContain(live)
         }
     })
 })

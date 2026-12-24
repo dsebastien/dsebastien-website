@@ -395,13 +395,10 @@ describe('build of notes with attachments', () => {
     test('links the page of the canvas to its file, with the name of the decision of the author', async () => {
         const html = await readOutput(`-/canvas/${CANVAS_ID}.html`)
         const link = /<a [^>]*data-canvas-download[^>]*>/u.exec(html)?.[0] ?? ''
-        const day =
-            /download="Bed layout \(notes\.dsebastien\.net (\d{4}-\d{2}-\d{2})\)\.canvas"/u.exec(
-                link
-            )?.[1]
-        expect(day).toBeDefined()
+        // The day of its last change (TIME), not the day of this build (R198).
+        expect(link).toContain('download="Bed layout (notes.dsebastien.net 2031-04-01).canvas"')
         expect(link).toContain(
-            `href="/-/canvas-file/50+Field+guide/Bed+layout.canvas?download=Bed%20layout%20(notes.dsebastien.net%20${day ?? ''}).canvas"`
+            'href="/-/canvas-file/50+Field+guide/Bed+layout.canvas?download=Bed%20layout%20(notes.dsebastien.net%202031-04-01).canvas"'
         )
     })
 

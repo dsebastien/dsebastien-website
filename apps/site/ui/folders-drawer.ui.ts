@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { PIN_KEY, PIN_OFF } from '../src/folders/pin.ts'
+import { PIN_KEY, PIN_OFF, WIDTH_KEY } from '../src/folders/pin.ts'
 import { PAGES, openPage } from './pages.ts'
 
 // The drawer of the folders in real engines (issue 211, slice 2, R147): the
@@ -42,6 +42,15 @@ async function startShiftCount(page: Page): Promise<void> {
             }
         }).observe({ type: 'layout-shift', buffered: true })
     })
+}
+
+/** True when the point of the page is on the handle that resizes the pinned drawer. */
+async function handleAt(page: Page, x: number, y: number): Promise<boolean> {
+    return page.evaluate(
+        ([left, top]) =>
+            document.elementFromPoint(left ?? 0, top ?? 0)?.closest('[role="separator"]') != null,
+        [x, y]
+    )
 }
 
 async function shiftsOf(page: Page): Promise<{ value: number; names: string[] }> {
@@ -112,11 +121,40 @@ test.describe('the drawer of the folders from the header', () => {
         const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
         await filter.fill('garden')
         await expect(drawer.locator('.folder-name', { hasText: 'Garden' }).first()).toBeVisible()
-        await expect(drawer.locator('[role="status"]')).toContainText('in the folders that match')
+        await expect(drawer.locator('[role="status"]')).toContainText(/\d folders? (and|match)/u)
         await expect(drawer.getByRole('link', { name: 'Open the folders page' })).toHaveAttribute(
             'href',
             '/-/folders'
         )
+    })
+
+    test('finds a note by the names of its folders and its title, and marks it (issue 293)', async ({
+        page
+    }) => {
+        await openPage(page, 'short', 'dark')
+        await page.locator('header [data-folders-link]').click()
+        const drawer = page.locator(DRAWER)
+        const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
+        await filter.fill('recipes crust')
+        const found = drawer.locator('a.folder-match', { hasText: 'Salt + pepper crust' })
+        await expect(found).toBeVisible()
+        await expect(found.locator('xpath=ancestor::li[@aria-expanded][1]')).toHaveAttribute(
+            'aria-expanded',
+            'true'
+        )
+        await expect(drawer.locator('[role="status"]')).toContainText('note')
+        const href = await found.getAttribute('href')
+        await found.click()
+        await page.waitForURL((url) => url.pathname === href)
+    })
+
+    test('finds a note by its title on the folders page too (issue 293)', async ({ page }) => {
+        await page.goto('/-/folders')
+        const folders = page.locator('[data-folders]')
+        await folders.getByRole('searchbox', { name: 'Filter the folders' }).fill('recipes crust')
+        await expect(
+            folders.locator('a.folder-match', { hasText: 'Salt + pepper crust' })
+        ).toBeVisible()
     })
 
     test('opens at the top level on a page with no folder', async ({ page }) => {
@@ -301,7 +339,7 @@ test.describe('the button that reveals the current page (issue 261)', () => {
         // A filter that hides the note: the keyboard reveals it, and the filter is cleared.
         const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
         await filter.fill(name)
-        await expect(drawer.locator('[role="status"]')).toContainText('in the folders that match')
+        await expect(drawer.locator('[role="status"]')).toContainText(/\d folders? (and|match)/u)
         await expect(current).toHaveCount(0)
         await reveal.focus()
         await page.keyboard.press('Enter')
@@ -497,6 +535,139 @@ test.describe('the pinned drawer on a wide screen', () => {
         await expect(drawer).toHaveAttribute('open', '')
         await expect(drawer).not.toHaveAttribute('data-pinned')
         await expect(drawer.getByRole('button', { name: 'Pin' })).toBeHidden()
+    })
+
+    test('resizes with a drag of its handle: the text keeps its column, and the width stays for the next load with no shift (issue 292)', async ({
+        page
+    }) => {
+        // 112.5 rem: the drawer gets 8.5 rem of free space past 104 rem, so 26.5 rem at most.
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await openPage(page, 'long', 'dark')
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        const handle = page.getByRole('separator', { name: 'Resize the folders' })
+        await expect(handle).toBeVisible()
+        await expect(handle).toHaveAttribute('aria-valuenow', '18')
+        await expect(handle).toHaveAttribute('aria-valuemax', '26.5')
+        const text = page.locator('.note-text').first()
+        const box = await handle.boundingBox()
+        const x = (box?.x ?? 0) + (box?.width ?? 0) / 2
+        const y = (box?.y ?? 0) + 200
+        // The handle starts at the edge of the drawer, outside it: the rows keep their clicks.
+        expect(Math.round(box?.x ?? 0)).toBe(288)
+        expect(await handleAt(page, 284, y)).toBe(false)
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + 32, y, { steps: 4 })
+        await page.mouse.move(x + 64, y, { steps: 4 })
+        await page.mouse.up()
+        await expect(handle).toHaveAttribute('aria-valuenow', '22')
+        expect((await drawer.boundingBox())?.width).toBe(352)
+        await expect(page.locator('body')).toHaveCSS('padding-left', '352px')
+        expect((await text.boundingBox())?.width).toBe(656)
+        expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBe('22')
+        // Past the free space it stops, and the page never scrolls sideways.
+        await page.mouse.move(x + 64, y)
+        await page.mouse.down()
+        await page.mouse.move(x + 400, y, { steps: 4 })
+        await page.mouse.up()
+        await expect(handle).toHaveAttribute('aria-valuenow', '26.5')
+        expect((await text.boundingBox())?.width).toBe(656)
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+            )
+        ).toBe(true)
+        // The next load keeps the width from the first paint: the text does not move.
+        await startShiftCount(page)
+        await page.goto(PAGES.long, { waitUntil: 'commit' })
+        await page.waitForSelector('[data-note-body]', { state: 'attached' })
+        await expect(page.locator('body')).toHaveCSS('padding-left', '424px')
+        const before = await text.boundingBox()
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        expect((await drawer.boundingBox())?.width).toBe(424)
+        expect((await text.boundingBox())?.x).toBe(before?.x)
+        const shifts = await shiftsOf(page)
+        expect(shifts.names.filter((name) => /folders|note-layout|^BODY\./u.test(name))).toEqual([])
+        // A double click gives the default width back.
+        await handle.dblclick()
+        await expect(handle).toHaveAttribute('aria-valuenow', '18')
+        await expect(page.locator('body')).toHaveCSS('padding-left', '288px')
+        expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBeNull()
+    })
+
+    test('resizes with the keyboard: the arrows by 1 rem, Home and End to the limits, Enter to the default (issue 292)', async ({
+        page
+    }) => {
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await openPage(page, 'short', 'dark')
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        const handle = page.getByRole('separator', { name: 'Resize the folders' })
+        await handle.focus()
+        await page.keyboard.press('ArrowRight')
+        await expect(handle).toHaveAttribute('aria-valuenow', '19')
+        expect((await drawer.boundingBox())?.width).toBe(304)
+        await page.keyboard.press('ArrowLeft')
+        await page.keyboard.press('ArrowLeft')
+        await expect(handle).toHaveAttribute('aria-valuenow', '17')
+        await page.keyboard.press('Home')
+        await expect(handle).toHaveAttribute('aria-valuenow', '14')
+        expect((await drawer.boundingBox())?.width).toBe(224)
+        await page.keyboard.press('End')
+        await expect(handle).toHaveAttribute('aria-valuenow', '26.5')
+        // A narrower window clamps the drawer to its free space: the text keeps its column.
+        await page.setViewportSize({ width: 1700, height: 900 })
+        await expect(handle).toHaveAttribute('aria-valuenow', '20.25')
+        expect((await drawer.boundingBox())?.width).toBe(324)
+        await page.keyboard.press('Enter')
+        await expect(handle).toHaveAttribute('aria-valuenow', '18')
+        expect(await page.evaluate((key) => localStorage.getItem(key), WIDTH_KEY)).toBeNull()
+        await expect(handle).toBeFocused()
+    })
+
+    test('keeps the rows and the scroll bar of the tree free, also with a touch screen: the handle lies outside the drawer (issue 292)', async ({
+        browser,
+        baseURL
+    }) => {
+        for (const hasTouch of [false, true]) {
+            const context = await browser.newContext({
+                hasTouch,
+                viewport: { width: 1888, height: 900 },
+                ...(baseURL === undefined ? {} : { baseURL })
+            })
+            try {
+                const page = await context.newPage()
+                await page.goto(PAGES.short)
+                await expect(page.locator(DRAWER)).toHaveAttribute('data-pinned', '')
+                const handle = page.getByRole('separator', { name: 'Resize the folders' })
+                await expect(handle).toBeVisible()
+                const box = await handle.boundingBox()
+                const edge = (await page.locator(DRAWER).boundingBox())?.width ?? 0
+                expect(Math.round(box?.x ?? 0)).toBe(Math.round(edge))
+                const coarse = await page.evaluate(
+                    () => matchMedia('(any-pointer: coarse)').matches
+                )
+                // 24 px for a finger: the room between the drawer and the page (R186).
+                expect(box?.width).toBe(coarse ? 24 : 8)
+                for (const inside of [2, 10, 20]) {
+                    expect(await handleAt(page, edge - inside, 300), `${String(inside)} px`).toBe(
+                        false
+                    )
+                }
+                expect(await handleAt(page, edge + 4, 300)).toBe(true)
+            } finally {
+                await context.close()
+            }
+        }
+    })
+
+    test('has no handle in the overlay of a screen that is not wide', async ({ page }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openPage(page, 'short', 'dark')
+        await page.locator('header [data-folders-link]').click()
+        await expect(page.locator(DRAWER)).toHaveAttribute('open', '')
+        await expect(page.getByRole('separator', { name: 'Resize the folders' })).toHaveCount(0)
     })
 
     test('reveals the current page in the pinned drawer: only the tree scrolls, the page stays (issue 261)', async ({

@@ -70,6 +70,7 @@ import {
     CANVAS_LABEL,
     canvasDescription,
     canvasFormsOf,
+    canvasLastUpdate,
     canvasLinksOf,
     type CanvasForms
 } from './canvas/canvas-pages.ts'
@@ -126,11 +127,6 @@ export interface PublishedSite {
     canvasMarkdownOf(vaultPath: string): Promise<string>
     /** The file of a published canvas to download, JSON Canvas 1.0 (issue 189), made in the same step as its page. */
     canvasFileOf(vaultPath: string): Promise<string>
-    /**
-     * The day of this build, `YYYY-MM-DD` in UTC: the name of the file of a
-     * canvas holds it (issue 189). It is read one time per build.
-     */
-    readonly buildDate: string
     /**
      * True when the page of a published canvas says noindex: a canvas in a
      * noindex folder (R103, issue 173). It has no properties and no
@@ -710,8 +706,6 @@ async function read(): Promise<PublishedSite> {
                 why: item.why
             }
         })
-    // The day of the build, for the names of the files of the canvases (issue 189).
-    const buildDate = new Date().toISOString().slice(0, 'YYYY-MM-DD'.length)
     const folderCanvases = folderNoteCanvasesOf(
         notes,
         canvases.map((canvas): ListedNote => ({
@@ -736,7 +730,6 @@ async function read(): Promise<PublishedSite> {
         canvasPageOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).html),
         canvasMarkdownOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).markdown),
         canvasFileOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).file),
-        buildDate,
         canvasNoindex: (vaultPath) => noindexCanvases.has(vaultPath),
         pages,
         propertiesOf: (vaultPath) => {
@@ -849,10 +842,7 @@ async function read(): Promise<PublishedSite> {
                     path: canvas.path,
                     noteType: undefined,
                     indexable: !noindexCanvases.has(canvas.vaultPath),
-                    lastmod: lastUpdateOf({
-                        lastPublished: canvas.lastPublished,
-                        updated: undefined
-                    })
+                    lastmod: canvasLastUpdate(canvas)
                 }))
             ],
             lists: [

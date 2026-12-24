@@ -15,6 +15,11 @@ import { MAX_TIMEOUT_MINUTES } from '../../plugin/src/publishing/deploy.ts'
 // number used again after a reboot), is taken over with a warning: the runs
 // that read one stale lock race for one claim of its takeover, so only one
 // run takes it away, and no run moves a lock that another run holds.
+//
+// This lock holds on one machine only. Across places (a build at Cloudflare
+// and a machine) the shared lock of `shared-lock.ts` holds, made of claim
+// objects in the object storage of the target (issue 290, R191); a run takes
+// it after this one.
 
 /** The age after which a lock is the lock of a run that stopped: the most time limit of the tools, and one hour. */
 export const STALE_AFTER_MS = (MAX_TIMEOUT_MINUTES + 60) * 60_000

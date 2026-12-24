@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
     EncoderUnavailableError,
+    imageKeyOf,
     TooManyPixelsError,
     VARIANT_GENERATION,
     variantKey,
@@ -14,21 +15,30 @@ import { rejectionOf } from '@dsebastien-website/testing'
 import type { AttachmentStorage } from '../../plugin/src/publishing/ports.ts'
 import {
     deployRelease,
+    earlierPendingUrls,
+    INDEXNOW_PENDING_KEY,
+    isPendingName,
     makeVariants,
+    recordOfHost,
     VARIANT_TIME_LIMIT,
     readHostRecord,
     resultLine,
     pendingUrls,
     revertRelease,
+    SHARED_PREVIEWS_KEY,
     searchHostOf,
     stoppedResult,
+    uploadAhead,
+    type AheadRun,
     type DeployResult,
     type DeployRun,
-    type RevertRun
+    type RevertRun,
+    type StateStorage
 } from './release.ts'
 import sharp from 'sharp'
 import type { ReleaseImage } from './deployment.ts'
 import { encodeVariants } from './image-variants.ts'
+import { CLAIM_PREFIX } from './shared-lock.ts'
 import { INDEXNOW_KEY, type IndexNowBatch } from '../src/indexnow.ts'
 import { sitemapIndexXml, sitemapXml } from '../src/sitemaps.ts'
 
@@ -87,6 +97,34 @@ function memoryStorage(
         remove: (name) => {
             events.push(`remove ${name}`)
             return Promise.resolve(stored.delete(name))
+        }
+    }
+}
+
+/** The storage of the list of IndexNow in memory: one object, or none. */
+function memoryState(options: { stored?: string; failRead?: boolean; failPut?: boolean }): {
+    storage: StateStorage
+    text: () => string | undefined
+    puts: string[]
+} {
+    let text = options.stored
+    const puts: string[] = []
+    return {
+        puts,
+        text: () => text,
+        storage: {
+            read: () =>
+                options.failRead === true
+                    ? Promise.reject(new Error('the storage is away'))
+                    : Promise.resolve(text),
+            put: (key, bytes) => {
+                if (options.failPut === true) {
+                    return Promise.reject(new Error('the storage is full'))
+                }
+                puts.push(key)
+                text = new TextDecoder().decode(bytes)
+                return Promise.resolve()
+            }
         }
     }
 }
@@ -704,6 +742,107 @@ describe('a deployment', () => {
         expect(site.storage.names.has('notes/readme.txt')).toBe(true)
     })
 
+    // The claims of the shared lock are objects of the same bucket (issue 290, R191).
+    test('never deletes, counts or reports a claim of the shared lock', async () => {
+        const claim = `${CLAIM_PREFIX}1-2-machine-abc`
+        const site = fixture({ stored: [PHOTO.key, PLAN.key, OLD.key, claim] })
+        const result = await deployRelease(site.run)
+        expect(result.deleted).toBe(1)
+        expect(result.warnings).toEqual([])
+        expect(site.storage.names.has(claim)).toBe(true)
+    })
+
+    test('after a takedown, a claim of the shared lock is not a name that is not a key', async () => {
+        const claim = `${CLAIM_PREFIX}1-2-cloud-abc`
+        const site = fixture({
+            stored: [PHOTO.key, PLAN.key, OLD.key, claim],
+            overrides: { takedown: true }
+        })
+        const result = await deployRelease(site.run)
+        expect(result).toMatchObject({ deploy: 'ok', live: true, deleted: 1, error: null })
+        expect(site.storage.names.has(claim)).toBe(true)
+    })
+
+    // The list of the URLs that wait for IndexNow is an object of the same bucket (issue 290, R195).
+    // So are the link previews that the places share (R197).
+    test('never deletes, counts or reports the state of the deployments, also after a takedown', async () => {
+        expect(imageKeyOf(INDEXNOW_PENDING_KEY)).toBeUndefined()
+        expect(imageKeyOf(SHARED_PREVIEWS_KEY)).toBeUndefined()
+        expect(isPendingName(PHOTO.key)).toBe(false)
+        expect(isPendingName(`${INDEXNOW_PENDING_KEY}.old`)).toBe(false)
+        for (const takedown of [false, true]) {
+            const site = fixture({
+                stored: [PHOTO.key, PLAN.key, OLD.key, INDEXNOW_PENDING_KEY, SHARED_PREVIEWS_KEY],
+                overrides: { takedown }
+            })
+            const result = await deployRelease(site.run)
+            expect(result).toMatchObject({ live: true, deleted: 1, error: null, warnings: [] })
+            expect(site.storage.names.has(INDEXNOW_PENDING_KEY)).toBe(true)
+            expect(site.storage.names.has(SHARED_PREVIEWS_KEY)).toBe(true)
+        }
+    })
+
+    // Issue 290, R197: the link previews are a cache, so they never stop a release.
+    describe('with the shared link previews', () => {
+        /** The port, which writes its steps into the events of the run. */
+        const port = (events: string[], fail = false): NonNullable<DeployRun['previews']> => {
+            const step = (name: string) => (): Promise<readonly string[]> => {
+                events.push(name)
+                return fail ? Promise.reject(new Error('away')) : Promise.resolve([`${name} said`])
+            }
+            return { join: step('join'), share: step('share') }
+        }
+
+        test('joins them right before the build, and shares them once the release is live', async () => {
+            for (const takedown of [false, true]) {
+                const site = fixture({
+                    stored: [PHOTO.key, PLAN.key, OLD.key],
+                    overrides: { takedown }
+                })
+                const result = await deployRelease({ ...site.run, previews: port(site.events) })
+                expect(result).toMatchObject({ live: true, error: null })
+                expect(result.warnings).toEqual(['join said', 'share said'])
+                expect(site.events.indexOf('build')).toBe(site.events.indexOf('join') + 1)
+                expect(site.events.at(-1)).toBe('share')
+                expect(site.events).toContain(`remove ${OLD.key}`)
+            }
+        })
+
+        test('a failure is a warning of a release that is live', async () => {
+            const site = fixture({ stored: [PHOTO.key, PLAN.key] })
+            const result = await deployRelease({ ...site.run, previews: port(site.events, true) })
+            expect(result).toMatchObject({ build: 'ok', deploy: 'ok', live: true, error: null })
+            expect(result.warnings).toHaveLength(2)
+            expect(result.warnings.join('\n')).toContain('away')
+        })
+
+        test('shares nothing when the build fails or the release is not seen live', async () => {
+            const broken = fixture({ stored: [PHOTO.key, PLAN.key] })
+            await deployRelease({
+                ...broken.run,
+                previews: port(broken.events),
+                build: () => Promise.reject(new Error('broken'))
+            })
+            expect(broken.events).toContain('join')
+            expect(broken.events).not.toContain('share')
+            const unseen = fixture({ stored: [PHOTO.key, PLAN.key] })
+            const result = await deployRelease({
+                ...unseen.run,
+                previews: port(unseen.events),
+                live: { read: () => Promise.resolve(undefined), checks: 2, pause: 1, inARow: 1 }
+            })
+            expect(result).toMatchObject({ deploy: 'ok', live: false })
+            expect(unseen.events).not.toContain('share')
+        })
+
+        test('a dry run touches them neither before nor after the build', async () => {
+            const site = fixture()
+            const { storage: _storage, live: _live, ...run } = site.run
+            await deployRelease({ ...run, dryRun: true, previews: port(site.events) })
+            expect(site.events).toEqual(['build', 'deploy'])
+        })
+    })
+
     // As the takedown of the tool: a name that is not a key can be a file of the takedown.
     test('after a takedown, fails on a name of the storage that is not a key, after the cleanup', async () => {
         const site = fixture({
@@ -990,6 +1129,185 @@ describe('the search engines after a deployment', () => {
         expect(events.indexOf('indexnow')).toBeGreaterThan(events.indexOf(`remove ${OLD.key}`))
     })
 
+    // Issue 290, point 3 (R195): the list is an object of the bucket of the target.
+    describe('with the shared list', () => {
+        const REFUSED = (): Promise<void> => Promise.reject(new Error('IndexNow answers 429'))
+        const CHANGED = [`${HOST}/Edited`, `${HOST}/New`, `${HOST}/Removed`]
+
+        /** A run with the list in a storage in memory, and with the old file of the machine. */
+        async function sharedSite(options: {
+            stored?: string
+            file?: string
+            submit?: (batch: IndexNowBatch) => Promise<void>
+            failRead?: boolean
+            failPut?: boolean
+            unchanged?: boolean
+        }): Promise<{
+            result: DeployResult
+            sent: string[]
+            object: () => unknown
+            text: () => string | undefined
+            puts: () => number
+            file: () => Promise<string | null>
+        }> {
+            await mkdir(CACHE, { recursive: true })
+            const folder = await mkdtemp(join(CACHE, 'pending-spec-'))
+            folders.push(folder)
+            const file = join(folder, 'indexnow-pending.json')
+            if (options.file !== undefined) {
+                await writeFile(file, options.file)
+            }
+            const state = memoryState(options)
+            const { run, sent } = searchSite({
+                built: BUILT,
+                before: options.unchanged === true ? BUILT : BEFORE,
+                ...(options.submit === undefined ? {} : { submit: options.submit })
+            })
+            if (run.search === undefined) {
+                throw new Error('the run has no search engines')
+            }
+            const result = await deployRelease({
+                ...run,
+                search: {
+                    ...run.search,
+                    pending: pendingUrls(state.storage),
+                    earlier: earlierPendingUrls(file)
+                }
+            })
+            return {
+                result,
+                sent: sent.flatMap((batch) => batch.urlList),
+                object: () => JSON.parse(state.text() ?? 'null') as unknown,
+                text: state.text,
+                puts: () => state.puts.length,
+                file: () => readFile(file, 'utf8').catch(() => null)
+            }
+        }
+
+        test('keeps the URLs that IndexNow did not take in the storage, and no file', async () => {
+            const site = await sharedSite({ submit: REFUSED })
+            expect(site.result).toMatchObject({ ...OK, error: null })
+            expect(site.result.warnings).toEqual([
+                'IndexNow did not take 3 URL(s): they wait for the next deployment'
+            ])
+            expect(site.object()).toEqual(CHANGED)
+            expect(await site.file()).toBeNull()
+        })
+
+        test('sends the shared list first, then empties it', async () => {
+            const site = await sharedSite({ stored: JSON.stringify([`${HOST}/Waiting`]) })
+            expect(site.result.warnings).toEqual([])
+            expect(site.sent).toEqual([`${HOST}/Waiting`, ...CHANGED])
+            expect(site.object()).toEqual([])
+        })
+
+        test('writes nothing when no URL waits', async () => {
+            const site = await sharedSite({})
+            expect(site.result.warnings).toEqual([])
+            expect(site.puts()).toBe(0)
+        })
+
+        test('joins the URLs of the old file with no duplicate, then removes the file', async () => {
+            const site = await sharedSite({
+                stored: JSON.stringify([`${HOST}/A`, `${HOST}/B`]),
+                file: JSON.stringify([`${HOST}/B`, `${HOST}/C`, `${HOST}/New`]),
+                submit: REFUSED
+            })
+            expect(site.object()).toEqual([
+                `${HOST}/A`,
+                `${HOST}/B`,
+                `${HOST}/C`,
+                `${HOST}/New`,
+                `${HOST}/Edited`,
+                `${HOST}/Removed`
+            ])
+            expect(await site.file()).toBeNull()
+        })
+
+        test('sends the URLs of the old file, then removes it', async () => {
+            const site = await sharedSite({
+                file: JSON.stringify([`${HOST}/C`]),
+                unchanged: true
+            })
+            expect(site.result.warnings).toEqual([])
+            expect(site.sent).toEqual([`${HOST}/C`])
+            expect(site.object()).toEqual([])
+            expect(await site.file()).toBeNull()
+        })
+
+        test('removes an empty old file, also when the list cannot be read', async () => {
+            for (const failRead of [false, true]) {
+                const site = await sharedSite({ file: '[]\n', failRead })
+                expect(await site.file()).toBeNull()
+                expect(site.puts()).toBe(0)
+            }
+        })
+
+        test('leaves an old file that is not a list of URLs, with a warning', async () => {
+            for (const file of ['{"urls": 3}', 'no JSON', '["no address"]']) {
+                const site = await sharedSite({ file, submit: REFUSED })
+                expect(site.result).toMatchObject({ ...OK, error: null })
+                expect(site.result.warnings).toHaveLength(2)
+                expect(site.result.warnings[0]).toStartWith(
+                    'the URLs kept for IndexNow cannot be read ('
+                )
+                expect(await site.file()).toBe(file)
+                expect(site.object()).toEqual(CHANGED)
+            }
+        })
+
+        test('never writes over an object that is not a list of URLs, and counts what is lost', async () => {
+            for (const stored of ['{"urls": 3}', 'no JSON', '', '["no address"]']) {
+                const site = await sharedSite({ stored, submit: REFUSED })
+                expect(site.result).toMatchObject({ ...OK, error: null })
+                expect(site.result.warnings).toEqual([
+                    'IndexNow did not take 3 URL(s)',
+                    'the list of the URLs that wait for IndexNow cannot be read (it is not a list of URLs) and stays as it is: 3 URL(s) could not be saved'
+                ])
+                expect(site.text()).toBe(stored)
+                expect(site.puts()).toBe(0)
+            }
+        })
+
+        test('never writes a list that it could not read, and keeps the old file', async () => {
+            const stored = JSON.stringify([`${HOST}/A`])
+            const file = JSON.stringify([`${HOST}/C`])
+            const site = await sharedSite({ stored, file, failRead: true, submit: REFUSED })
+            expect(site.result).toMatchObject({ ...OK, error: null })
+            // The URL of the old file is still in that file: it is not lost.
+            expect(site.result.warnings).toEqual([
+                'IndexNow did not take 4 URL(s)',
+                'the list of the URLs that wait for IndexNow cannot be read (the storage is away) and stays as it is: 3 URL(s) could not be saved'
+            ])
+            expect(site.text()).toBe(stored)
+            expect(site.puts()).toBe(0)
+            expect(await site.file()).toBe(file)
+        })
+
+        test('warns with the count, and keeps the old file, when the list cannot be written', async () => {
+            const stored = JSON.stringify([`${HOST}/A`])
+            const file = JSON.stringify([`${HOST}/C`])
+            const site = await sharedSite({ stored, file, failPut: true, submit: REFUSED })
+            expect(site.result).toMatchObject({ ...OK, error: null })
+            expect(site.result.warnings).toEqual([
+                'IndexNow did not take 5 URL(s)',
+                'the list of the URLs that wait for IndexNow cannot be written (the storage is full): 3 URL(s) could not be saved'
+            ])
+            expect(site.text()).toBe(stored)
+            expect(await site.file()).toBe(file)
+        })
+
+        test('says that no URL is lost when a list that was sent cannot be emptied', async () => {
+            const site = await sharedSite({
+                stored: JSON.stringify([`${HOST}/A`]),
+                failPut: true
+            })
+            expect(site.result.warnings).toEqual([
+                'the list of the URLs that wait for IndexNow cannot be written (the storage is full): the next deployment sends its URLs again'
+            ])
+        })
+    })
+
     // AI-06: the managed robots.txt of the host stays off.
     test('warns when the live robots.txt is not the one of the build', async () => {
         const { run } = searchSite({
@@ -1065,25 +1383,50 @@ describe('the search engines of a target', () => {
 })
 
 describe('the URLs kept for IndexNow', () => {
-    test('are none without a file, and the list that the last write gave', async () => {
-        await mkdir(CACHE, { recursive: true })
-        const folder = await mkdtemp(join(CACHE, 'pending-spec-'))
-        folders.push(folder)
-        const pending = pendingUrls(join(folder, 'deploy', 'indexnow-pending.json'))
+    const LIST = ['https://notes.example/A', 'https://notes.example/B']
+
+    test('are none without an object, and the list that the last write gave', async () => {
+        const state = memoryState({})
+        const pending = pendingUrls(state.storage)
         expect(await pending.read()).toEqual([])
-        await pending.write(['https://notes.example/A', 'https://notes.example/B'])
-        expect(await pending.read()).toEqual(['https://notes.example/A', 'https://notes.example/B'])
+        await pending.write(LIST)
+        expect(await pending.read()).toEqual(LIST)
         await pending.write([])
         expect(await pending.read()).toEqual([])
+        expect(state.puts).toEqual([INDEXNOW_PENDING_KEY, INDEXNOW_PENDING_KEY])
+        expect(INDEXNOW_PENDING_KEY).toStartWith('-/')
     })
 
-    test('fail on a file that is not a list of URLs, so that a write never replaces it', async () => {
+    test('of the old file are nothing without a file, and its list until it is removed', async () => {
         await mkdir(CACHE, { recursive: true })
         const folder = await mkdtemp(join(CACHE, 'pending-spec-'))
         folders.push(folder)
         const file = join(folder, 'indexnow-pending.json')
+        const earlier = earlierPendingUrls(file)
+        expect(await earlier.read()).toBeUndefined()
+        await writeFile(file, JSON.stringify(LIST))
+        expect(await earlier.read()).toEqual(LIST)
+        await earlier.remove()
+        expect(await readdir(folder)).toEqual([])
         await writeFile(file, '{"urls": 3}')
-        expect(await rejectionOf(pendingUrls(file).read())).toContain('is not a list of URLs')
+        expect(await rejectionOf(earlier.read())).toContain('is not a list of URLs')
+    })
+
+    // IDX-26: a preview host has no list, so nothing reads or writes one.
+    test('belong only to the canonical host that is not marked noindex', () => {
+        const kept = { storage: memoryState({}).storage, file: 'indexnow-pending.json' }
+        const hosts = [
+            { host: 'notes.dsebastien.net', noindex: true },
+            { host: 'preview.notes.example', noindex: false }
+        ]
+        for (const target of hosts) {
+            const search = searchHostOf(target, undefined, kept)
+            expect(search.pending).toBeUndefined()
+            expect(search.earlier).toBeUndefined()
+        }
+        const real = searchHostOf({ host: 'notes.dsebastien.net', noindex: false }, undefined, kept)
+        expect(real.pending).toBeDefined()
+        expect(real.earlier).toBeDefined()
     })
 })
 
@@ -2796,5 +3139,257 @@ describe('the variants of the images of a release', () => {
         const answer = await deployRelease(blind.run)
         expect(answer.deleted).toBe(3)
         expect([...blind.storage.names]).toEqual([PHOTO.key])
+    })
+})
+
+// Issue 290, point 4 (R196): a build at Cloudflare has no attachment folder, so
+// a machine uploads the attachments and their variants before it
+// (`bun run variants`), with no build and no deployment.
+describe('the upload ahead of a build', () => {
+    const COVER = file('the cover of a book')
+    const LIVE_RELEASE = {
+        contentRevision: 'a'.repeat(40),
+        siteRevision: SITE,
+        builtAt: '2031-03-01T08:00:00Z'
+    }
+    const CLOUD_ADVICE =
+        'run `bun run variants` on the machine that has the attachment folder, then start the build again'
+    const imageOf = (key: string): ReleaseImage => ({
+        key,
+        name: 'cover.jpg',
+        width: 700,
+        height: 900,
+        variants: [{ step: 480, width: 480, height: 617 }]
+    })
+    const encode = (): Promise<Uint8Array[]> => Promise.resolve([new Uint8Array([1])])
+    const small = (key: string): string => variantKey(key, 480)
+
+    /** An upload ahead with the storage and the folder of a fixture. */
+    function ahead(
+        options: Parameters<typeof fixture>[0],
+        overrides: Partial<AheadRun> = {}
+    ): Fixture & { ahead: AheadRun } {
+        const site = fixture(options)
+        const step = (name: string) => (): Promise<void> => {
+            site.events.push(name)
+            return Promise.resolve()
+        }
+        return {
+            ...site,
+            ahead: {
+                attachments: site.run.attachments,
+                log: () => undefined,
+                now: () => TIME,
+                encode,
+                storage: site.storage,
+                guard: step('guard'),
+                unmoved: step('unmoved'),
+                usedKeys: () => Promise.resolve(options?.used ?? []),
+                withdrawnKeys: () => Promise.resolve([]),
+                images: () => Promise.resolve([]),
+                ...overrides
+            }
+        }
+    }
+
+    /** A later deployment over the live release, with the storage that the upload ahead left. */
+    function later(names: Iterable<string>, options: Parameters<typeof fixture>[0]): Fixture {
+        const site = fixture({ ...options, stored: [...names] })
+        const checks = site.run.live
+        if (checks === undefined) {
+            throw new Error('the fixture has a host')
+        }
+        return {
+            ...site,
+            run: {
+                ...site.run,
+                releaseKeys: () => Promise.resolve([OLD.key]),
+                live: { ...checks, read: async () => (await checks.read()) ?? LIVE_RELEASE },
+                ...options?.overrides
+            }
+        }
+    }
+
+    test('uploads each attachment that the storage lacks, then the variants, and deletes nothing', async () => {
+        const site = ahead(
+            { stored: [PHOTO.key, OLD.key], folder: [PLAN, COVER], used: [PHOTO.key, COVER.key] },
+            { images: () => Promise.resolve([imageOf(COVER.key)]) }
+        )
+        expect(await uploadAhead(site.ahead)).toEqual({
+            attachments: 1,
+            images: 1,
+            variants: 1,
+            warnings: []
+        })
+        expect(site.events).toEqual([
+            'guard',
+            'unmoved',
+            'list',
+            `put ${COVER.key}`,
+            `put ${small(COVER.key)}`
+        ])
+        // The file of no public entry (PLAN) is never read.
+        expect(new Set(site.reads)).toEqual(new Set([COVER.key]))
+    })
+
+    test.each(['guard', 'unmoved'] as const)(
+        'reaches neither the storage nor a file when the check "%s" of the copy refuses',
+        async (check) => {
+            const site = ahead(
+                { folder: [COVER], used: [COVER.key] },
+                { [check]: () => Promise.reject(new Error('the state is not sealed')) }
+            )
+            expect(await rejectionOf(uploadAhead(site.ahead))).toContain('not sealed')
+            expect(site.events.filter((event) => event !== 'guard')).toEqual([])
+            expect(site.reads).toEqual([])
+        }
+    )
+
+    test('never uploads nor reads a withdrawn file, nor its variants', async () => {
+        const site = ahead(
+            { folder: [PHOTO, COVER], used: [PHOTO.key, COVER.key] },
+            {
+                withdrawnKeys: () => Promise.resolve([COVER.key]),
+                images: () => Promise.resolve([imageOf(COVER.key)])
+            }
+        )
+        expect(await uploadAhead(site.ahead)).toMatchObject({ attachments: 1, variants: 0 })
+        expect([...site.storage.names]).toEqual([PHOTO.key])
+        expect(site.reads).toEqual([PHOTO.key])
+    })
+
+    test('stops on a key in neither place, a wrong file and a file above the limit', async () => {
+        const missing = ahead({ folder: [PHOTO], used: [PHOTO.key, COVER.key] })
+        expect(await rejectionOf(uploadAhead(missing.ahead))).toContain(COVER.key)
+        const wrong = ahead({
+            folder: [{ key: COVER.key, bytes: PHOTO.bytes }],
+            used: [COVER.key]
+        })
+        expect(await rejectionOf(uploadAhead(wrong.ahead))).toContain('not the file of its key')
+        const large = ahead({
+            folder: [COVER],
+            used: [COVER.key],
+            sizes: { [COVER.key]: 101 * 1024 * 1024 }
+        })
+        expect(await rejectionOf(uploadAhead(large.ahead))).toContain('above the size limit')
+        for (const site of [missing, wrong, large]) {
+            expect([...site.storage.names]).toEqual([])
+        }
+    })
+
+    test('stops when an upload fails, and a variant that cannot be made is a warning', async () => {
+        const failed = ahead({ folder: [COVER], used: [COVER.key] })
+        failed.storage.put = () => Promise.reject(new Error('the storage refused it'))
+        expect(await rejectionOf(uploadAhead(failed.ahead))).toContain('refused')
+
+        const site = ahead(
+            { folder: [COVER], used: [COVER.key] },
+            {
+                images: () => Promise.resolve([imageOf(COVER.key)]),
+                encode: () => Promise.reject(new Error('the file is not an image'))
+            }
+        )
+        const result = await uploadAhead(site.ahead)
+        expect(result).toMatchObject({ attachments: 1, variants: 0 })
+        expect(result.warnings.join()).toContain('the file is not an image')
+    })
+
+    test('lets a build with no attachment folder go live, with no warning', async () => {
+        const site = ahead(
+            { stored: [OLD.key], folder: [COVER], used: [OLD.key, COVER.key] },
+            { images: () => Promise.resolve([imageOf(COVER.key)]) }
+        )
+        await uploadAhead(site.ahead)
+        const cloud = later(site.storage.names, {
+            used: [OLD.key, COVER.key],
+            overrides: { place: 'cloud', images: [imageOf(COVER.key)] }
+        })
+        expect(await deployRelease(cloud.run)).toMatchObject({ ...OK, uploaded: 0, warnings: [] })
+    })
+
+    // Design point 3a: the cleanup of an older revision takes the early files away.
+    test('is undone by the cleanup of an older revision: the build at Cloudflare stops first, and the live files stay', async () => {
+        const site = ahead(
+            { stored: [OLD.key], folder: [COVER], used: [OLD.key, COVER.key] },
+            { images: () => Promise.resolve([imageOf(COVER.key)]) }
+        )
+        await uploadAhead(site.ahead)
+        const older = later(site.storage.names, { used: [OLD.key] })
+        expect(await deployRelease(older.run)).toMatchObject({ ...OK, deleted: 2 })
+        expect([...older.storage.names]).toEqual([OLD.key])
+
+        const cloud = later(older.storage.names, {
+            used: [OLD.key, COVER.key],
+            overrides: { place: 'cloud', images: [imageOf(COVER.key)] }
+        })
+        const result = await deployRelease(cloud.run)
+        expect(result).toMatchObject({ build: 'skipped', deploy: 'skipped', deleted: 0 })
+        expect(result.error).toContain(CLOUD_ADVICE)
+        expect(result.error).toContain(COVER.key)
+        expect(cloud.events).not.toContain('build')
+        expect([...cloud.storage.names]).toEqual([OLD.key])
+    })
+
+    // Design point 3b: they leave at once, also when the build then fails.
+    test.each([
+        ['a takedown', { takedown: true, removedKeys: removedNotLive([COVER.key]) }],
+        ['a takedown of another device', { removedKeys: removedNotLive([COVER.key]) }],
+        ['a guard', { withdrawnKeys: [COVER.key] }]
+    ])(
+        'loses the early file and its variant to %s before the build',
+        async (_case, overrides: Partial<DeployRun>) => {
+            const site = ahead(
+                { stored: [OLD.key], folder: [COVER], used: [OLD.key, COVER.key] },
+                { images: () => Promise.resolve([imageOf(COVER.key)]) }
+            )
+            await uploadAhead(site.ahead)
+            expect(site.storage.names.has(small(COVER.key))).toBe(true)
+            const cloud = later(site.storage.names, {
+                used: [OLD.key],
+                overrides: {
+                    place: 'cloud',
+                    build: () => Promise.reject(new Error('the build failed')),
+                    ...overrides
+                }
+            })
+            expect(await deployRelease(cloud.run)).toMatchObject({ build: 'failed', deleted: 2 })
+            expect([...cloud.storage.names]).toEqual([OLD.key])
+        }
+    )
+
+    test('is asked for by one warning of a build at Cloudflare that lacks variants, with keys and no name', async () => {
+        const images = [imageOf(PHOTO.key), imageOf(COVER.key)]
+        const cloud = later([PHOTO.key, COVER.key], {
+            used: [PHOTO.key, COVER.key],
+            overrides: {
+                place: 'cloud',
+                encode,
+                images: [...images, { ...imageOf(PLAN.key), variants: [] }],
+                usedKeys: [PHOTO.key, COVER.key, PLAN.key]
+            }
+        })
+        cloud.storage.names.add(PLAN.key)
+        const result = await deployRelease(cloud.run)
+        expect(result).toMatchObject({ ...OK, uploaded: 0 })
+        expect(result.warnings).toHaveLength(2)
+        const text = result.warnings.join('\n')
+        expect(text).toContain(CLOUD_ADVICE)
+        for (const item of [PHOTO, COVER, PLAN]) {
+            expect(text).toContain(item.key)
+        }
+        expect(text).not.toContain('cover.jpg')
+    })
+})
+
+// The lower bound of the seal (R104): an upload never goes on without knowing it.
+describe('the record of the live release for an upload ahead', () => {
+    const url = 'https://preview.notes.example/'
+
+    test('is null for a host with no release, and refuses a record that cannot be read', async () => {
+        const answer = (status: number, body: string) => (): Promise<Response> =>
+            Promise.resolve(new Response(body, { status }))
+        expect(await recordOfHost(url, answer(404, ''))).toBeNull()
+        expect(await rejectionOf(recordOfHost(url, answer(503, '')))).toContain('503')
+        expect(await rejectionOf(recordOfHost(url, answer(200, '{}')))).toContain('cannot be read')
     })
 })

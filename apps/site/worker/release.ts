@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { StepId } from '@dsebastien-website/deploy-progress'
 import { MAX_ATTACHMENT_SIZE } from '../../plugin/src/publishing/attachments.ts'
 import {
@@ -28,6 +28,7 @@ import {
     type ReleaseBuild,
     type ReleaseImage
 } from './deployment.ts'
+import { isClaimName, type Place } from './shared-lock.ts'
 import {
     changedUrls,
     INDEXNOW_ENDPOINT,
@@ -193,6 +194,8 @@ export interface DeployRun {
     readonly storage?: AttachmentStorage
     /** The attachment folder of the machine. */
     readonly attachments: AttachmentFolder
+    /** Where the run is: a build at Cloudflare (`cloud`) has no attachment folder (R196). */
+    readonly place?: Place
     /**
      * The images of the release whose pages offer variants (issue 87, R92),
      * or the read of them. A read that throws gives a warning: the pages
@@ -259,6 +262,15 @@ export interface DeployRun {
     readonly wait: (milliseconds: number) => Promise<void>
     /** Takes a line of progress for the author. */
     readonly log: (line: string) => void
+    /**
+     * The link previews that the places share (issue 290, R197,
+     * `shared-previews.ts`): `join` right before the build, `share` once the
+     * release is seen live. Each gives its warnings. Never in a dry run.
+     */
+    readonly previews?: {
+        join(): Promise<readonly string[]>
+        share(): Promise<readonly string[]>
+    }
     /** The search engines after a release that is seen live (issue 54). Without it, nothing. */
     readonly search?: SearchHost
     /**
@@ -282,13 +294,22 @@ export interface SearchHost {
      */
     readonly submit?: (batch: IndexNowBatch) => Promise<void>
     /**
-     * The URLs that IndexNow did not take yet, kept on this machine between
-     * two deployments (review of issue 54): the next deployment sends them
-     * first. Without it, they are lost.
+     * The URLs that IndexNow did not take yet, kept in the object storage of
+     * the target between two deployments (review of issue 54, R195): the next
+     * deployment, from any place, sends them first. Without it, they are lost.
      */
     readonly pending?: {
         read(): Promise<readonly string[]>
         write(urls: readonly string[]): Promise<void>
+    }
+    /**
+     * The file of this machine that held these URLs before the list was
+     * shared: its URLs join the list, then it is removed. `undefined` when
+     * there is no file.
+     */
+    readonly earlier?: {
+        read(): Promise<readonly string[] | undefined>
+        remove(): Promise<void>
     }
 }
 
@@ -443,7 +464,7 @@ class Refusal extends Error {}
  * The record of the live release: `null` when the host has none (404, a
  * first deployment). It throws a refusal when the record cannot be read.
  */
-async function liveRecordOf(live: LiveRecord): Promise<DeploymentRecord | null> {
+async function liveRecordOf(live: Pick<LiveRecord, 'read'>): Promise<DeploymentRecord | null> {
     let value: unknown
     try {
         value = await live.read()
@@ -460,6 +481,14 @@ async function liveRecordOf(live: LiveRecord): Promise<DeploymentRecord | null> 
         throw new Refusal('the host gives a deployment record that cannot be read')
     }
     return record
+}
+
+/** The record of the live release of a host, as `liveRecordOf()`, for a run with no deployment. */
+export async function recordOfHost(
+    url: string,
+    fetch?: Parameters<typeof readHostRecord>[1]
+): Promise<DeploymentRecord | null> {
+    return await liveRecordOf({ read: () => readHostRecord(url, fetch) })
 }
 
 /**
@@ -602,19 +631,31 @@ async function tellSearchEngines(
     }
     const origin = new URL(run.url).origin
     const after = await sitemapsOf((path) => outputFile(dist, path))
-    // The URLs that a deployment before kept come first, once each.
+    // The URLs that a deployment before kept come first, once each: the shared
+    // list, then the old file of this machine.
     let kept: readonly string[] = []
+    let unread: string | undefined
     try {
         kept = (await search.pending?.read()) ?? []
     } catch (failure) {
+        unread = messageOf(failure)
+    }
+    let earlier: readonly string[] | undefined
+    try {
+        earlier = await search.earlier?.read()
+    } catch (failure) {
         warnings.push(`the URLs kept for IndexNow cannot be read (${messageOf(failure)})`)
     }
+    const waiting = [...kept, ...(earlier ?? [])]
     const urls = [
         ...new Set(
-            [...kept, ...changedUrls(before, after)].filter((url) => new URL(url).origin === origin)
+            [...waiting, ...changedUrls(before, after)].filter(
+                (url) => new URL(url).origin === origin
+            )
         )
     ]
     let sent = 0
+    let refused = false
     try {
         for (const batch of indexNowBatches(origin, urls)) {
             await search.submit(batch)
@@ -623,14 +664,58 @@ async function tellSearchEngines(
         run.log(`IndexNow: ${String(sent)} URL(s) sent`)
     } catch (failure) {
         run.log(`IndexNow: ${messageOf(failure)}`)
+        refused = true
+    }
+    const left = urls.slice(sent)
+    // A list that could not be read is never written: it would lose its URLs.
+    let unsaved: string | undefined
+    if (unread !== undefined) {
+        unsaved = `cannot be read (${unread}) and stays as it is`
+    } else if (waiting.length > 0 || left.length > 0) {
+        try {
+            await search.pending?.write(left)
+        } catch (failure) {
+            unsaved = `cannot be written (${messageOf(failure)})`
+        }
+    }
+    if (refused) {
         warnings.push(
-            `IndexNow did not take ${String(urls.length - sent)} URL(s): they wait for the next deployment`
+            `IndexNow did not take ${String(left.length)} URL(s)${unsaved === undefined ? ': they wait for the next deployment' : ''}`
         )
     }
+    if (unsaved !== undefined) {
+        // A URL that waited before is still where it was: only the others are lost.
+        const known = new Set(waiting)
+        const lost = left.filter((url) => !known.has(url)).length
+        const end =
+            lost > 0
+                ? `: ${String(lost)} URL(s) could not be saved`
+                : unread === undefined
+                  ? ': the next deployment sends its URLs again'
+                  : ''
+        warnings.push(`the list of the URLs that wait for IndexNow ${unsaved}${end}`)
+    }
+    // The old file goes only once its URLs are in the shared list, or when it has none.
+    if (earlier !== undefined && (unsaved === undefined || earlier.length === 0)) {
+        try {
+            await search.earlier?.remove()
+        } catch (failure) {
+            warnings.push(
+                `the old file of the URLs kept for IndexNow cannot be removed (${messageOf(failure)})`
+            )
+        }
+    }
+}
+
+/** One step of the shared link previews, with its warnings: they are a cache, so a failure is one too. */
+async function previewStep(run: DeployRun, step: 'join' | 'share'): Promise<readonly string[]> {
+    if (run.dryRun === true) {
+        return []
+    }
     try {
-        await search.pending?.write(urls.slice(sent))
+        return (await run.previews?.[step]()) ?? []
     } catch (failure) {
-        warnings.push(`the URLs that IndexNow did not take cannot be kept (${messageOf(failure)})`)
+        return [`the shared link previews were left out (${messageOf(failure)})`]
     }
 }
 
@@ -832,9 +917,21 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         }
     }
 
-    /** How many names of the storage are not keys. Such a name can be a path of the vault. */
+    /**
+     * How many names of the storage are not keys. Such a name can be a path of
+     * the vault. A claim of the shared lock is not one of them: the run holds
+     * its own claim, and the cleanup never counts or deletes a claim (R191).
+     * The list of IndexNow (R195) and the shared link previews (R197) are not
+     * one of them either.
+     */
     function othersOf(names: readonly string[]): number {
-        return names.filter((name) => imageKeyOf(name) === undefined).length
+        return names.filter(
+            (name) =>
+                imageKeyOf(name) === undefined &&
+                !isClaimName(name) &&
+                !isPendingName(name) &&
+                name !== SHARED_PREVIEWS_KEY
+        ).length
     }
 
     /**
@@ -1128,6 +1225,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         await progress?.checkpoint()
         try {
             progress?.start('build')
+            warnings.push(...(await previewStep(run, 'join')))
             dist = await run.build()
             warnings.push(...((await run.buildWarnings?.()) ?? []))
             progress?.end('build')
@@ -1255,6 +1353,11 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                     : 'the release was not seen live, and it holds a takedown or a forced removal that the live release does not have: deploy again until a release is seen live'
             )
         }
+        // The address of a note that was taken down leaves the object here,
+        // so it comes before the search engines.
+        if (live) {
+            warnings.push(...(await previewStep(run, 'share')))
+        }
         // The search engines come last: a slow one never holds back the
         // cleanup of a takedown (review of issue 54).
         if (live && run.search !== undefined) {
@@ -1293,6 +1396,10 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     }
 }
 
+/** What a build at Cloudflare says when the storage lacks a file (issue 290, R196). */
+const UPLOAD_AHEAD =
+    'run `bun run variants` on the machine that has the attachment folder, then start the build again'
+
 /**
  * Uploads each used key that the storage lacks, from the attachment folder.
  * It first checks every key: a key in neither place stops it before any
@@ -1301,7 +1408,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
  * after each upload.
  */
 async function upload(
-    run: DeployRun,
+    run: Pick<DeployRun, 'attachments' | 'log' | 'place' | 'progress'>,
     usedKeys: readonly string[],
     storage: AttachmentStorage,
     stored: ReadonlySet<string>,
@@ -1316,6 +1423,11 @@ async function upload(
         }
     }
     if (missing.length > 0) {
+        if (run.place === 'cloud') {
+            throw new Error(
+                `the attachment storage lacks the attachments of these keys, and a build at Cloudflare has no attachment folder: ${UPLOAD_AHEAD}: ${missing.join(', ')}`
+            )
+        }
         throw new Error(
             `the attachments of these keys are neither in the attachment folder nor in the attachment storage: ${missing.join(', ')}`
         )
@@ -1373,6 +1485,8 @@ export interface VariantRun {
     readonly now: () => Date
     /** The time limit of the encodes of the run. By default `VARIANT_TIME_LIMIT`. */
     readonly encodeTimeLimit?: number
+    /** Where the run is, as `DeployRun.place`. */
+    readonly place?: Place
 }
 
 /** What the making of the variants did. */
@@ -1394,7 +1508,9 @@ export interface VariantResult {
  * `MAX_VARIANT_PIXELS` has none, with a warning. The images of more than
  * `LARGE_IMAGE_PIXELS` are encoded one at a time, then the others four at a
  * time. No image starts after the time limit of the run: the ones that wait
- * give one warning, and the next run makes them. It never throws.
+ * give one warning, and the next run makes them. A build at Cloudflare has no
+ * attachment folder: the images whose files it lacks give one warning, with
+ * their keys and never a name (R196). It never throws.
  *
  * @param stored the names that the storage has
  */
@@ -1407,7 +1523,9 @@ export async function makeVariants(
 ): Promise<VariantResult> {
     const warnings: string[] = []
     let uploaded = 0
-    const what = (image: ReleaseImage): string => `the image ${image.name} (${image.key})`
+    const cloud = run.place === 'cloud'
+    const what = (image: ReleaseImage): string =>
+        cloud ? `the image ${image.key}` : `the image ${image.name} (${image.key})`
     const tooLarge = (image: ReleaseImage): void => {
         warnings.push(
             `${what(image)} has more than ${String(MAX_VARIANT_PIXELS / 1_000_000)} million pixels, so it has no variant and its pages give its file`
@@ -1429,9 +1547,14 @@ export async function makeVariants(
         }
     }
     const ready: ReleaseImage[] = []
+    const absent: string[] = []
     for (const image of wanted) {
         try {
             if (!(await run.attachments.exists(image.key))) {
+                if (cloud) {
+                    absent.push(image.key)
+                    continue
+                }
                 fail(image, 'its file is not in the attachment folder')
             } else if ((await run.attachments.size(image.key)) > MAX_ATTACHMENT_SIZE) {
                 fail(image, 'its file is above the size limit')
@@ -1443,6 +1566,11 @@ export async function makeVariants(
         } catch (error) {
             fail(image, messageOf(error))
         }
+    }
+    if (absent.length > 0) {
+        warnings.push(
+            `the attachment storage lacks variants of ${String(absent.length)} images, so their pages give their files: ${UPLOAD_AHEAD}: ${absent.join(', ')}`
+        )
     }
     const encode = run.encode
     const limit = run.encodeTimeLimit ?? VARIANT_TIME_LIMIT
@@ -1529,6 +1657,64 @@ export async function makeVariants(
     }
     run.log(`uploaded ${String(uploaded)} variants of images to the attachment storage`)
     return { uploaded, warnings: warnings.sort() }
+}
+
+/** What an upload ahead of a build takes (issue 290, R196). */
+export interface AheadRun extends VariantRun {
+    readonly storage: AttachmentStorage
+    /** The checks of the copy of the content store (`checkCopyForUpload()`). It throws when it refuses. */
+    readonly guard: () => Promise<void>
+    /** Checks, after the reads of the copy, that it is still what `guard` checked. It throws when not. */
+    readonly unmoved: () => Promise<void>
+    /** The keys of the attachments of the published entries of the copy. */
+    readonly usedKeys: () => Promise<readonly string[]>
+    /** The keys that the guards withdrew (`withdrawn.json` of the copy). */
+    readonly withdrawnKeys: () => Promise<readonly string[]>
+    readonly images: () => Promise<readonly ReleaseImage[]>
+}
+
+/** What an upload ahead of a build did. */
+export interface AheadResult {
+    /** The attachments uploaded. */
+    readonly attachments: number
+    /** The images of the release that have variants. */
+    readonly images: number
+    /** The variants uploaded. */
+    readonly variants: number
+    readonly warnings: readonly string[]
+}
+
+/**
+ * Uploads what a build with no attachment folder needs (issue 290, R196,
+ * `bun run variants`): each attachment of the published entries that the
+ * storage lacks, with the checks of a deployment (`upload()`), then the
+ * missing variants of their images. Nothing leaves the machine before the
+ * copy passed its checks, a withdrawn key never does, and nothing is
+ * deleted. It throws when an attachment is not in the storage at its end; a
+ * variant that cannot be made is a warning.
+ *
+ * No page names these files yet, so the site serves none of them. The next
+ * deployment treats them as any file of the storage: a takedown or a guard
+ * deletes them, and so does the cleanup of a release that does not use them.
+ */
+export async function uploadAhead(run: AheadRun): Promise<AheadResult> {
+    await run.guard()
+    const withdrawn = new Set(await run.withdrawnKeys())
+    const used = (await run.usedKeys()).filter((key) => !withdrawn.has(key))
+    const images = (await run.images()).filter((image) => !withdrawn.has(image.key))
+    await run.unmoved()
+    const stored = new Set(await run.storage.list())
+    let attachments = 0
+    await upload(run, used, run.storage, stored, () => {
+        attachments += 1
+    })
+    const made = await makeVariants(run, images, run.storage, stored)
+    return {
+        attachments,
+        images: images.length,
+        variants: made.uploaded,
+        warnings: made.warnings
+    }
 }
 
 /**
@@ -1661,11 +1847,72 @@ export async function readHostRecord(
 export const SEARCH_TIME_LIMIT = 10_000
 
 /**
- * The URLs that IndexNow did not take, in a JSON file of this machine (a
- * list of texts). A file that does not exist holds none; a file that is not
- * such a list fails, so it is never lost by a write over it.
+ * The object of the bucket of the target that holds the URLs that IndexNow
+ * did not take (issue 290, R195): every place that deploys shares it. The name
+ * is in the namespace `-/` that the site reserves, and it is neither an
+ * attachment nor a variant (`imageKeyOf()`): the Worker never serves it, and
+ * the cleanup never deletes, counts or reports it (`isPendingName()`).
  */
-export function pendingUrls(file: string): NonNullable<SearchHost['pending']> {
+export const INDEXNOW_PENDING_KEY = '-/deploy-state/indexnow-pending.json'
+
+/** True for the name of the list of IndexNow in the object storage. */
+export function isPendingName(name: string): boolean {
+    return name === INDEXNOW_PENDING_KEY
+}
+
+/**
+ * The object of the same bucket that holds the link previews that the places
+ * share (issue 290, R197), under the same rules: never served, and never
+ * deleted, counted or reported by the cleanup.
+ */
+export const SHARED_PREVIEWS_KEY = '-/deploy-state/link-previews.json'
+
+/** What a state object needs from the object storage of the target. */
+export interface StateStorage {
+    /** The text of an object; `undefined` when it does not exist. It throws on any other failure. */
+    read(key: string): Promise<string | undefined>
+    /** Stores an object. */
+    put(key: string, bytes: Uint8Array): Promise<void>
+}
+
+/** The URLs of a JSON list of texts; it throws, naming `what`, for any other text. */
+function urlListFrom(text: string, what: string): string[] {
+    let value: unknown
+    try {
+        value = JSON.parse(text)
+    } catch {
+        value = undefined
+    }
+    if (
+        !Array.isArray(value) ||
+        !value.every((item): item is string => typeof item === 'string' && URL.canParse(item))
+    ) {
+        throw new Error(`${what} is not a list of URLs`)
+    }
+    return value
+}
+
+/**
+ * The URLs that IndexNow did not take, in the object storage of the target.
+ * The run holds the shared lock of the deployments, so no other run writes
+ * between its read and its write. An object that does not exist holds none.
+ */
+export function pendingUrls(storage: StateStorage): NonNullable<SearchHost['pending']> {
+    return {
+        read: async () => {
+            const text = await storage.read(INDEXNOW_PENDING_KEY)
+            return text === undefined ? [] : urlListFrom(text, 'it')
+        },
+        write: (urls) =>
+            storage.put(
+                INDEXNOW_PENDING_KEY,
+                new TextEncoder().encode(`${JSON.stringify(urls, null, 4)}\n`)
+            )
+    }
+}
+
+/** The file of this machine that held the list before it was shared (issue 290). */
+export function earlierPendingUrls(file: string): NonNullable<SearchHost['earlier']> {
     return {
         read: async () => {
             let text: string
@@ -1673,20 +1920,13 @@ export function pendingUrls(file: string): NonNullable<SearchHost['pending']> {
                 text = await readFile(file, 'utf8')
             } catch (error) {
                 if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-                    return []
+                    return undefined
                 }
                 throw error
             }
-            const value: unknown = JSON.parse(text)
-            if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
-                throw new Error(`${file} is not a list of URLs`)
-            }
-            return value
+            return urlListFrom(text, file)
         },
-        write: async (urls) => {
-            await mkdir(dirname(file), { recursive: true })
-            await writeFile(file, `${JSON.stringify(urls, null, 4)}\n`)
-        }
+        remove: () => rm(file, { force: true })
     }
 }
 
@@ -1700,7 +1940,8 @@ export function searchHostOf(
     target: { readonly host: string; readonly noindex: boolean },
     fetch: (url: URL, init: RequestInit) => Promise<Response> = (address, init) =>
         globalThis.fetch(address, init),
-    pendingFile?: string
+    /** Where the URLs that IndexNow did not take wait, and the old file of this machine. */
+    kept?: { readonly storage: StateStorage; readonly file: string }
 ): SearchHost {
     const url = `https://${target.host}/`
     const read = async (path: string): Promise<string | null> => {
@@ -1723,7 +1964,9 @@ export function searchHostOf(
     }
     return {
         read,
-        ...(pendingFile === undefined ? {} : { pending: pendingUrls(pendingFile) }),
+        ...(kept === undefined
+            ? {}
+            : { pending: pendingUrls(kept.storage), earlier: earlierPendingUrls(kept.file) }),
         submit: async (batch) => {
             const response = await fetch(new URL(INDEXNOW_ENDPOINT), {
                 method: 'POST',

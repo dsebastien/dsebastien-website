@@ -1,9 +1,14 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { jsonCanvasFindings } from '@dsebastien-website/testing'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { markdownProcessor } from '../rendering/markup.ts'
-import { canvasFormsOf, type CanvasBuild } from './canvas-pages.ts'
+import {
+    canvasFileName,
+    canvasFormsOf,
+    type CanvasBuild,
+    type CanvasForms
+} from './canvas-pages.ts'
 
 // The file of a canvas to download (issue 189, decisions of the author of
 // 2026-12-10), at the seam of the build: the same step makes the page, the
@@ -54,8 +59,8 @@ function canvas(vaultPath: string, id: string): PublishedCanvas {
     }
 }
 
-/** The file of the canvas `Beds.canvas` of these nodes and edges, with the published note `Garden/Compost.md` and the canvas `Plans/Other board.canvas`. */
-async function fileOf(nodes: object[], edges: object[] = []): Promise<string> {
+/** The forms of the canvas `Beds.canvas` of these nodes and edges, with the published note `Garden/Compost.md` and the canvas `Plans/Other board.canvas`. */
+async function formsOf(nodes: object[], edges: object[] = []): Promise<CanvasForms> {
     const compost = note('Garden/Compost.md', 'cccccccccccccccc')
     const own = { ...canvas('Beds.canvas', 'dddddddddddddddd') }
     const other = canvas('Plans/Other board.canvas', 'eeeeeeeeeeeeeeee')
@@ -81,7 +86,12 @@ async function fileOf(nodes: object[], edges: object[] = []): Promise<string> {
     }
     const forms = (await canvasFormsOf(build)).get(own.vaultPath)
     if (forms === undefined) throw new Error('no forms')
-    return forms.file
+    return forms
+}
+
+/** The file of the canvas of `formsOf()`. */
+async function fileOf(nodes: object[], edges: object[] = []): Promise<string> {
+    return (await formsOf(nodes, edges)).file
 }
 
 /** The file is JSON Canvas 1.0, with no withheld card and no file card: every card is shown. */
@@ -91,6 +101,33 @@ function expectJsonCanvas(text: string): void {
         expect(['text', 'link', 'group']).toContain(node.type)
     }
 }
+
+// Issue 289, R198: a canvas that did not change is not uploaded again on a new day.
+describe('a canvas built on two days', () => {
+    afterEach(() => {
+        setSystemTime()
+    })
+
+    test('has the same page, the same file and the same file name', async () => {
+        const buildOn = async (day: string): Promise<CanvasForms & { name: string }> => {
+            setSystemTime(new Date(day))
+            const forms = await formsOf([
+                { ...NODE, id: 't', type: 'text', text: 'Sow **beans**' },
+                { ...NODE, id: 'n', type: 'file', file: 'Garden/Compost.md', y: 200 }
+            ])
+            const own = canvas('Beds.canvas', 'dddddddddddddddd')
+            return { ...forms, name: canvasFileName(own, 'notes.example') }
+        }
+        const first = await buildOn('2031-05-01T10:00:00Z')
+        expect(first.name).toBe('Beds (notes.example 2031-01-01).canvas')
+        expect(await buildOn('2032-06-02T10:00:00Z')).toEqual(first)
+    })
+
+    test('has a file name with no day when its last change is not known', () => {
+        const own = { ...canvas('Beds.canvas', 'dddddddddddddddd'), lastPublished: '' }
+        expect(canvasFileName(own, 'notes.example')).toBe('Beds (notes.example).canvas')
+    })
+})
 
 describe('the file of a canvas', () => {
     test('is JSON Canvas 1.0 with tabs, its nodes and its edges in the order of the canvas', async () => {

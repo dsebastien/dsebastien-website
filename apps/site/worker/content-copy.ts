@@ -189,6 +189,31 @@ export async function sealOfCopy(
 }
 
 /**
+ * The checks of a deployment for a run that uploads files with no deployment
+ * (issue 290, R196): the copy is clean and at the `main` of the content
+ * store, holds the live release (its record, `null` for none) and its state
+ * is sealed. It gives the commit of the copy, and throws when it refuses.
+ */
+export async function checkCopyForUpload(
+    store: string,
+    environment: Readonly<Record<string, string | undefined>>,
+    live: { readonly contentRevision: string | null; readonly builtFrom?: string } | null
+): Promise<string> {
+    const head = await checkContentCopy(store)
+    const revision = live?.contentRevision ?? undefined
+    if (revision !== undefined && (await descendsFrom(store, revision)) !== true) {
+        throw new Error(
+            `the live content revision ${revision} is not in the history of this copy (${head}), so nothing is uploaded: check the copy and the target`
+        )
+    }
+    const { refusal } = await sealOfCopy(store, environment, live?.builtFrom ?? revision)
+    if (refusal !== undefined) {
+        throw new Error(`nothing is uploaded: ${refusal}`)
+    }
+    return head
+}
+
+/**
  * Writes into `folder` (emptied first) the files of the trusted sealed
  * commit of the copy without the files of `manifest/`, `notes/` and
  * `canvases/` that the last commit lacks (R104, rule 11): the content store
