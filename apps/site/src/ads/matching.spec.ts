@@ -50,6 +50,12 @@ describe('the tokens of a note', () => {
         expect(tokenOf('Café!')).toBe('caf')
     })
 
+    test('a title that is a property name of every object adds no alias (issue 288)', () => {
+        const named = note({ fileName: 'Constructor' })
+        expect([...tokensOf(named)]).toEqual(['constructor'])
+        expect(adProductsOf(named, products)).toEqual([])
+    })
+
     test('come from each level of a tag and the whole tag, without the tags of the system', () => {
         const tokens = tokensOf(note({ tags: ['type/note', 'zone/garden', 'ai/llms'] }), {})
         expect([...tokens].sort()).toEqual(['ai', 'ai-llms', 'llms'])

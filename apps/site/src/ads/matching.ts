@@ -140,7 +140,8 @@ export function tokensOf(note: NoteForAds, aliases: AliasMap = ALIASES): Set<str
     const expanded = new Set<string>()
     for (const token of tokens) {
         expanded.add(token)
-        for (const alias of aliases[token] ?? []) {
+        // An own property only: `constructor` is a member of every object.
+        for (const alias of (Object.hasOwn(aliases, token) ? aliases[token] : undefined) ?? []) {
             expanded.add(alias)
         }
     }
