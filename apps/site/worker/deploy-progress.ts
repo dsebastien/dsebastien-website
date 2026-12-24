@@ -110,7 +110,7 @@ export class PageCounter {
 
 /** The lines of the error output of a build that name nothing that is not public. */
 const PUBLIC_ERRORS =
-    /^(?:\$ |\[(?:broken-notes|canvas|header-block|link-previews|noindex-folders|stats|store-catalog)\] |The redirect list: |FATAL ERROR: |<--- |error: script |\s*$)/u
+    /^(?:\$ |\[(?:broken-notes|canvas|header-block|link-previews|noindex-folders|stats|store-catalog)\] |The redirect list: |FATAL ERROR: |# Fatal |<--- |error: script |\s*$)/u
 /** A warning or an error of the logger of Astro. */
 const LOGGED = /\[(?:WARN|ERROR)\]/u
 /** The start of a line of the logger of Astro. */
