@@ -61,7 +61,10 @@ trap 'kill "${sampler}" 2> /dev/null || true' EXIT
 stamp 'clone of the content store'
 auth="Authorization: Basic $(printf 'x-access-token:%s' "${CONTENT_STORE_TOKEN}" | base64 -w 0)"
 if ! git -c "http.https://github.com/.extraHeader=${auth}" clone --quiet \
-    "https://github.com/${CONTENT_STORE_REPO}.git" "${work}/store"; then
+    "https://github.com/${CONTENT_STORE_REPO}.git" "${work}/store" 2> "${work}/clone.log"; then
+    # Another line of git can name a file of the content store.
+    grep -E '^(remote: |fatal: (unable to access|Authentication failed|could not read))' \
+        "${work}/clone.log" || true
     echo "the clone of the content store failed: GitHub refused or lost the token, or the"
     echo "repository name is wrong. Renew the build secret CONTENT_STORE_TOKEN (a fine-grained"
     echo "token, Contents read-only, this repository only) and check CONTENT_STORE_REPO."
@@ -73,7 +76,8 @@ unset auth CONTENT_STORE_TOKEN
 stamp "content revision $(git -C "${work}/store" rev-parse --short HEAD)"
 
 stamp 'install'
-bun install --frozen-lockfile
+# The scripts of a package never see the secrets of the deploy.
+env -u VAULT_PUBLISH_SEAL_KEY -u CLOUDFLARE_API_TOKEN bun install --frozen-lockfile
 
 stamp 'deploy'
 status=0

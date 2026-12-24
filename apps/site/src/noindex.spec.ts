@@ -7,6 +7,7 @@ import {
     NOINDEX_PROPERTY,
     signalsOf,
     unusedNoindexFolders,
+    unusedNoindexWarning,
     type NoteSignals
 } from './noindex.ts'
 
@@ -171,6 +172,14 @@ describe('the noindex folders', () => {
             )
         ).toEqual([{ folder: 'Pond/Frogs' }, { folder: 'Seed' }, { folder: 'Shed' }])
         expect(unusedNoindexFolders([], ['Seed Bank/Bean.md'])).toEqual([])
+    })
+
+    test('the warning of an unused folder names it on a machine only', () => {
+        const unused = { folder: 'pond', near: 'Pond' }
+        expect(unusedNoindexWarning(unused, false)).toBe(
+            'the noindex folder "pond" of configuration.json covers no published note: did you mean "Pond"?'
+        )
+        expect(unusedNoindexWarning(unused, true)).not.toMatch(/pond/iu)
     })
 
     test('name the folder that an unused one meant, in another letter case or Unicode form', () => {

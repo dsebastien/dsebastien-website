@@ -194,8 +194,9 @@ export async function readIndex(
             if (entry !== undefined) read.set(key, entry)
         }
         return read
-    } catch (error) {
-        warn(`the cache ${join(cache, INDEX)} is not readable, read as empty: ${String(error)}`)
+    } catch {
+        // No detail: the message of a bad JSON text could hold an address.
+        warn(`the cache ${join(cache, INDEX)} is not readable, read as empty`)
         return new Map()
     }
 }
@@ -251,6 +252,18 @@ function isWeb(url: URL): boolean {
     return isIP(host) === 0 || isPublicAddress(host)
 }
 
+/** What a message says of an address: its host, never its path or its query (a shared link can hold a secret). */
+function hostOf(address: string): string {
+    const url = URL.parse(address)
+    return url === null ? 'an address' : url.host === '' ? `a ${url.protocol} address` : url.host
+}
+
+/** The message of a failed preview, with the host only of each address that it names. */
+function reasonOf(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error)
+    return message.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/giu, hostOf)
+}
+
 /** An answer of the web after its redirects, with the address that gave it. */
 async function get(
     fetch: FetchPort,
@@ -260,7 +273,7 @@ async function get(
     let url = new URL(address)
     const signal = AbortSignal.timeout(TIMEOUT)
     for (let hop = 0; ; hop += 1) {
-        if (!isWeb(url)) throw new Error(`${url.href} is not an address of the web`)
+        if (!isWeb(url)) throw new Error(`${hostOf(url.href)} is not an address of the web`)
         const response = await fetch(url.href, {
             redirect: 'manual',
             credentials: 'omit',
@@ -272,12 +285,15 @@ async function get(
             await response.body?.cancel()
             if (hop >= MAX_REDIRECTS)
                 throw new Error(`more than ${String(MAX_REDIRECTS)} redirects`)
-            url = new URL(location, url)
+            const next = URL.parse(location, url)
+            // The message of `new URL` would name the location.
+            if (next === null) throw new Error('a redirect to no address')
+            url = next
             continue
         }
         if (!response.ok) {
             await response.body?.cancel()
-            throw new Error(`${url.href} answered ${String(response.status)}`)
+            throw new Error(`${url.host} answered ${String(response.status)}`)
         }
         return { url, response }
     }
@@ -337,11 +353,11 @@ async function storeImage(
     const type = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
     if (type === undefined || !IMAGE_TYPES.has(type)) {
         await response.body?.cancel()
-        throw new Error(`${address.href} is not an image of a type that a card takes`)
+        throw new Error(`${address.host} gave no image of a type that a card takes`)
     }
     const bytes = await bodyOf(response, MAX_IMAGE, false)
     if (bytes === undefined)
-        throw new Error(`${address.href} has more than ${String(MAX_IMAGE)} bytes`)
+        throw new Error(`an image of ${address.host} has more than ${String(MAX_IMAGE)} bytes`)
     const sharp = (await loadSharp()).default
     // The first frame, turned as its Exif says, without its metadata.
     const webp = await sharp(bytes, { failOn: 'truncated', limitInputPixels: MAX_PIXELS })
@@ -470,9 +486,10 @@ export async function readLinkPreviews(
                 try {
                     entries.set(key, await fetchEntry(fetch, key, options.cache, options.now))
                 } catch (error) {
-                    warn(
-                        `no preview for ${key}: ${error instanceof Error ? error.message : String(error)}`
+                    const host = hostOf(
+                        key.startsWith('youtube:') ? 'https://www.youtube.com' : key
                     )
+                    warn(`no preview for a link to ${host}: ${reasonOf(error)}`)
                     entries.set(key, { fetchedAt: options.now.toISOString(), failed: true })
                 }
             }

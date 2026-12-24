@@ -4,6 +4,8 @@
 // entry types of the collection give such a note no data instead: the build
 // leaves its page out, and the deploy report names it (`note-properties.ts`).
 
+import { isCloudBuild } from './build-environment.ts'
+
 /** What the loader gives an entry type to read one file. */
 interface EntryInput {
     readonly contents: string
@@ -24,7 +26,10 @@ function isEntryType(value: unknown): value is EntryType {
 }
 
 /** The entry types of a collection, whose reader of a note never throws. */
-export function tolerantEntryTypes<Type>(types: ReadonlyMap<string, Type>): Map<string, Type> {
+export function tolerantEntryTypes<Type>(
+    types: ReadonlyMap<string, Type>,
+    environment: Readonly<Record<string, string | undefined>> = process.env
+): Map<string, Type> {
     const tolerant = new Map<string, Type>()
     for (const [extension, type] of types) {
         if (!isEntryType(type)) {
@@ -38,7 +43,9 @@ export function tolerantEntryTypes<Type>(types: ReadonlyMap<string, Type>): Map<
                     return await type.getEntryInfo(input)
                 } catch (error) {
                     console.warn(
-                        `[broken-notes] the properties of ${input.fileUrl.pathname} cannot be read, so its page is left out: ${error instanceof Error ? error.message : String(error)}`
+                        isCloudBuild(environment)
+                            ? '[broken-notes] the properties of a note cannot be read, so its page is left out'
+                            : `[broken-notes] the properties of ${input.fileUrl.pathname} cannot be read, so its page is left out: ${error instanceof Error ? error.message : String(error)}`
                     )
                     return { data: {}, body: '', slug: '', rawData: '' }
                 }

@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import {
     foldProgress,
     HISTORY_FILE,
@@ -104,6 +105,65 @@ export class PageCounter {
         }
         this.#rest = ''
         return this.#pages
+    }
+}
+
+/** The lines of the error output of a build that name nothing that is not public. */
+const PUBLIC_ERRORS =
+    /^(?:\$ |\[(?:broken-notes|canvas|header-block|link-previews|noindex-folders|stats|store-catalog)\] |The redirect list: |FATAL ERROR: |<--- |error: script |\s*$)/u
+/** A warning or an error of the logger of Astro. */
+const LOGGED = /\[(?:WARN|ERROR)\]/u
+/** The start of a line of the logger of Astro. */
+const LOG_LINE = /^\d{2}:\d{2}:\d{2} /u
+
+/**
+ * The output of a build in a log that others can read (a build at Cloudflare,
+ * issue 290). An error of the build can name a note or a file of the manifest,
+ * so only the lines that are known to be public pass: of the error output, the
+ * list above; of the standard output, every line but the warnings and errors
+ * of the logger that are not of the checks of the site. The others are counted.
+ */
+export class PublicOutput {
+    readonly #kind: 'text' | 'errors'
+    #rest = ''
+    #hiding = false
+    /** The lines left out so far. */
+    hidden = 0
+
+    constructor(kind: 'text' | 'errors') {
+        this.#kind = kind
+    }
+
+    #isPublic(written: string): boolean {
+        const line = stripVTControlCharacters(written)
+        if (this.#kind === 'errors') {
+            return PUBLIC_ERRORS.test(line)
+        }
+        // The next lines of a warning belong to it.
+        if (LOG_LINE.test(line) || LOGGED.test(line)) {
+            this.#hiding = LOGGED.test(line) && !line.includes('] [site-checks] ')
+        }
+        return !this.#hiding
+    }
+
+    #shown(lines: readonly string[]): string {
+        const shown = lines.filter((line) => this.#isPublic(line))
+        this.hidden += lines.length - shown.length
+        return shown.map((line) => `${line}\n`).join('')
+    }
+
+    /** Adds a piece of the output, and gives the whole lines of it to show. */
+    add(text: string): string {
+        const lines = `${this.#rest}${text}`.split('\n')
+        this.#rest = lines.pop() ?? ''
+        return this.#shown(lines)
+    }
+
+    /** The output ended: its last line. */
+    end(): string {
+        const rest = this.#rest
+        this.#rest = ''
+        return rest === '' ? '' : this.#shown([rest])
     }
 }
 

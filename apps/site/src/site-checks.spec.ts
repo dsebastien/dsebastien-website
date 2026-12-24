@@ -170,6 +170,11 @@ describe('the checks of a built site', () => {
                 'a links to "/missing-tag", which leads to no page'
             ]
         })
+        // In a build at Cloudflare: such a link can name a note that is not public.
+        expect(siteFindings(pages, 'home', new Set(['a']), fileOf, true).warnings).toEqual([
+            'home has 1 link(s) that lead to no page',
+            'a has 1 link(s) that lead to no page'
+        ])
     })
 })
 

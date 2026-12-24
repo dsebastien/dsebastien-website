@@ -92,6 +92,22 @@ export function brokenNoteWarning(vaultPath: string): string {
     return `The page of "${vaultPath}" is offline: its properties cannot be read. Fix the note, then publish it again.`
 }
 
+/** The lines about the broken notes of a build: one for the output of the build and one for the report, per note. */
+export function brokenNoteLines(
+    broken: readonly BrokenNote[],
+    cloud: boolean
+): { readonly output: string; readonly report: string }[] {
+    if (!cloud) {
+        return broken.map(({ vaultPath, reason, warning }) => ({
+            output: `"${vaultPath}": ${reason}`,
+            report: warning
+        }))
+    }
+    // Others can read the log of a build at Cloudflare: a count, no name (issue 290).
+    const line = `The pages of ${String(broken.length)} note(s) are offline: their properties cannot be read. Run the deployment on the machine to see which.`
+    return broken.length === 0 ? [] : [{ output: line, report: line }]
+}
+
 export class NoteProperties {
     #kept = new Map<string, Kept>()
     #broken: BrokenNote[] = []

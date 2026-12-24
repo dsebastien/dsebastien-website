@@ -15,6 +15,17 @@ export function testCacheFolder(
     return environment[TEST_CACHE_VARIABLE]
 }
 
+/**
+ * True in a build of Workers Builds (issue 290). Its log is not on a machine
+ * of the author, so no line of it names a note, a folder or a file of the
+ * content store that is not public: it has counts only.
+ */
+export function isCloudBuild(
+    environment: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+    return environment['WORKERS_CI'] === '1'
+}
+
 /** The variable of the number of pages that the build renders at once (issue 232). */
 export const BUILD_CONCURRENCY_VARIABLE = 'SITE_BUILD_CONCURRENCY'
 

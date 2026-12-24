@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { tolerantEntryTypes } from './notes-loader.ts'
 
 // The content collection of the notes (issue 224): a cleaned note whose
@@ -30,6 +30,25 @@ describe('the entry types of the notes', () => {
             fileUrl: new URL('file:///notes/Twice.md')
         })
         expect(info).toEqual({ data: {}, body: '', slug: '', rawData: '' })
+    })
+
+    test('the warning names no note in a build at Cloudflare', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            for (const environment of [{}, { WORKERS_CI: '1' }]) {
+                const types = tolerantEntryTypes(new Map([['.md', entryType(true)]]), environment)
+                await types.get('.md')?.getEntryInfo({
+                    contents: '',
+                    fileUrl: new URL('file:///notes/Twice.md')
+                })
+            }
+            const [machine, cloud] = warn.mock.calls.map((call) => String(call[0]))
+            expect(machine).toContain('Twice.md cannot be read')
+            expect(cloud).toStartWith('[broken-notes] the properties of a note cannot be read')
+            expect(cloud).not.toMatch(/Twice|Map keys/u)
+        } finally {
+            warn.mockRestore()
+        }
     })
 
     test('a note that can be read is as before', async () => {

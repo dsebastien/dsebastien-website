@@ -20,7 +20,8 @@ import {
     sealOfCopy,
     sealRefusal,
     takedownStore,
-    withdrawnAttachmentKeys
+    withdrawnAttachmentKeys,
+    withoutNames
 } from './content-copy.ts'
 
 // The copy of the content store that a deployment builds (issue 32): the
@@ -79,6 +80,32 @@ describe('the copy of the content store of a deployment', () => {
         expect(state.atMain).toBe(true)
         expect(state.head).toBe(await git(copy, 'rev-parse', 'HEAD'))
         expect(state.refusal).toContain('changes')
+    })
+
+    // The review of issue 290: others can read the log of a build at Cloudflare.
+    test('names no file of the copy in the cloud', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        await commit(copy, 'Publish: 1 new')
+        await writeFile(join(copy, 'Secret note.md'), 'stray\n')
+        const { refusal } = await inspectContentCopy(copy, 'cloud')
+        expect(refusal).toContain('has 1 change(s)')
+        expect(refusal).not.toContain('Secret')
+        const thrown = await rejectionOf(checkContentCopy(copy, false, 'cloud'))
+        expect(thrown).toContain('has 1 change(s)')
+        expect(thrown).not.toContain('Secret')
+    })
+
+    test('hides the cause of a failed read in the cloud only', async () => {
+        const read = (): Promise<never> => Promise.reject(new Error('manifest/secret.json'))
+        expect(await rejectionOf(withoutNames('machine', 'the keys', read))).toBe(
+            'manifest/secret.json'
+        )
+        const hidden = await rejectionOf(withoutNames('cloud', 'the keys', read))
+        expect(hidden).toContain('the keys cannot be read')
+        expect(hidden).toContain('on the machine')
+        expect(hidden).not.toContain('secret')
+        expect(await withoutNames('cloud', 'the keys', () => Promise.resolve(3))).toBe(3)
     })
 
     test('says that a copy behind the content store is not at main', async () => {
@@ -720,6 +747,28 @@ describe('the seal of the copy of a deployment', () => {
         const state = await sealOfCopy(copy, key)
         expect(state.trusted).toBe(sealed)
         expect(state.refusal).toContain('files of the store: notes.txt (added)')
+    })
+
+    // The review of issue 290: others can read the log of a build at Cloudflare.
+    test('gives counts and the commit only in the cloud', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        const sealed = await git(copy, 'rev-parse', 'HEAD')
+        await mkdir(join(copy, 'notes', 'Secret folder'), { recursive: true })
+        await writeFile(join(copy, 'notes', 'Secret folder', 'Secret note.md'), 'text\n')
+        await writeFile(
+            join(copy, 'configuration.json'),
+            JSON.stringify({ denyList: ['Secret folder'] })
+        )
+        await git(copy, 'add', '--all')
+        const head = await commit(copy, 'A commit by hand')
+        const state = await sealOfCopy(copy, key, undefined, 'cloud')
+        expect(state.trusted).toBe(sealed)
+        expect(state.refusal).toContain(head)
+        expect(state.refusal).toContain('other files: 3')
+        expect(state.refusal).toContain('on the machine')
+        expect(state.refusal).not.toMatch(/secret|notes\.txt|\.md|\.json/iu)
+        expect((await sealOfCopy(copy, key)).refusal).toContain('Secret note.md')
     })
 
     // The owner decision of item 3: no confirmation for a new copy, the live

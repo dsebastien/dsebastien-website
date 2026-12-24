@@ -722,6 +722,7 @@ async function previewStep(run: DeployRun, step: 'join' | 'share'): Promise<read
 /** Runs a deployment. It never throws: a failure is in the result. */
 export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     const progress = run.progress
+    const cloud = run.place === 'cloud'
     const withdrawn = new Set(run.withdrawnKeys ?? [])
     // The keys of the copy, once read (`readKeys()`).
     let used = new Set<string>()
@@ -744,6 +745,23 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     let uploaded = 0
     let deleted = 0
     let stored: string[] | undefined
+
+    /** The files of failed deletions. The log of a build at Cloudflare names no removed file. */
+    const filesOf = (failed: readonly string[]): string =>
+        cloud
+            ? `${String(failed.length)} file(s): run the deployment on the machine to see them`
+            : failed.join('; ')
+
+    /** Adds the warnings of the history of the copy. They name files of the manifest, so in the cloud only their count. */
+    function warnOfHistory(found: readonly string[] | undefined): void {
+        if (cloud && found !== undefined && found.length > 0) {
+            warnings.push(
+                `${String(found.length)} warning(s) of the history of the copy: run the deployment on the machine to see them`
+            )
+        } else {
+            warnings.push(...(found ?? []))
+        }
+    }
 
     /** Deletes these keys. It gives the failures, one text per key. */
     async function remove(
@@ -807,7 +825,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             )
             removed = { notLive: [], inLive: [] }
         }
-        warnings.push(...(removed.warnings ?? []))
+        warnOfHistory(removed.warnings)
         forced = new Set([...withdrawn, ...removed.notLive.filter((key) => !used.has(key))])
         earlier = removed.inLive.filter((key) => !used.has(key) && !forced.has(key))
     }
@@ -833,7 +851,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                     ? null
                     : replaced.contentRevision
             )) ?? { notLive: [], inLive: [] }
-            warnings.push(...(removed.warnings ?? []))
+            warnOfHistory(removed.warnings)
             keys = withVariants(
                 [...new Set([...removed.notLive, ...removed.inLive])].filter(
                     (key) => !withdrawn.has(key)
@@ -870,7 +888,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         )
         if (failed.length > 0) {
             failures.push(
-                `the attachment storage kept files that must leave it: ${failed.join('; ')}`
+                `the attachment storage kept files that must leave it: ${filesOf(failed)}`
             )
         }
         warnings.push(
@@ -977,7 +995,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                 'a file can still be public: the attachment storage kept files of a takedown, of a forced removal or under a guard'
             )
             failures.push(
-                `the attachment storage kept files that must leave it: ${failed.join('; ')}`
+                `the attachment storage kept files that must leave it: ${filesOf(failed)}`
             )
         }
         // As the takedown of the tool: such a name can be a file of the takedown.
@@ -1006,7 +1024,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                 'a file can still be public: the attachment storage kept files under a guard'
             )
             failures.push(
-                `the attachment storage kept files that must leave it: ${failed.join('; ')}`
+                `the attachment storage kept files that must leave it: ${filesOf(failed)}`
             )
         }
     }
@@ -1043,7 +1061,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             return false
         }
         warnings.push(
-            `a takedown or a forced removal lies between the live release and this one (${between.join('; ')}), so the deployment counts as a takedown: its pages can still be live until a deployment is seen live`
+            `a takedown or a forced removal lies between the live release and this one (${cloud ? `${String(between.length)} commit(s)` : between.join('; ')}), so the deployment counts as a takedown: its pages can still be live until a deployment is seen live`
         )
         return true
     }
@@ -1112,7 +1130,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         const failed = await remove(storage, unused, false)
         if (failed.length > 0) {
             throw new Error(
-                `the attachment storage kept files that no release uses: ${failed.join('; ')}`
+                `the attachment storage kept files that no release uses: ${filesOf(failed)}`
             )
         }
         run.log(`deleted ${String(deleted)} files that no release uses from the attachment storage`)

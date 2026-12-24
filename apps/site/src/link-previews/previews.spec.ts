@@ -105,7 +105,9 @@ describe('the preview of a link card (CARD-06, CARD-07)', () => {
             warn: (line) => warnings.push(line)
         })
         expect(previews.get(previewKey(SOIL) ?? '')).toEqual({})
-        expect(warnings.join('\n')).toContain('garden.example/soil')
+        expect(warnings).toEqual([
+            'no preview for a link to garden.example: garden.example answered 503'
+        ])
         const soon = web({})
         await readLinkPreviews([SOIL], { cache, fetch: soon.fetch, now: NOW })
         expect(soon.asked).toEqual([])
@@ -113,6 +115,32 @@ describe('the preview of a link card (CARD-06, CARD-07)', () => {
         const retry = web({ 'https://garden.example/soil': () => html('') })
         await readLinkPreviews([SOIL], { cache, fetch: retry.fetch, now: later })
         expect(retry.asked).toEqual(['https://garden.example/soil'])
+    })
+
+    // The review of issue 290: the log of a build at Cloudflare is read by others.
+    test('a warning names the host only, never the path or the query of an address', async () => {
+        const page = (name: string): string => `https://${name}.example/secret-path?key=secret`
+        const fake = web({
+            [page('a')]: () => {
+                throw new Error(`cannot reach ${page('a')}`)
+            },
+            [page('b')]: () => html('<meta property="og:image" content="/secret-image">'),
+            'https://b.example/secret-image': () => html(''),
+            [page('c')]: () =>
+                new Response(null, { status: 302, headers: { location: 'https://[secret' } }),
+            [page('d')]: () =>
+                new Response(null, { status: 302, headers: { location: 'data:text/secret' } })
+        })
+        const warnings: string[] = []
+        await readLinkPreviews(
+            ['a', 'b', 'c', 'd'].map((name) => ({ url: page(name), video: false })),
+            { cache, fetch: fake.fetch, now: NOW, warn: (line) => warnings.push(line) }
+        )
+        expect(warnings).toHaveLength(4)
+        for (const name of ['a', 'b', 'c', 'd']) {
+            expect(warnings.join('\n')).toContain(`a link to ${name}.example: `)
+        }
+        expect(warnings.join('\n')).not.toContain('secret')
     })
 
     test('a thrown error, an image that is no image and an image that is too large fail softly', async () => {

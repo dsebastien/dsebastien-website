@@ -17,6 +17,7 @@ import {
     type RemovedCanvas,
     type RemovedNote
 } from './content-store.ts'
+import { isCloudBuild } from './build-environment.ts'
 import { contentClassOf, type ContentClass } from './content-class.ts'
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
 import {
@@ -49,12 +50,18 @@ import {
 } from './lists.ts'
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
-import { NoteProperties } from './note-properties.ts'
+import { brokenNoteLines, NoteProperties } from './note-properties.ts'
 import type { BrokenNote } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
 import { propertyLinksOf } from './properties.ts'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
-import { isInNoindexFolder, signalsOf, unusedNoindexFolders, type NoteSignals } from './noindex.ts'
+import {
+    isInNoindexFolder,
+    signalsOf,
+    unusedNoindexFolders,
+    unusedNoindexWarning,
+    type NoteSignals
+} from './noindex.ts'
 import {
     postFrom,
     postPropertiesOf,
@@ -251,16 +258,13 @@ async function read(): Promise<PublishedSite> {
     const classLists = await readClassLists()
     // The stats page exists only when the content store has stats (issue 58).
     const withStats = (await buildVaultStats()) !== undefined
-    for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
+    for (const unused of unusedNoindexFolders(noindexFolders, [
         ...published.map((note) => note.vaultPath),
         ...canvases.map((canvas) => canvas.vaultPath)
     ])) {
-        if (!warnedFolders.has(folder)) {
-            warnedFolders.add(folder)
-            const hint = near === undefined ? '' : `: did you mean "${near}"?`
-            console.warn(
-                `[noindex-folders] the noindex folder "${folder}" of configuration.json covers no published note${hint}`
-            )
+        if (!warnedFolders.has(unused.folder)) {
+            warnedFolders.add(unused.folder)
+            console.warn(`[noindex-folders] ${unusedNoindexWarning(unused, isCloudBuild())}`)
         }
     }
     // The properties of each note, read from its cleaned note with every date
@@ -886,18 +890,21 @@ const warnedBroken = new Set<string>()
 /**
  * Names each note whose page the build left out (issue 224): one line in the
  * output of the build, and one plain line in the file that
- * `BROKEN_NOTES_REPORT` names, which a deployment puts in its report.
+ * `BROKEN_NOTES_REPORT` names, which a deployment puts in its report. In a
+ * build at Cloudflare, one line with their count.
  */
 async function reportBrokenNotes(broken: readonly BrokenNote[]): Promise<void> {
-    const report = process.env['BROKEN_NOTES_REPORT']
-    for (const { vaultPath, reason, warning } of broken) {
-        if (warnedBroken.has(`${vaultPath}\n${reason}`)) {
-            continue
-        }
+    const file = process.env['BROKEN_NOTES_REPORT']
+    const fresh = broken.filter(
+        ({ vaultPath, reason }) => !warnedBroken.has(`${vaultPath}\n${reason}`)
+    )
+    for (const { vaultPath, reason } of fresh) {
         warnedBroken.add(`${vaultPath}\n${reason}`)
-        console.warn(`[broken-notes] "${vaultPath}": ${reason}`)
-        if (report !== undefined && report !== '') {
-            await appendFile(report, `${warning}\n`)
+    }
+    for (const { output, report } of brokenNoteLines(fresh, isCloudBuild())) {
+        console.warn(`[broken-notes] ${output}`)
+        if (file !== undefined && file !== '') {
+            await appendFile(file, `${report}\n`)
         }
     }
 }

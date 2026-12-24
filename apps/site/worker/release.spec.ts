@@ -2264,6 +2264,38 @@ describe('the cleanup of the object storage', () => {
         expect(result.warnings.join('\n')).toContain(FORCED)
     })
 
+    // The review of issue 290: others can read the log of a build at Cloudflare.
+    test('in the cloud, the result has counts only: no subject, no manifest file and no removed key', async () => {
+        const site = overLive({
+            stored: [A_NEW.key, GONE.key],
+            used: [A_NEW.key],
+            overrides: {
+                place: 'cloud',
+                releaseKeys: liveUses([A_NEW.key]),
+                removedKeys: () =>
+                    Promise.resolve({
+                        notLive: [GONE.key],
+                        inLive: [],
+                        warnings: ['manifest/secret.json at abc is not a manifest entry']
+                    }),
+                removalsBetween: () => Promise.resolve(['Takedown: Secret note'])
+            }
+        })
+        const result = await deployRelease({
+            ...site.run,
+            storage: {
+                ...site.storage,
+                remove: (key) => Promise.reject(new Error(`refused ${key}`))
+            }
+        })
+        const text = JSON.stringify(result).toLowerCase()
+        expect(text).not.toContain('secret')
+        expect(text).not.toContain(GONE.key)
+        expect(result.warnings.join('\n')).toContain('the live release and this one (1 commit(s))')
+        expect(result.warnings.join('\n')).toContain('1 warning(s) of the history')
+        expect(result.error).toContain('1 file(s)')
+    })
+
     test('counts as a takedown when a forced removal lies between: a failed cleanup fails it', async () => {
         const site = overLive({
             stored: [A_NEW.key, GONE.key],

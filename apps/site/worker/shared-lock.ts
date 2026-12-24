@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { isCloudBuild } from '../src/build-environment.ts'
 import { r2Claims } from './r2.ts'
 
 // One deployment at a time per target across places (issue 290, point 1,
@@ -152,7 +153,7 @@ export function isClaimName(name: string): boolean {
 
 /** `cloud` in a build of Workers Builds (`WORKERS_CI` is `1`), else `machine`. */
 export function placeOf(environment: Record<string, string | undefined>): Place {
-    return environment['WORKERS_CI'] === '1' ? 'cloud' : 'machine'
+    return isCloudBuild(environment) ? 'cloud' : 'machine'
 }
 
 function limitOf(place: Place): number {

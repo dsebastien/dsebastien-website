@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { pageFileOf, resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
 import { eachInPool } from '../../plugin/src/publishing/pool.ts'
+import { isCloudBuild } from './build-environment.ts'
 import { LLMS_FOLDER, llmsLinksOf, LLMS_PATH } from './llms.ts'
 import { ownCopy, readPageSignals, signalFindings, type PageSignals } from './search-signals.ts'
 import { BING_SITE_AUTH_PATH } from './site-files.ts'
@@ -110,12 +111,15 @@ export interface Findings {
  * @param home the file of the home page
  * @param notes the files of the note pages
  * @param targetOf where a link leads
+ * @param hideLinks true for a log that others can read (issue 290): a link that
+ * leads to no page can name a note that is not public, so only their count
  */
 export function siteFindings(
     pages: ReadonlyMap<string, BuiltPage>,
     home: string,
     notes: ReadonlySet<string>,
-    targetOf: (link: string) => LinkTarget
+    targetOf: (link: string) => LinkTarget,
+    hideLinks = false
 ): Findings {
     const stops: string[] = []
     const warnings: string[] = []
@@ -158,10 +162,13 @@ export function siteFindings(
     }
     // A link to the "not found" page, from any page: a reader would follow it.
     for (const [file, page] of pages) {
-        for (const link of new Set(page.links)) {
-            if (target(link).kind === 'missing') {
-                warnings.push(`${file} links to "${link}", which leads to no page`)
-            }
+        const missing = [...new Set(page.links)].filter((link) => target(link).kind === 'missing')
+        if (hideLinks && missing.length > 0) {
+            warnings.push(`${file} has ${String(missing.length)} link(s) that lead to no page`)
+        } else {
+            warnings.push(
+                ...missing.map((link) => `${file} links to "${link}", which leads to no page`)
+            )
         }
     }
     // The plain links from the home page, one step at a time (NAV-07).
@@ -354,7 +361,8 @@ export function siteChecks(): AstroIntegration {
                     pages,
                     pageFileOf(map.pages['/'] ?? 'index.html'),
                     notes,
-                    (link) => fileOfLink(link, map)
+                    (link) => fileOfLink(link, map),
+                    isCloudBuild()
                 )
                 const findings: Findings = {
                     stops: [

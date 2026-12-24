@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { noteHeader } from './note-header.ts'
-import { NoteProperties, readProperties } from './note-properties.ts'
+import { brokenNoteLines, NoteProperties, readProperties } from './note-properties.ts'
 import { propertiesOf } from './properties.ts'
 
 // The properties of a cleaned note, as the build reads them (issue 48, first
@@ -11,6 +11,29 @@ import { propertiesOf } from './properties.ts'
 function note(properties: string, text = '# Note\n'): string {
     return `---\n${properties}\n---\n\n${text}`
 }
+
+describe('the lines about the broken notes of a build', () => {
+    const broken = ['A', 'B'].map((name) => ({
+        vaultPath: `Pond/${name}.md`,
+        reason: `bad key of ${name}`,
+        warning: `The page of ${name} is offline.`
+    }))
+
+    test('name each note on a machine', () => {
+        expect(brokenNoteLines(broken, false)).toEqual([
+            { output: '"Pond/A.md": bad key of A', report: 'The page of A is offline.' },
+            { output: '"Pond/B.md": bad key of B', report: 'The page of B is offline.' }
+        ])
+    })
+
+    test('have a count only in a build at Cloudflare', () => {
+        const lines = brokenNoteLines(broken, true)
+        expect(lines).toHaveLength(1)
+        expect(lines[0]?.output).toStartWith('The pages of 2 note(s) are offline')
+        expect(JSON.stringify(lines)).not.toMatch(/Pond|bad key/u)
+        expect(brokenNoteLines([], true)).toEqual([])
+    })
+})
 
 describe('properties of a cleaned note', () => {
     test('reads the texts, the numbers, the truth values, the lists and the objects of the note', () => {
