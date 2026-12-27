@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+    commandWithin,
+    restartVariables,
     deployInCloud,
     deployPlaceOf,
     isDeployHook,
@@ -60,6 +62,10 @@ function world(
         guard?: () => Promise<string>
         hook?: string | undefined
         stopAt?: number
+        /** The claims that are there before the build, beside an old one of the cloud. */
+        existing?: string[]
+        /** The withdrawn keys by the revision. */
+        withdrawn?: (revision: string) => string[] | Error
         descends?: (head: string, revision: string) => boolean | undefined
     } = {}
 ) {
@@ -114,6 +120,10 @@ function world(
             Promise.resolve(
                 options.descends === undefined ? false : options.descends(head, revision)
             ),
+        withdrawnAt: (revision) => {
+            const keys = options.withdrawn?.(revision) ?? []
+            return keys instanceof Error ? Promise.reject(keys) : Promise.resolve(keys)
+        },
         fetchStore: () => {
             events.push('fetch store')
             return Promise.resolve()
@@ -123,7 +133,7 @@ function world(
                 events.push('list claims')
                 const names =
                     started === undefined
-                        ? [claim('cloud', 'old')]
+                        ? [claim('cloud', 'old'), ...(options.existing ?? [])]
                         : [claim('cloud', 'old'), ...(options.claims?.(minutes()) ?? [])]
                 return Promise.resolve(names.map((name) => ({ name })))
             }
@@ -506,15 +516,57 @@ describe('the wait for the build', () => {
         expect(result.error).toContain('21 minutes')
     })
 
-    test('fails about one minute after the claim left with no new release', async () => {
+    test('fails 3 minutes after the claim left with no new release', async () => {
         const { run, minutes } = world({
             claims: (at) => (at < 3 ? [claim('cloud', 'new')] : [])
         })
         const result = resultOf(await deployInCloud(run))
-        expect(minutes()).toBeGreaterThanOrEqual(4)
-        expect(minutes()).toBeLessThan(5)
+        expect(minutes()).toBeGreaterThanOrEqual(6)
+        expect(minutes()).toBeLessThan(7)
         expect(result).toMatchObject({ live: false })
         expect(result.error).toContain('builds of the Worker')
+    })
+
+    test('waits for a queued build after the claim of an earlier one left', async () => {
+        const { run } = world({
+            claims: (at) =>
+                at < 3
+                    ? [claim('cloud', 'earlier')]
+                    : at >= 5 && at < 20
+                      ? [claim('cloud', 'ours')]
+                      : [],
+            live: (at) => (at < 20 ? BEFORE : AFTER)
+        })
+        expect(resultOf(await deployInCloud(run))).toMatchObject({ live: true, error: null })
+    })
+
+    test('gives the claim of a queued build 21 minutes of its own', async () => {
+        const { run, minutes } = world({
+            claims: (at) =>
+                at < 14 ? [claim('cloud', 'earlier')] : at >= 15 ? [claim('cloud', 'ours')] : []
+        })
+        const result = resultOf(await deployInCloud(run))
+        expect(minutes()).toBeGreaterThanOrEqual(36)
+        expect(minutes()).toBeLessThan(37)
+        expect(result.error).toContain('21 minutes')
+    })
+
+    test('never waits more than 40 minutes from the start of the build', async () => {
+        const { run, minutes } = world({
+            claims: (at) =>
+                Math.floor(at) % 2 === 0 ? [claim('cloud', `n${String(Math.floor(at))}`)] : []
+        })
+        const result = resultOf(await deployInCloud(run))
+        expect(minutes()).toBeGreaterThanOrEqual(40)
+        expect(minutes()).toBeLessThan(41)
+        expect(result.error).toContain('40 minutes')
+    })
+
+    test('says that no build was seen, not that none started', async () => {
+        const { run } = world()
+        const { error } = resultOf(await deployInCloud(run))
+        expect(error).toContain('no build was seen')
+        expect(error).toContain('builds of the Worker')
     })
 
     test('ends the waiting only at a stop of the author', async () => {
@@ -540,6 +592,144 @@ describe('the wait for the build', () => {
             const outcome = await deployInCloud(run)
             expect(JSON.stringify(outcome) + lines.join()).not.toContain(HOOK_SECRET)
         }
+    })
+})
+
+describe('a claim of a machine that stays in the storage', () => {
+    test('keeps the build from a start that it would refuse: the machine deploys', async () => {
+        const { run, events } = world({ existing: [claim('machine', 'mine')], ...builds(2) })
+        const outcome = await deployInCloud(run)
+        expect(outcome).toMatchObject({ kind: 'machine', uploaded: 7 })
+        expect(outcome.kind === 'machine' && outcome.warning).toContain('claim of a machine')
+        expect(events.join()).not.toContain('git push')
+        expect(events).not.toContain('POST')
+    })
+})
+
+describe('the files that the guards withdrew', () => {
+    test.each([
+        [
+            'the copy withdraws a key that the live release does not',
+            (r: string) => (r === HEAD ? ['k'] : [])
+        ],
+        ['the lists cannot be read', () => new Error('no list')]
+    ])('deploys on the machine when %s', async (_name, withdrawn) => {
+        const { run, events } = world({ withdrawn, ...builds(2) })
+        expect(await deployInCloud(run)).toMatchObject({ kind: 'machine', uploaded: 0 })
+        expect(events).not.toContain('upload')
+    })
+
+    test('builds at Cloudflare when the live release withdrew them already', async () => {
+        const { run } = world({ withdrawn: () => ['k'], ...builds(2) })
+        expect((await deployInCloud(run)).kind).toBe('cloud')
+    })
+})
+
+describe('a host that answers with an older record for some seconds', () => {
+    /** The host gives these records first, then what the world gives. */
+    const answering = (run: CloudRun, answers: unknown[]): CloudRun => ({
+        ...run,
+        readRecord: () => (answers.length > 0 ? Promise.resolve(answers.shift()) : run.readRecord())
+    })
+
+    test('keeps the newest of the reads before the build', async () => {
+        const stale = record(OLDER, '2026-12-01T00:00:00Z')
+        const { run } = world({
+            before: record(HEAD, '2027-01-01T00:00:00Z'),
+            claims: () => [claim('cloud', 'new')],
+            live: (at) =>
+                at < 4 ? record(HEAD, '2027-01-01T00:00:00Z') : record(HEAD, '2027-01-01T01:00:00Z')
+        })
+        const result = resultOf(await deployInCloud(answering(run, [stale])))
+        expect(result.live).toBe(true)
+        const { run: again, minutes } = world({
+            before: record(HEAD, '2027-01-01T00:00:00Z'),
+            claims: () => [claim('cloud', 'new')],
+            live: (at) =>
+                at < 4 ? record(HEAD, '2027-01-01T00:00:00Z') : record(HEAD, '2027-01-01T01:00:00Z')
+        })
+        await deployInCloud(answering(again, [stale]))
+        expect(minutes()).toBeGreaterThanOrEqual(4)
+    })
+
+    test('takes a success from 3 reads in a row only', async () => {
+        let reads = 0
+        const { run, minutes } = world({
+            claims: () => [claim('cloud', 'new')],
+            // One answer of the new release, then the old one again, until minute 4.
+            live: (at) => (at >= 4 || reads++ === 0 ? AFTER : BEFORE)
+        })
+        expect(resultOf(await deployInCloud(run)).live).toBe(true)
+        expect(minutes()).toBeGreaterThanOrEqual(4)
+    })
+})
+
+describe('the restart after a pull', () => {
+    const held = (events: string[]) => ({
+        warning: undefined,
+        parentHoldsClaim: false,
+        restartEnvironment: { NOTES_DEPLOY_CLAIM_OF_RESTART: '1' },
+        shared: {
+            take: () => {
+                events.push('take claim')
+                return Promise.resolve()
+            },
+            release: () => Promise.resolve()
+        }
+    })
+
+    test('gets the hook and the shared lock when the pulled code has the cloud mode', async () => {
+        const events: string[] = []
+        expect(await restartVariables(held(events), HOOK, true)).toEqual({
+            NOTES_DEPLOY_CLAIM_OF_RESTART: '1',
+            NOTES_PRODUCTION_DEPLOY_HOOK: HOOK
+        })
+        expect(events).toEqual([])
+    })
+
+    test('gets neither when the pulled code has no cloud mode: the parent takes the lock', async () => {
+        const events: string[] = []
+        expect(await restartVariables(held(events), HOOK, false)).toEqual({
+            NOTES_DEPLOY_CLAIM_OF_RESTART: ''
+        })
+        expect(events).toEqual(['take claim'])
+    })
+})
+
+describe('a command with a time limit', () => {
+    const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
+
+    // The shape of a push with a hook: git, a shell, a program that holds the output.
+    test('stops the whole tree, also when a child of it keeps the output open', async () => {
+        await mkdir(join(ROOT, '.cache'), { recursive: true })
+        const folder = await mkdtemp(join(ROOT, '.cache', 'cloud-tree-'))
+        const late = join(folder, 'late').replaceAll('\\', '/')
+        try {
+            const start = Date.now()
+            const answer = await commandWithin(
+                ['git', '-c', `alias.slow=!sleep 15; echo late > '${late}'`, 'slow'],
+                { env: process.env, milliseconds: 2000 }
+            )
+            expect(Date.now() - start).toBeLessThan(10_000)
+            expect(answer.code).not.toBe(0)
+            await Bun.sleep(Math.max(start + 17_000 - Date.now(), 0))
+            expect(
+                await stat(late).then(
+                    () => 'written',
+                    () => 'absent'
+                )
+            ).toBe('absent')
+        } finally {
+            await rm(folder, { recursive: true, force: true })
+        }
+    }, 40_000)
+
+    test('gives the output and the code of a command that ends in time', async () => {
+        const answer = await commandWithin([process.execPath, '-e', 'console.log("done")'], {
+            env: process.env,
+            milliseconds: 30_000
+        })
+        expect(answer).toMatchObject({ code: 0, stdout: 'done\n' })
     })
 })
 

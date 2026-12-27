@@ -1,8 +1,19 @@
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { checkContentCopy, checkCopyForUpload, withdrawnAttachmentKeys } from './content-copy.ts'
 import { lockHeldBy, takeDeployLock } from './deploy-lock.ts'
-import { releaseImages, usedAttachmentKeys, deploymentRecordFrom } from './deployment.ts'
-import type { AheadResult, AheadRun, DeployResult, RunProgress } from './release.ts'
+import {
+    deploymentRecordFrom,
+    releaseImages,
+    usedAttachmentKeys,
+    type DeploymentRecord
+} from './deployment.ts'
+import {
+    LIVE_CHECKS,
+    type AheadResult,
+    type AheadRun,
+    type DeployResult,
+    type RunProgress
+} from './release.ts'
 import {
     CLAIM_PREFIX,
     claimOf,
@@ -32,8 +43,18 @@ export const BUILD_START_LIMIT_MS = 15 * 60_000
 /** The most time of a build from the moment that its claim is first seen. */
 export const BUILD_LIMIT_MS = 21 * 60_000
 
-/** How long the polls go on after the claim of the build left with nothing live. */
-export const CLAIM_GONE_MS = 60_000
+/**
+ * How long the polls go on after the claim of a build left with nothing live.
+ * That claim can be of an earlier build: a queued one clones and installs
+ * before its own claim.
+ */
+export const CLAIM_GONE_MS = 3 * 60_000
+
+/** The most time of the whole wait, from the start of the build. */
+export const BUILD_BOUND_MS = 40 * 60_000
+
+/** The reads in a row that must agree: after a switch, both releases answer for some seconds. */
+const READS = LIVE_CHECKS.inARow
 
 /** The pause between two polls. A stop request is read each second of it. */
 export const POLL_MS = 12_000
@@ -238,6 +259,82 @@ export async function underDeployLocks<T>(
     }
 }
 
+/**
+ * The variables of the restart of `--from-main`, once the clone is at the
+ * pulled code. Code with no cloud mode takes no shared lock in a restart, and
+ * would give the hook to the programs that it starts: this run takes the lock
+ * itself then, and gives no hook.
+ */
+export async function restartVariables(
+    held: Held,
+    hook: string | undefined,
+    pulledHasCloudMode: boolean
+): Promise<Record<string, string>> {
+    if (!pulledHasCloudMode) {
+        await held.shared.take()
+        return { [CLAIM_OF_RESTART]: '' }
+    }
+    return { ...held.restartEnvironment, ...(hook === undefined ? {} : { [HOOK_VARIABLE]: hook }) }
+}
+
+/** Stops a command with the programs that it started. */
+export async function stopTree(pid: number): Promise<void> {
+    const windows = process.platform === 'win32'
+    const killer = Bun.spawn(
+        windows
+            ? ['taskkill', '/pid', String(pid), '/T', '/F']
+            : ['pkill', '-TERM', '-P', String(pid)],
+        { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] }
+    )
+    await killer.exited
+    if (!windows) {
+        try {
+            process.kill(pid, 'SIGTERM')
+        } catch {
+            // It ended already.
+        }
+    }
+}
+
+/**
+ * Runs a command with a time limit on all of it. A program that it started
+ * can keep its output open (a git hook), so at the limit its tree is stopped
+ * and the read of its output ends. The code is then not 0.
+ */
+export async function commandWithin(
+    command: string[],
+    options: {
+        readonly env: Record<string, string | undefined>
+        readonly milliseconds: number
+    }
+): Promise<GitAnswer> {
+    const child = Bun.spawn(command, { env: options.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const readers = [child.stdout.getReader(), child.stderr.getReader()] as const
+    const textOf = async (reader: (typeof readers)[number]): Promise<string> => {
+        const decoder = new TextDecoder()
+        let text = ''
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+            text += decoder.decode(chunk.value, { stream: true })
+        }
+        return text + decoder.decode()
+    }
+    let stopping: Promise<unknown> | undefined
+    const timer = setTimeout(() => {
+        stopping = stopTree(child.pid).then(async () => {
+            child.kill('SIGKILL')
+            await Promise.all(readers.map((reader) => reader.cancel()))
+        })
+    }, options.milliseconds)
+    const [stdout, stderr, code] = await Promise.all([
+        textOf(readers[0]),
+        textOf(readers[1]),
+        child.exited
+    ])
+    clearTimeout(timer)
+    await stopping
+    return { code: stopping !== undefined && code === 0 ? 1 : code, stdout, stderr }
+}
+
 export interface GitAnswer {
     readonly code: number
     readonly stdout: string
@@ -258,6 +355,8 @@ export interface CloudRun {
     /** The checks of the copy of the content store; it gives its commit (`copyUploadPorts()`). */
     readonly guard: () => Promise<string>
     readonly removalsBetween: (from: string, to: string) => Promise<string[] | undefined>
+    /** The keys that the guards withdrew at this revision of the copy (`withdrawn.json`). */
+    readonly withdrawnAt: (revision: string) => Promise<readonly string[]>
     /** True when `head` is `revision` or one of its ancestors; `undefined` or a failure when the copy cannot say. */
     readonly descendsFromHead: (head: string, revision: string) => Promise<boolean | undefined>
     readonly fetchStore: () => Promise<unknown>
@@ -343,6 +442,35 @@ interface Ahead {
     readonly warnings: readonly string[]
 }
 
+/** The record that the host gives now, or `undefined` for none or a failed read. */
+async function recordNow(run: CloudRun): Promise<DeploymentRecord | undefined> {
+    return deploymentRecordFrom(await run.readRecord().catch(() => undefined))
+}
+
+/**
+ * The live record before the build: the newest of some reads, as a host can
+ * answer with the release before for some seconds. It throws when one read
+ * fails or gives no record.
+ */
+async function liveBefore(run: CloudRun): Promise<DeploymentRecord> {
+    let newest: DeploymentRecord | undefined
+    for (let read = 1; read <= READS; read += 1) {
+        const record = deploymentRecordFrom(await run.readRecord())
+        if (record === undefined) {
+            throw new Error('no record of the live release')
+        }
+        // The times have one form, so their order is the order of the texts.
+        newest = newest === undefined || record.builtAt > newest.builtAt ? record : newest
+        if (read < READS) {
+            await run.wait(LIVE_CHECKS.pause)
+        }
+    }
+    if (newest === undefined) {
+        throw new Error('no record of the live release')
+    }
+    return newest
+}
+
 /** Waits for the release of the build, within its limits. */
 async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> {
     const result = (
@@ -374,28 +502,46 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
         await run.fetchStore().catch(() => undefined)
         return (await ask()) === true
     }
-    const start = run.now().getTime()
-    let seen: number | undefined
-    let gone: number | undefined
-    for (;;) {
-        const record = deploymentRecordFrom(await run.readRecord().catch(() => undefined))
+    /** The content revision of the release of the build, when the host gives it now. */
+    const released = async (): Promise<string | undefined> => {
+        const record = await recordNow(run)
         const revision = record?.contentRevision ?? undefined
-        if (
-            record !== undefined &&
+        return record !== undefined &&
             revision !== undefined &&
             record.builtAt !== ahead.builtAt &&
             (await holdsHead(revision))
-        ) {
+            ? revision
+            : undefined
+    }
+    const start = run.now().getTime()
+    /** The claims of builds seen so far. */
+    const builds = new Set<string>()
+    /** When the newest of them was first seen. */
+    let seen: number | undefined
+    let gone: number | undefined
+    for (;;) {
+        let revision = await released()
+        for (let read = 1; read < READS && revision !== undefined; read += 1) {
+            await run.wait(LIVE_CHECKS.pause)
+            revision = await released()
+        }
+        if (revision !== undefined) {
             return result('ok', null, revision)
         }
         const claims = await run.claims.list(CLAIM_PREFIX).catch(() => undefined)
         const now = run.now().getTime()
         if (claims !== undefined) {
-            const building = claims.some(
-                ({ name }) => !ahead.claims.has(name) && claimOf(name)?.place === 'cloud'
-            )
-            if (building) {
-                seen ??= now
+            const building = claims
+                .map(({ name }) => name)
+                .filter((name) => !ahead.claims.has(name) && claimOf(name)?.place === 'cloud')
+            if (building.length > 0) {
+                // A new claim, also a queued build after an earlier one, has its own time.
+                if (building.some((name) => !builds.has(name))) {
+                    seen = now
+                }
+                for (const name of building) {
+                    builds.add(name)
+                }
                 gone = undefined
             } else if (seen !== undefined) {
                 gone ??= now
@@ -404,7 +550,13 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
         if (seen === undefined && now - start >= BUILD_START_LIMIT_MS) {
             return result(
                 'failed',
-                `no build started at Cloudflare in 15 minutes, and the new version is not online: ${LOOK}`
+                `no build was seen at Cloudflare in 15 minutes, and the new version is not online (a build can have started and failed): ${LOOK}`
+            )
+        }
+        if (now - start >= BUILD_BOUND_MS) {
+            return result(
+                'failed',
+                `the new version is not online 40 minutes after the start of the build at Cloudflare: ${LOOK}`
             )
         }
         if (gone !== undefined && now - gone >= CLAIM_GONE_MS) {
@@ -413,7 +565,7 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
                 `the build at Cloudflare ended and the new version is not online: ${LOOK}`
             )
         }
-        if (seen !== undefined && now - seen >= BUILD_LIMIT_MS) {
+        if (gone === undefined && seen !== undefined && now - seen >= BUILD_LIMIT_MS) {
             return result(
                 'failed',
                 `the new version is not online 21 minutes after the build at Cloudflare started: ${LOOK}`
@@ -450,8 +602,8 @@ export async function deployInCloud(run: CloudRun): Promise<CloudOutcome> {
     let head: string
     let builtAt: string
     try {
-        const live = deploymentRecordFrom(await run.readRecord())
-        if (live === undefined || live.contentRevision === null) {
+        const live = await liveBefore(run)
+        if (live.contentRevision === null) {
             throw new Error('no live content revision')
         }
         head = await run.guard()
@@ -462,10 +614,15 @@ export async function deployInCloud(run: CloudRun): Promise<CloudOutcome> {
         if (removals.length > 0) {
             return machine('the release takes notes away, which counts as a takedown')
         }
+        // A withdrawn file is public until a deployment deletes it: never wait for a build.
+        const before = new Set(await run.withdrawnAt(live.builtFrom ?? live.contentRevision))
+        if ((await run.withdrawnAt(head)).some((key) => !before.has(key))) {
+            return machine('the guards withdrew a file since the live release')
+        }
         builtAt = live.builtAt
     } catch {
         // The deployment on the machine gives the cause, and deletes what must leave.
-        return machine('whether the release takes notes away cannot be told')
+        return machine('whether the release takes notes or files away cannot be told')
     }
     const { hook } = run
     if (hook === undefined || !isDeployHook(hook)) {
@@ -485,6 +642,17 @@ export async function deployInCloud(run: CloudRun): Promise<CloudOutcome> {
     const uploaded = ahead.attachments + ahead.variants
     const claims = await run.claims.list(CLAIM_PREFIX)
     await progress.checkpoint()
+    if (claims.some(({ name }) => claimOf(name)?.place === 'machine')) {
+        // The build would refuse it: a release of the claim of this run that failed, or another machine.
+        return {
+            kind: 'machine',
+            reason: 'a claim of a machine is in the object storage, which a build refuses',
+            warning:
+                'a claim of a machine was still in the object storage, so no build started at Cloudflare and this machine deployed',
+            uploaded,
+            warnings: ahead.warnings
+        }
+    }
     // A step that never stops by force: a stop ends the waiting, with a result.
     progress.start('live')
     const failure = await startBuild(run, hook)

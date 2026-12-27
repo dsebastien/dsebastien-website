@@ -32,11 +32,13 @@ import {
     withoutNames
 } from '../apps/site/worker/content-copy.ts'
 import {
+    commandWithin,
     copyUploadPorts,
     deployInCloud,
     deployPlaceOf,
-    HOOK_VARIABLE,
     reasonForMachine,
+    restartVariables,
+    stopTree,
     takeDeployHook,
     underDeployLocks,
     type Held
@@ -254,24 +256,6 @@ async function run(
     }
 }
 
-/** Stops a command with the programs that it started. */
-async function stopTree(pid: number): Promise<void> {
-    const killer =
-        process.platform === 'win32'
-            ? Bun.spawn(['taskkill', '/pid', String(pid), '/T', '/F'], {
-                  env: process.env,
-                  stdio: ['ignore', 'ignore', 'ignore']
-              })
-            : Bun.spawn(['pkill', '-TERM', '-P', String(pid)], {
-                  env: process.env,
-                  stdio: ['ignore', 'ignore', 'ignore']
-              })
-    await killer.exited
-    if (process.platform !== 'win32') {
-        process.kill(pid, 'SIGTERM')
-    }
-}
-
 /** The output of a git command in a folder, without its end of line. */
 async function git(folder: string, ...command: string[]): Promise<string> {
     const child = Bun.spawn(['git', '-C', folder, ...command], {
@@ -349,6 +333,11 @@ async function fromMain(
         )
     }
     await run(['bun', 'install', '--frozen-lockfile'])
+    const restart = await restartVariables(
+        held,
+        HOOK,
+        await Bun.file(join(ROOT, 'apps', 'site', 'worker', 'cloud-deploy.ts')).exists()
+    )
     const child = Bun.spawn(
         ['bun', join(ROOT, 'scripts', 'deploy.ts'), ...args.filter((arg) => arg !== '--from-main')],
         {
@@ -357,8 +346,7 @@ async function fromMain(
             env: {
                 ...process.env,
                 ...lockWarningFor(held.warning),
-                ...held.restartEnvironment,
-                ...(HOOK === undefined ? {} : { [HOOK_VARIABLE]: HOOK })
+                ...restart
             },
             stdio: ['inherit', 'pipe', 'inherit']
         }
@@ -478,19 +466,12 @@ async function cloudDeploy(
                 progress,
                 log: say
             }),
-        git: async (args) => {
-            const child = Bun.spawn(['git', '-C', ROOT, ...args], {
+        withdrawnAt: (revision) => withdrawnAttachmentKeys(copy, revision),
+        git: (args) =>
+            commandWithin(['git', '-C', ROOT, ...args], {
                 env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-                stdio: ['ignore', 'pipe', 'pipe'],
-                timeout: PUSH_MS
-            })
-            const [stdout, stderr, code] = await Promise.all([
-                new Response(child.stdout).text(),
-                new Response(child.stderr).text(),
-                child.exited
-            ])
-            return { code, stdout, stderr }
-        },
+                milliseconds: PUSH_MS
+            }),
         post: async (address) => {
             const response = await fetch(address, {
                 method: 'POST',
