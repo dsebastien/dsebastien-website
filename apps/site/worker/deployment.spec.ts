@@ -12,6 +12,8 @@ import {
     checkOutput,
     checkOutputAnalytics,
     checkOutputLimits,
+    fileCountWarning,
+    hostedFiles,
     checkOutputPolicy,
     deploymentRecordFrom,
     deployToken,
@@ -571,6 +573,30 @@ describe('the limits of the host', () => {
     })
 })
 
+describe('the warning before the limit of files (issue 232)', () => {
+    test('says nothing below 90,000 files, or when the count is not known', () => {
+        expect(fileCountWarning(89_999)).toBeUndefined()
+        expect(fileCountWarning(undefined)).toBeUndefined()
+    })
+
+    test('warns from 90,000 files, with the count and the limit', () => {
+        const warning = fileCountWarning(90_000)
+        expect(warning).toContain('90000 files')
+        expect(warning).toContain('100000')
+    })
+
+    test('counts the files that the host takes only', async () => {
+        await withFolder(async (folder) => {
+            await mkdir(join(folder, '-'), { recursive: true })
+            await writeFile(join(folder, 'index.html'), 'home')
+            await writeFile(join(folder, '-', 'home.md'), 'home')
+            await writeFile(join(folder, '-', 'resolver-map.json'), '{}')
+            await writeFile(join(folder, '.assetsignore'), ASSETS_IGNORE)
+            expect(await hostedFiles(folder)).toBe(2)
+        })
+    })
+})
+
 describe('the deployment record', () => {
     const RECORD = {
         contentRevision: 'a'.repeat(40),
@@ -627,6 +653,17 @@ describe('the deployment record', () => {
         })
         expect(deploymentRecordFrom({ ...RECORD, newContentStore: false })).toBeUndefined()
         expect(deploymentRecordFrom({ ...RECORD, newContentStore: 'yes' })).toBeUndefined()
+    })
+
+    // Issue 232: a build at Cloudflare tells the machine that waits how many files it has.
+    test('reads the count of the files, and nothing else in its place', () => {
+        expect(deploymentRecordFrom({ ...RECORD, files: 78_002 })).toEqual({
+            ...RECORD,
+            files: 78_002
+        })
+        for (const files of [0, -1, 1.5, '78002', null]) {
+            expect(deploymentRecordFrom({ ...RECORD, files })).toBeUndefined()
+        }
     })
 
     // R104: the takedown on a state that is not sealed builds the trusted sealed state.

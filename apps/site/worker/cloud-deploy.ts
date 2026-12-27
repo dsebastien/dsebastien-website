@@ -3,6 +3,7 @@ import { checkContentCopy, checkCopyForUpload, withdrawnAttachmentKeys } from '.
 import { lockHeldBy, takeDeployLock } from './deploy-lock.ts'
 import {
     deploymentRecordFrom,
+    fileCountWarning,
     releaseImages,
     usedAttachmentKeys,
     type DeploymentRecord
@@ -476,7 +477,8 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
     const result = (
         build: DeployResult['build'],
         error: string | null,
-        revision: string = ahead.head
+        revision: string = ahead.head,
+        warnings: readonly string[] = ahead.warnings
     ): DeployResult => ({
         build,
         deploy: build,
@@ -485,7 +487,7 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
         contentRevision: revision,
         uploaded: ahead.uploaded,
         deleted: 0,
-        warnings: ahead.warnings,
+        warnings,
         error
     })
     const holdsHead = async (revision: string): Promise<boolean> => {
@@ -502,15 +504,15 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
         await run.fetchStore().catch(() => undefined)
         return (await ask()) === true
     }
-    /** The content revision of the release of the build, when the host gives it now. */
-    const released = async (): Promise<string | undefined> => {
+    /** The content revision and the files of the release of the build, when the host gives it now. */
+    const released = async (): Promise<{ revision: string; files?: number } | undefined> => {
         const record = await recordNow(run)
         const revision = record?.contentRevision ?? undefined
         return record !== undefined &&
             revision !== undefined &&
             record.builtAt !== ahead.builtAt &&
             (await holdsHead(revision))
-            ? revision
+            ? { revision, ...(record.files === undefined ? {} : { files: record.files }) }
             : undefined
     }
     const start = run.now().getTime()
@@ -520,13 +522,20 @@ async function waitForBuild(run: CloudRun, ahead: Ahead): Promise<DeployResult> 
     let seen: number | undefined
     let gone: number | undefined
     for (;;) {
-        let revision = await released()
-        for (let read = 1; read < READS && revision !== undefined; read += 1) {
+        let release = await released()
+        for (let read = 1; read < READS && release !== undefined; read += 1) {
             await run.wait(LIVE_CHECKS.pause)
-            revision = await released()
+            release = await released()
         }
-        if (revision !== undefined) {
-            return result('ok', null, revision)
+        if (release !== undefined) {
+            // The warnings of the build stay in its log at Cloudflare: this one comes from its record.
+            const warning = fileCountWarning(release.files)
+            return result(
+                'ok',
+                null,
+                release.revision,
+                warning === undefined ? ahead.warnings : [...ahead.warnings, warning]
+            )
         }
         const claims = await run.claims.list(CLAIM_PREFIX).catch(() => undefined)
         const now = run.now().getTime()

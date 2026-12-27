@@ -445,6 +445,9 @@ export interface HostLimits {
 /** The limits of the host on its paid plan (R75): 100,000 files, 25 MiB per file. */
 export const HOST_LIMITS: HostLimits = { files: 100_000, fileSize: 25 * 1024 * 1024 }
 
+/** The count of files from which a deployment warns (issue 232): 10,000 before the limit of the host. */
+export const FILE_WARNING = 90_000
+
 /** The class of a file of the output, for the counts: its first folder, two levels under `-/`. */
 function classOf(name: string): string {
     const parts = name.split('/')
@@ -452,6 +455,34 @@ function classOf(name: string): string {
         return '/'
     }
     return parts[0] === '-' && parts.length > 2 ? `-/${parts[1] ?? ''}` : (parts[0] ?? '/')
+}
+
+/** The names of the files of the output that go to the host, relative to its folder. */
+async function hostedNames(folder: string): Promise<string[]> {
+    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+    return entries
+        .filter((entry) => entry.isFile())
+        .map((entry) =>
+            join(entry.parentPath, entry.name)
+                .slice(folder.length + 1)
+                .replaceAll('\\', '/')
+        )
+        .filter((name) => !NOT_UPLOADED.has(name))
+}
+
+/** The number of files of the output that go to the host. */
+export async function hostedFiles(folder: string): Promise<number> {
+    return (await hostedNames(folder)).length
+}
+
+/**
+ * The warning of a release that comes near the limit of files of the host
+ * (issue 232), or `undefined`: above the limit, `checkOutputLimits()` stops it.
+ */
+export function fileCountWarning(files: number | undefined): string | undefined {
+    return files === undefined || files < FILE_WARNING
+        ? undefined
+        : `the site has ${String(files)} files, and the host refuses a new version above ${String(HOST_LIMITS.files)}: make room before then`
 }
 
 /**
@@ -465,21 +496,11 @@ export async function checkOutputLimits(
     folder: string,
     limits: HostLimits = HOST_LIMITS
 ): Promise<string | undefined> {
-    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+    const names = await hostedNames(folder)
+    const files = names.length
     const counts = new Map<string, number>()
     const large: string[] = []
-    let files = 0
-    for (const entry of entries) {
-        if (!entry.isFile()) {
-            continue
-        }
-        const name = join(entry.parentPath, entry.name)
-            .slice(folder.length + 1)
-            .replaceAll('\\', '/')
-        if (NOT_UPLOADED.has(name)) {
-            continue
-        }
-        files += 1
+    for (const name of names) {
         counts.set(classOf(name), (counts.get(classOf(name)) ?? 0) + 1)
         if ((await stat(join(folder, name))).size > limits.fileSize) {
             large.push(name)
@@ -545,6 +566,12 @@ export interface DeploymentRecord extends ReleaseBuild {
      * variants.
      */
     readonly variants?: number
+    /**
+     * The number of files that the release put on the host (issue 232), so
+     * that a machine that waits for a build at Cloudflare can warn before
+     * the limit. Missing in a record of a release deployed before it existed.
+     */
+    readonly files?: number
 }
 
 const REVISION = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u
@@ -576,7 +603,12 @@ export function deploymentRecordFrom(value: unknown): DeploymentRecord | undefin
     if (build === undefined || typeof value !== 'object' || value === null) {
         return undefined
     }
-    let move: { newContentStore?: true; variants?: number; builtFrom?: string } = {}
+    let move: {
+        newContentStore?: true
+        variants?: number
+        files?: number
+        builtFrom?: string
+    } = {}
     if ('newContentStore' in value && value.newContentStore !== undefined) {
         if (value.newContentStore !== true) {
             return undefined
@@ -592,6 +624,16 @@ export function deploymentRecordFrom(value: unknown): DeploymentRecord | undefin
             return undefined
         }
         move = { ...move, variants: value.variants }
+    }
+    if ('files' in value && value.files !== undefined) {
+        if (
+            typeof value.files !== 'number' ||
+            !Number.isSafeInteger(value.files) ||
+            value.files < 1
+        ) {
+            return undefined
+        }
+        move = { ...move, files: value.files }
     }
     if ('builtFrom' in value && value.builtFrom !== undefined) {
         if (typeof value.builtFrom !== 'string' || !REVISION.test(value.builtFrom)) {

@@ -21,6 +21,8 @@ import {
     checkOutput,
     ASSETS_IGNORE,
     checkOutputLimits,
+    fileCountWarning,
+    hostedFiles,
     deploymentRecordFrom,
     HOST_LIMITS,
     type DeploymentRecord,
@@ -1252,11 +1254,16 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             if (output !== undefined) {
                 throw new Error(output)
             }
+            await writeFile(join(dist, '_headers'), run.headers)
+            await writeFile(join(dist, '.assetsignore'), ASSETS_IGNORE)
+            // The record itself is one more file of the host.
+            const files = (await hostedFiles(dist)) + 1
             record = {
                 contentRevision: run.contentRevision,
                 siteRevision: run.siteRevision,
                 builtAt: timeOf(run.now()),
                 variants: VARIANT_GENERATION,
+                files,
                 ...(run.builtFrom === undefined ? {} : { builtFrom: run.builtFrom }),
                 ...(replaced === undefined
                     ? {}
@@ -1265,8 +1272,6 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                     ? { newContentStore: true as const }
                     : {})
             }
-            await writeFile(join(dist, '_headers'), run.headers)
-            await writeFile(join(dist, '.assetsignore'), ASSETS_IGNORE)
             await writeFile(
                 join(dist, DEPLOYMENT_RECORD_FILE),
                 `${JSON.stringify(record, null, 4)}\n`
@@ -1275,6 +1280,10 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             const limits = await checkOutputLimits(dist, run.limits ?? HOST_LIMITS)
             if (limits !== undefined) {
                 throw new Error(limits)
+            }
+            const warning = fileCountWarning(files)
+            if (warning !== undefined) {
+                warnings.push(warning)
             }
             build = 'ok'
         } catch (failure) {

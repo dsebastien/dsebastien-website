@@ -307,6 +307,8 @@ Also decided: before any build work, a small prototype proves that Astro renders
 
 14. Option E (no content store, R2 as the store of record, with the three compensations of the author): later. The author decides it after the timing table of issue 231 and after step 5. Until then, the new objects of steps 1 and 5 are stored under the hash of their content, so that E stays open.
 
+15. The state on 2026-12-27, when issue 232 closed: phase A is done, full builds run at Cloudflare (issue 290), and the warning of decision 11 is built (R202). Nothing of section 12 is built, not even the prototype. The path to C waits. A new ticket opens when the site has 90,000 files (78,002 on 2026-12-26), when a build at Cloudflare takes more than 17 of its 20 minutes, or when the author asks for it.
+
 ## 15. Item 4b of issue 232: the click on Publish and the check
 
 The path of a click, decided by the author on 2026-12-08: read the run journal, read only the ticked notes from Obsidian at the click (R140) with the guards and the link names from the index of facts, write one sealed commit and push it; the push is the conditional write. Target: a click on Publish of a few notes reaches the push in under 15 s on a vault of 21,000 notes. The slices, in order:

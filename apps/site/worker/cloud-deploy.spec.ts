@@ -445,6 +445,18 @@ describe('the wait for the build', () => {
         expect(events.at(-1)).toBe('end live')
     })
 
+    // Issue 232: the log of the build is at Cloudflare, so its record tells the count.
+    test('warns when the release of the build comes near the limit of files', async () => {
+        const live = (files: number) => (minutes: number) =>
+            minutes < 5 ? BEFORE : { ...(AFTER as object), files }
+        const near = world({ ...builds(5), live: live(90_000) })
+        const { warnings } = resultOf(await deployInCloud(near.run))
+        expect(warnings).toHaveLength(2)
+        expect(warnings[1]).toContain('90000 files')
+        const far = world({ ...builds(5), live: live(89_999) })
+        expect(resultOf(await deployInCloud(far.run)).warnings).toEqual(['one'])
+    })
+
     test('takes a descendant of the head, after a fetch of a revision that it lacks', async () => {
         let fetched = false
         const { run } = world({
