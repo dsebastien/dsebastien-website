@@ -1722,7 +1722,7 @@ export async function makeVariants(
 export interface AheadRun extends VariantRun {
     readonly storage: AttachmentStorage
     /** The checks of the copy of the content store (`checkCopyForUpload()`). It throws when it refuses. */
-    readonly guard: () => Promise<void>
+    readonly guard: () => Promise<unknown>
     /** Checks, after the reads of the copy, that it is still what `guard` checked. It throws when not. */
     readonly unmoved: () => Promise<void>
     /** The keys of the attachments of the published entries of the copy. */
@@ -1730,6 +1730,8 @@ export interface AheadRun extends VariantRun {
     /** The keys that the guards withdrew (`withdrawn.json` of the copy). */
     readonly withdrawnKeys: () => Promise<readonly string[]>
     readonly images: () => Promise<readonly ReleaseImage[]>
+    /** The steps, the counts and the stop request, as `DeployRun.progress`. */
+    readonly progress?: RunProgress
 }
 
 /** What an upload ahead of a build did. */
@@ -1780,7 +1782,7 @@ export async function uploadAhead(run: AheadRun): Promise<AheadResult> {
         },
         recheck
     )
-    const made = await makeVariants({ ...run, recheck }, images, run.storage, stored)
+    const made = await makeVariants({ ...run, recheck }, images, run.storage, stored, run.progress)
     return {
         attachments,
         images: images.length,

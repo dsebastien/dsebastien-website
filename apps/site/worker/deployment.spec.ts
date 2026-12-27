@@ -676,6 +676,7 @@ describe('the token of a deployment', () => {
                 AWS_SECRET_ACCESS_KEY: 'three',
                 OPENAI_API_KEY: 'four',
                 Db_Password: 'five',
+                NOTES_PRODUCTION_DEPLOY_HOOK: 'six',
                 PATH: '/usr/bin',
                 SSH_AUTH_SOCK: '/run/agent',
                 HOME: '/home/test'

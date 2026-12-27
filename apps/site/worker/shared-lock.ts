@@ -129,7 +129,8 @@ export function claimKeyOf(claim: Claim): string {
     return `${CLAIM_PREFIX}${String(claim.startedAt)}-${String(claim.expiresAt)}-${claim.place}-${claim.id}`
 }
 
-function claimOf(name: string): Claim | undefined {
+/** The claim that the name of an object says, or `undefined` for another name. */
+export function claimOf(name: string): Claim | undefined {
     if (!name.startsWith(CLAIM_PREFIX)) {
         return undefined
     }

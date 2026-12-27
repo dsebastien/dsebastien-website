@@ -2,18 +2,9 @@ import { readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import {
-    checkContentCopy,
-    checkCopyForUpload,
-    withdrawnAttachmentKeys
-} from '../apps/site/worker/content-copy.ts'
+import { copyUploadPorts, takeDeployHook } from '../apps/site/worker/cloud-deploy.ts'
 import { processIsAlive, takeDeployLock } from '../apps/site/worker/deploy-lock.ts'
-import {
-    deployToken,
-    releaseImages,
-    targetFrom,
-    usedAttachmentKeys
-} from '../apps/site/worker/deployment.ts'
+import { deployToken, targetFrom } from '../apps/site/worker/deployment.ts'
 import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-variants.ts'
 import { r2Storage } from '../apps/site/worker/r2.ts'
 import { takeSharedLockFor, type SharedLock } from '../apps/site/worker/shared-lock.ts'
@@ -43,6 +34,9 @@ import { recordOfHost, uploadAhead } from '../apps/site/worker/release.ts'
 // `apps/site/worker/release.ts`.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+// The same env file as a deployment can hold the deploy hook: no child of this command gets it.
+takeDeployHook(process.env)
 
 const { values } = parseArgs({
     args: Bun.argv.slice(2),
@@ -96,23 +90,8 @@ async function main(): Promise<number> {
         if (lock.warning !== undefined) {
             console.warn(lock.warning)
         }
-        let head: string | undefined
         const result = await uploadAhead({
-            guard: async () => {
-                head = await checkCopyForUpload(
-                    store,
-                    process.env,
-                    await recordOfHost(`https://${target.host}/`)
-                )
-            },
-            unmoved: async () => {
-                if ((await checkContentCopy(store, false)) !== head) {
-                    throw new Error('the copy of the content store moved: run the command again')
-                }
-            },
-            withdrawnKeys: () => withdrawnAttachmentKeys(store),
-            usedKeys: () => usedAttachmentKeys(store),
-            images: () => releaseImages(store),
+            ...copyUploadPorts(store, process.env, () => recordOfHost(`https://${target.host}/`)),
             storage: r2Storage({ accountId: target.accountId, bucket: target.bucket, token }),
             attachments: attachmentFolder(attachments),
             encode: encodeVariants,

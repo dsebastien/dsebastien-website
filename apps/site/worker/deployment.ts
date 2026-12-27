@@ -612,12 +612,12 @@ export function deploymentRecordFrom(value: unknown): DeploymentRecord | undefin
 /** The variables that can hold the token of a deployment, in their order. */
 const TOKEN_VARIABLES = ['NOTES_DEPLOY_CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN'] as const
 
-/** The words of the names of the variables that can hold a secret, in any letter case. */
-const SECRET_WORDS = /TOKEN|SECRET|KEY|PASSWORD/iu
+/** The words of the names of the variables that can hold a secret, in any letter case (a deploy hook is one). */
+const SECRET_WORDS = /TOKEN|SECRET|KEY|PASSWORD|HOOK/iu
 
 /**
  * The environment without every variable whose name holds TOKEN, SECRET,
- * KEY or PASSWORD, in any letter case: the steps that run code of packages
+ * KEY, PASSWORD or HOOK, in any letter case: the steps that run code of packages
  * (the pull, the install, the build) never get the token of the deployment
  * or another secret of the machine.
  */
