@@ -42,7 +42,26 @@ const SENDER_AGENT = 'dsebastien-website-csp-report'
  */
 export const NEUTRAL_ADDRESS = '127.0.0.1'
 
-/** The most events of a UTC day, for the production host and for the preview host each. */
+/**
+ * The violations that are known noise (issue 281, R203), as directive and
+ * blocked keyword: they come from the browser of the reader or its extensions,
+ * and they filled the daily cap. They send no event and count for nothing. The
+ * site cannot cause them unseen:
+ * - `inline`: the build allows the hash of every inline script and style of its
+ *   pages, and stops on a `style` attribute (`apps/site/src/page-policy.ts`);
+ * - `data` fonts and `eval`: the site has neither, and the browser tests fail
+ *   on anything that the policy blocks on their pages.
+ * A blocked address of a host is never noise: it is the signal.
+ */
+const NOISE: ReadonlySet<string> = new Set([
+    'script-src-elem inline',
+    'style-src-elem inline',
+    'style-src-attr inline',
+    'font-src data',
+    'script-src eval'
+])
+
+/** The most events of a UTC day, for the production host and for the preview host each (two Workers). */
 export const DAILY_EVENT_CAP = 100
 
 /** The name of the one instance of the cap: one count for the whole Worker. */
@@ -339,7 +358,7 @@ function eventRequest(violation: Violation, siteId: string, origin: string): Req
     })
 }
 
-/** Sends the events of the violations, one by one, while the cap allows them. */
+/** Sends the events of the violations that are no known noise, one by one, while the cap allows them. */
 async function send(
     violations: readonly Violation[],
     settings: CspReportSettings,
@@ -350,7 +369,10 @@ async function send(
         return
     }
     try {
-        for (const violation of violations.slice(0, EVENTS_PER_REQUEST)) {
+        const signals = violations.filter(
+            ({ directive, blocked }) => !NOISE.has(`${directive} ${blocked}`)
+        )
+        for (const violation of signals.slice(0, EVENTS_PER_REQUEST)) {
             if (!(await cap.take())) {
                 return
             }

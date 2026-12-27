@@ -188,11 +188,10 @@ describe('the endpoint of the reports', () => {
         expect(await eventBody(events[0])).toMatchObject({ props: { host: 'preview' } })
     })
 
-    test('keeps a keyword of a blocked inline code, eval or a scheme alone', async () => {
+    test('keeps a keyword of the browser or a scheme alone', async () => {
         const { events } = await post(
             reports(
-                { blockedURL: 'inline', effectiveDirective: 'style-src-attr' },
-                { blockedURL: 'eval', effectiveDirective: 'script-src' },
+                { blockedURL: 'wasm-eval', effectiveDirective: 'script-src' },
                 { blockedURL: 'data:image/png;base64,AAAA', effectiveDirective: 'img-src' },
                 { blockedURL: 'blob:https://notes.example/1234', effectiveDirective: 'worker-src' }
             )
@@ -200,27 +199,52 @@ describe('the endpoint of the reports', () => {
         const props = await Promise.all(
             events.map(async (event) => ((await event.json()) as { props: unknown }).props)
         )
+        const rest = { page: '/Garden/Compost', host: 'production' }
         expect(props).toEqual([
-            {
-                directive: 'style-src-attr',
-                blocked: 'inline',
-                page: '/Garden/Compost',
-                host: 'production'
-            },
-            {
-                directive: 'script-src',
-                blocked: 'eval',
-                page: '/Garden/Compost',
-                host: 'production'
-            },
-            { directive: 'img-src', blocked: 'data', page: '/Garden/Compost', host: 'production' },
-            {
-                directive: 'worker-src',
-                blocked: 'blob',
-                page: '/Garden/Compost',
-                host: 'production'
-            }
+            { directive: 'script-src', blocked: 'wasm-eval', ...rest },
+            { directive: 'img-src', blocked: 'data', ...rest },
+            { directive: 'worker-src', blocked: 'blob', ...rest }
         ])
+    })
+
+    // Issue 281: the browser of the reader and its extensions, never the site.
+    test.each([
+        ['script-src-elem', 'inline'],
+        ['style-src-elem', 'inline'],
+        ['style-src-attr', 'inline'],
+        ['font-src', 'data:font/woff2;base64,AAAA'],
+        ['script-src', 'eval']
+    ])('drops the known noise %s of %p: 204, no event, no count', async (directive, blocked) => {
+        const allowed = cap(5)
+        const { response, events } = await post(
+            reports({ blockedURL: blocked, effectiveDirective: directive }),
+            undefined,
+            { cap: allowed }
+        )
+        expect(response.status).toBe(204)
+        expect(events).toHaveLength(0)
+        expect(allowed.taken).toBe(0)
+    })
+
+    test('still sends a blocked host that comes after more noise than one request sends', async () => {
+        const allowed = cap(1)
+        const noise = Array.from({ length: 12 }, () => ({
+            blockedURL: 'inline',
+            effectiveDirective: 'style-src-elem'
+        }))
+        const { events } = await post(
+            reports(...noise, {
+                blockedURL: 'https://cdn.example/font.woff2',
+                effectiveDirective: 'font-src'
+            }),
+            undefined,
+            { cap: allowed }
+        )
+        expect(events).toHaveLength(1)
+        expect(await eventBody(events[0])).toMatchObject({
+            props: { directive: 'font-src', blocked: 'https://cdn.example/font.woff2' }
+        })
+        expect(allowed.taken).toBe(1)
     })
 
     test('keeps nothing of the reader: no query, no fragment, no credentials, no agent, no address', async () => {

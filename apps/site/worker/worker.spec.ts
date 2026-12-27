@@ -371,8 +371,8 @@ describe('the Worker', () => {
                 type: 'csp-violation',
                 body: {
                     documentURL: `${ORIGIN}/Welcome`,
-                    blockedURL: 'eval',
-                    effectiveDirective: 'script-src'
+                    blockedURL: 'https://cdn.example/lib.js',
+                    effectiveDirective: 'script-src-elem'
                 }
             }
         ])
