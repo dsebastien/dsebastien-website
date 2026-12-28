@@ -1224,3 +1224,143 @@ describe('the analytics (AN-07)', () => {
         expect(done).toHaveLength(2)
     })
 })
+
+// The notes that the reader opened from the palette (issue 279): the last 5,
+// kept in the browser, above the commands when the field is empty.
+describe('the recent notes', () => {
+    /** The answer of the site for each note: true for one that left it. */
+    let gone: Set<string>
+    let checked: string[]
+
+    const own = (): Palette =>
+        createPalette(document, {
+            search,
+            actions,
+            timer,
+            gone: (path) => {
+                checked.push(path)
+                return Promise.resolve(gone.has(path))
+            }
+        })
+
+    beforeEach(() => {
+        gone = new Set()
+        checked = []
+        palette = own()
+    })
+
+    /** The rows of the group of the recent notes. */
+    const recent = (): string[] => {
+        const lines = shown()
+        if (lines[0] !== '# Recent notes') return []
+        return lines.slice(1, lines.indexOf('# Commands'))
+    }
+
+    const openNote = async (query: string, title: string): Promise<void> => {
+        palette.open(null, '')
+        await type(query)
+        if (option(title) === undefined) await ask()
+        option(title)?.click()
+        await settle()
+    }
+
+    test('a note opened from the palette is the first row at the next opening, with no double', async () => {
+        await openNote('co', 'Compost basics')
+        await openNote('com', 'Rain barrel')
+        palette.open(null, '')
+        expect(recent()).toEqual(['Rain barrel', 'Compost basics'])
+        expect(active()).toBe('Rain barrel')
+        expect(checked).toEqual([])
+        palette.close()
+        await openNote('co', 'Compost basics')
+        // Another page reads them from the storage of the browser.
+        document.querySelector('dialog')?.remove()
+        palette = own()
+        palette.open(null, '')
+        expect(recent()).toEqual(['Compost basics', 'Rain barrel'])
+        expect(option('Compost basics')?.querySelector('.badge')?.textContent).toBe(
+            'Permanent note'
+        )
+    })
+
+    test('an alias is kept with the title of its note', async () => {
+        await openNote('co', 'Compost tea')
+        palette.open(null, '')
+        expect(recent()).toEqual(['Liquid fertiliser'])
+    })
+
+    test('holds 5 rows at most, and only for an empty field', async () => {
+        window.localStorage.setItem(
+            'palette-recent',
+            JSON.stringify([1, 2, 3, 4, 5].map((at) => [`/n${String(at)}`, `Note ${String(at)}`]))
+        )
+        await openNote('co', 'Compost basics')
+        palette.open(null, '')
+        expect(recent()).toEqual(['Compost basics', 'Note 1', 'Note 2', 'Note 3', 'Note 4'])
+        await type('>')
+        expect(shown()[0]).toBe('# Commands')
+        await type('co')
+        expect(shown()[0]).toBe('# Titles')
+    })
+
+    test('a row opens its note with the keyboard, as the other rows, in a named group', async () => {
+        await openNote('co', 'Compost basics')
+        done = []
+        palette.open(null, '')
+        key({ key: 'Enter' })
+        await settle()
+        expect(checked).toEqual(['/10+Garden/Compost+basics'])
+        expect(done).toEqual(['go /10+Garden/Compost+basics'])
+        expect(dialog().open).toBe(false)
+    })
+
+    test('a note that left the site leads to no dead page: the row goes, and the line says it', async () => {
+        await openNote('co', 'Compost basics')
+        done = []
+        gone.add('/10+Garden/Compost+basics')
+        palette.open(null, '')
+        key({ key: 'Enter' })
+        await settle()
+        expect(done).toEqual([])
+        expect(dialog().open).toBe(true)
+        expect(recent()).toEqual([])
+        expect(status()).toBe('This note is no longer on the site.')
+        expect(window.localStorage.getItem('palette-recent')).toBe('[]')
+    })
+
+    test('a palette that closes during the check opens nothing', async () => {
+        await openNote('co', 'Compost basics')
+        done = []
+        palette.open(null, '')
+        key({ key: 'Enter' })
+        palette.close()
+        await settle()
+        expect(done).toEqual([])
+    })
+
+    test('a broken storage, or an address of another site in it, shows no row and breaks nothing', async () => {
+        for (const stored of [
+            '{',
+            '7',
+            JSON.stringify([
+                null,
+                ['/n'],
+                ['//evil.example/', 'Evil'],
+                ['https://evil.example', 'E'],
+                ['/a', 3]
+            ])
+        ]) {
+            window.localStorage.setItem('palette-recent', stored)
+            palette.open(null, '')
+            expect(recent()).toEqual([])
+            palette.close()
+        }
+        Object.defineProperty(window, 'localStorage', {
+            get: () => {
+                throw new Error('blocked')
+            }
+        })
+        await openNote('co', 'Compost basics')
+        expect(done).toEqual(['go /10+Garden/Compost+basics'])
+    })
+})

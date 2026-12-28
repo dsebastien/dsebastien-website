@@ -21,8 +21,9 @@ import { typeFamilyOfLabel } from '../type-labels.ts'
 // titles at each key, then the full text when the reader asks for it with its
 // row, or when no title matches (the session of the search page,
 // `search/session.ts`), then the commands of the registry that the query
-// finds. With no query the list holds the commands; with `>` in
-// front of the query, the commands alone.
+// finds. With no query the list holds the last notes opened
+// from the palette (issue 279), then the commands; with `>` in front of the
+// query, the commands alone.
 //
 // The field is a combobox and the list a listbox (the ARIA pattern of a
 // combobox with a list): the focus stays in the field, and the selected row
@@ -45,6 +46,8 @@ export interface PaletteOptions {
     readonly search?: Search
     readonly actions?: PageActions
     readonly timer?: Timer
+    /** True when the site says that a note left it; by default a request for its headers. */
+    readonly gone?: (path: string) => Promise<boolean>
 }
 
 /**
@@ -63,9 +66,10 @@ const SEARCH_WAIT = 1_000
 /** The prefix of a query that asks for the commands alone. */
 export const COMMANDS_PREFIX = '>'
 
-type Group = 'titles' | 'text' | 'commands'
+type Group = 'recent' | 'titles' | 'text' | 'commands'
 
 const GROUP_LABELS: Readonly<Record<Group, string>> = {
+    recent: 'Recent notes',
     titles: 'Titles',
     text: 'In the text',
     commands: 'Commands'
@@ -91,6 +95,57 @@ const FIELD_NAME = 'Search the notes or run a command'
 const TEXT_KEY = 'search the text'
 /** The key of the row that opens the search page. */
 const ALL_KEY = 'all results'
+
+/** A note that the reader opened from the palette (issue 279): its path, its title and its type. */
+type RecentNote = readonly [path: string, title: string, type?: string]
+
+/** The key of the recent notes in the local storage, and how many it keeps. */
+const RECENT_KEY = 'palette-recent'
+const RECENT_NOTES = 5
+
+/** The recent notes of this browser, the last one first; none when the storage is blocked or broken. */
+function readRecent(window: Window | null): RecentNote[] {
+    try {
+        const stored: unknown = JSON.parse(window?.localStorage.getItem(RECENT_KEY) ?? '[]')
+        if (!Array.isArray(stored)) return []
+        return stored.filter(
+            (note): note is RecentNote =>
+                Array.isArray(note) &&
+                note.length > 1 &&
+                note.every((part) => typeof part === 'string') &&
+                // A path of this site only.
+                /^\/(?!\/)/u.test(note[0] as string)
+        )
+    } catch {
+        return []
+    }
+}
+
+/** Keeps the recent notes without the one of a path, and with a note in front when one is given. */
+function keepRecent(window: Window | null, path: string, note?: RecentNote): void {
+    const others = readRecent(window).filter(([other]) => other !== path)
+    try {
+        window?.localStorage.setItem(
+            RECENT_KEY,
+            JSON.stringify(
+                [...(note === undefined ? [] : [note]), ...others].slice(0, RECENT_NOTES)
+            )
+        )
+    } catch {
+        // A blocked storage: the palette has no recent notes.
+    }
+}
+
+/** True when the site answers that a note is not there any more; false when nothing says so. */
+async function isGone(path: string): Promise<boolean> {
+    try {
+        const answer = await fetch(path, { method: 'HEAD', signal: AbortSignal.timeout(2_000) })
+        return answer.status === 404 || answer.status === 410
+    } catch {
+        // Offline or slow: the note opens as from any other link.
+        return false
+    }
+}
 
 /** What the events of the palette can say (AN-07): never the text of a query, a title or a path. */
 type EventProps = Readonly<Record<string, string | number | boolean>>
@@ -296,6 +351,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     const search = options.search ?? createSearch(sources)
     const actions = options.actions ?? pageActions(document, sources)
     const timer = options.timer ?? clock
+    const gone = options.gone ?? isGone
 
     const dialog = element(document, 'dialog', 'palette')
     dialog.setAttribute('aria-label', 'Search and commands')
@@ -346,6 +402,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
 
     let opener: HTMLElement | null = null
     let commands: Command[] = []
+    let recent: RecentNote[] = []
     let titles: readonly TitleMatch[] = []
     let hits: FullTextHit[] = []
     /** True while the row of the full text shows. */
@@ -387,6 +444,33 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         }
     }
 
+    /** Opens a note, which becomes the first of the recent notes. */
+    const openNote = (path: string, title: string, type: string | undefined): Row['run'] => {
+        return (newTab) => {
+            keepRecent(
+                document.defaultView,
+                path,
+                type === undefined ? [path, title] : [path, title, type]
+            )
+            actions.go(path, newTab)
+            return undefined
+        }
+    }
+
+    /** Opens a recent note, when the site still has it. */
+    const openRecent = ([path, title, type]: RecentNote): Row['run'] => {
+        return async (newTab) => {
+            if (await gone(path)) {
+                keepRecent(document.defaultView, path)
+                recent = readRecent(document.defaultView)
+                return 'This note is no longer on the site.'
+            }
+            // The reader closed the palette during the check.
+            if (dialog.open) void openNote(path, title, type)(newTab)
+            return undefined
+        }
+    }
+
     const rowsNow = (): Row[] => {
         const commandRows = (text: string): Row[] =>
             matchCommands(text, commands).map((command) => ({
@@ -398,14 +482,25 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             }))
         if (commandsOnly()) return commandRows(query().slice(COMMANDS_PREFIX.length))
         const text = query()
-        if (text === '') return commandRows('')
+        if (text === '') {
+            return [
+                ...recent.map((note): Row => ({
+                    key: `note ${note[0]}`,
+                    group: 'recent',
+                    title: note[1],
+                    ...(note[2] === undefined ? {} : { badge: note[2] }),
+                    run: openRecent(note)
+                })),
+                ...commandRows('')
+            ]
+        }
         const found: Row[] = titles.map((match) => ({
             key: `note ${match.path}`,
             group: 'titles',
             title: match.text,
             ...(match.type === undefined ? {} : { badge: match.type }),
             ...(match.aliasOf === undefined ? {} : { under: `Alias of ${match.aliasOf}` }),
-            run: goTo(match.path)
+            run: openNote(match.path, match.aliasOf ?? match.text, match.type)
         }))
         if (offered) {
             found.push({
@@ -426,7 +521,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
                 title: hit.title,
                 ...(hit.type === undefined ? {} : { badge: hit.type }),
                 excerpt: hit.excerpt,
-                run: goTo(hit.path)
+                run: openNote(hit.path, hit.title, hit.type)
             })
         }
         if (Array.from(text).length >= 2) {
@@ -803,6 +898,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
                 send(document.defaultView, 'palette_opened', { trigger: triggerOf(from, key) })
                 opener = from
                 commands = commandsOf(factsOf(document))
+                recent = readRecent(document.defaultView)
                 if (!dialog.isConnected) document.body.append(dialog)
                 input.value = typed
                 document.documentElement.classList.add('palette-open')
