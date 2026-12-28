@@ -1029,3 +1029,165 @@ describe('the commands of the theme', () => {
         expect(clicked).toEqual(['palette closed'])
     })
 })
+
+// The events of the analytics (issue 276): how often readers open the palette,
+// what share of the searches finds nothing, and which group they pick.
+describe('the analytics (AN-07)', () => {
+    let events: [name: string, options: Record<string, unknown>][]
+
+    /** The searches and the choices so far, with their properties. */
+    const sent = (): [string, unknown][] =>
+        events
+            .filter(([name]) => name !== 'palette_opened')
+            .map(([name, options]) => [name, options['props']])
+
+    beforeEach(() => {
+        events = []
+        Object.assign(window, {
+            plausible: (name: string, options: Record<string, unknown>) => {
+                events.push([name, options])
+            }
+        })
+        window.happyDOM.setURL('https://notes.dsebastien.net/-/search?q=secret#part')
+    })
+
+    /** The pause after the last key, then the time before the event of the search. */
+    const wait = async (): Promise<void> => {
+        for (let turn = 0; turn < 3; turn += 1) {
+            timer.run()
+            await settle()
+        }
+    }
+
+    test('an opening sends its trigger, one time', () => {
+        document
+            .querySelector('main')
+            ?.insertAdjacentHTML('beforeend', '<form data-palette-form><input id="home"></form>')
+        const control = document.querySelector<HTMLElement>('[data-palette]')
+        const openings: [HTMLElement | null, string | undefined][] = [
+            [null, '/'],
+            [control, 'k'],
+            [control, undefined],
+            [document.getElementById('home'), undefined]
+        ]
+        for (const [opener, key] of openings) {
+            palette.open(opener, '', key)
+            // An opening of the open palette is none.
+            palette.open(opener, '', key)
+            palette.close()
+        }
+        expect(events.map(([name, options]) => [name, options['props']])).toEqual(
+            ['slash', 'shortcut', 'header', 'home'].map((trigger) => [
+                'palette_opened',
+                { trigger }
+            ])
+        )
+    })
+
+    test('a search sends its length and its count after a pause, not at each key', async () => {
+        palette.open(null, '')
+        await type('co')
+        await type('com')
+        await type('comp ')
+        expect(sent()).toEqual([])
+        await wait()
+        const search = ['palette_search', { query_length: 4, result_count: 2, zero_results: false }]
+        expect(sent()).toEqual([search] as [string, unknown][])
+        // A space more is the same query, and so is the full text of it.
+        await type('comp')
+        await ask()
+        await wait()
+        palette.close()
+        expect(sent()).toHaveLength(1)
+    })
+
+    test('a search with no title counts the notes of the full text, and says when nothing matches', async () => {
+        palette.open(null, '')
+        await type('rain')
+        await wait()
+        expect(asked).toEqual(['rain'])
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 4, result_count: 0, zero_results: true }]
+        ])
+    })
+
+    test('a search that failed, a short query and the commands alone send no search', async () => {
+        gate = Promise.reject(new Error('offline'))
+        gate.catch(() => undefined)
+        palette.open(null, '')
+        for (const text of ['rain', 'r', '>graph', '']) {
+            await type(text)
+            await wait()
+        }
+        palette.close()
+        expect(sent()).toEqual([])
+    })
+
+    test('a fast choice sends the search first, then the group and the place in it', async () => {
+        palette.open(null, '')
+        await type('com')
+        key({ key: 'ArrowDown' })
+        key({ key: 'Enter' })
+        await settle()
+        expect(done).toEqual(['go /10+Garden/Compost+tea'])
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 3, result_count: 2, zero_results: false }],
+            ['palette_selected', { group: 'titles', position: 2 }]
+        ])
+    })
+
+    test('a choice of the text, of all results and of a command; the row that searches the text is none', async () => {
+        palette.open(null, '')
+        await type('com')
+        await ask()
+        expect(sent()).toEqual([])
+        option('Rain barrel')?.click()
+        await settle()
+        palette.open(null, '')
+        await type('com')
+        option('All results for “com”')?.click()
+        await settle()
+        palette.open(null, '')
+        option('Go to the search page')?.click()
+        await settle()
+        expect(sent().filter(([name]) => name === 'palette_selected')).toEqual([
+            ['palette_selected', { group: 'text', position: 1 }],
+            ['palette_selected', { group: 'all', position: 1 }],
+            ['palette_selected', { group: 'commands', position: 2 }]
+        ])
+    })
+
+    test('no event holds the query, a title, a path or the address of the page', async () => {
+        palette.open(null, '')
+        await type('compost')
+        await ask()
+        option('Rain barrel')?.click()
+        await settle()
+        expect(events.map(([name]) => name)).toEqual([
+            'palette_opened',
+            'palette_search',
+            'palette_selected'
+        ])
+        for (const [, options] of events) {
+            expect(options['u']).toBe('https://notes.dsebastien.net/')
+            expect(options['interactive']).toBe(false)
+            expect(JSON.stringify(options)).not.toMatch(/compost|rain|garden|secret|search\?/iu)
+        }
+    })
+
+    test('an analytics call that fails, or a page with none, breaks nothing', async () => {
+        for (const plausible of [
+            undefined,
+            () => {
+                throw new Error('blocked')
+            }
+        ]) {
+            Object.assign(window, { plausible })
+            palette.open(null, '', '/')
+            await type('com')
+            key({ key: 'Enter' })
+            await settle()
+        }
+        expect(done).toHaveLength(2)
+    })
+})

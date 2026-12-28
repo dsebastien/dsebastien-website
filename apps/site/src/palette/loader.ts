@@ -28,8 +28,12 @@ export const PALETTE_FORM = 'data-palette-form'
 
 /** What the loader needs of the palette. */
 export interface PaletteHandle {
-    /** Opens the palette with the focus in its field; `opener` gets the focus back at the end. */
-    open(opener: HTMLElement | null, typed: string): void
+    /**
+     * Opens the palette with the focus in its field; `opener` gets the focus
+     * back at the end. `key` is the key that opened it, none for a control or a
+     * form: the palette names the trigger for the analytics (issue 276).
+     */
+    open(opener: HTMLElement | null, typed: string, key?: string): void
 }
 
 /** What the loader reads of a key. */
@@ -42,19 +46,19 @@ export interface KeyFacts {
     readonly repeat: boolean
     readonly isComposing: boolean
     readonly defaultPrevented: boolean
-    /** True when the focus is in a field. */
-    readonly inField: boolean
 }
 
 /**
  * True when a key opens the palette: `/` outside a field, with no Ctrl, Alt
  * or Cmd (Shift is fine: an AZERTY keyboard needs it for `/`); `Ctrl+K` or
  * `Cmd+K` anywhere, with no Shift or Alt.
+ *
+ * @param inField true when the focus is in a field
  */
-export function opensPalette(event: KeyFacts): boolean {
+export function opensPalette(event: KeyFacts, inField: boolean): boolean {
     if (event.repeat || event.isComposing || event.defaultPrevented) return false
     if (event.key === '/') {
-        return !event.inField && !event.ctrlKey && !event.metaKey && !event.altKey
+        return !inField && !event.ctrlKey && !event.metaKey && !event.altKey
     }
     return (
         event.key.toLowerCase() === 'k' &&
@@ -78,16 +82,18 @@ export const GRAPH_KEY_PAUSE = 1_000
  * field, with Ctrl, Alt or Cmd, held, or any other key ends the sequence.
  *
  * @param pending the time of the first `g`, if one waits
+ * @param inField true when the focus is in a field
  * @param now the time of this key, in milliseconds
  */
 export function stepOfGraphKeys(
     pending: number | undefined,
     event: KeyFacts,
+    inField: boolean,
     now: number
 ): { open: boolean; pending: number | undefined } {
     const plain =
         event.key === 'g' &&
-        !event.inField &&
+        !inField &&
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
@@ -145,6 +151,7 @@ export function startPaletteLoader(
     /** The field that holds the focus while an opening waits for the palette. */
     let wait: HTMLInputElement | undefined
     let waitOpener: HTMLElement | null = null
+    let waitKey: string | undefined
     /** The address to follow when the palette cannot load, or none. */
     let waitFallback: string | null = null
 
@@ -160,14 +167,16 @@ export function startPaletteLoader(
      *
      * @param own the field of the form, which holds the focus and the text itself
      * @param fallback the address to follow when the palette cannot load
+     * @param key the key that opens it, if a key does
      */
     const open = (
         opener: HTMLElement | null,
         own?: HTMLInputElement,
-        fallback: string | null = control?.href ?? null
+        fallback: string | null = control?.href ?? null,
+        key?: string
     ): void => {
         if (palette !== undefined) {
-            palette.open(opener, own?.value ?? '')
+            palette.open(opener, own?.value ?? '', key)
             if (own !== undefined) own.value = ''
             return
         }
@@ -177,6 +186,7 @@ export function startPaletteLoader(
             return
         }
         waitOpener = opener
+        waitKey = key
         waitFallback = fallback
         if (own !== undefined) {
             wait = own
@@ -214,7 +224,7 @@ export function startPaletteLoader(
                 const waited = stopWaiting()
                 if (waited === undefined) return
                 // The palette takes the focus from the field: a phone keeps its keyboard.
-                made.open(waitOpener, waited.value)
+                made.open(waitOpener, waited.value, waitKey)
                 if (waited === formField) waited.value = ''
                 else waited.remove()
             },
@@ -288,33 +298,25 @@ export function startPaletteLoader(
     let graphKey: number | undefined
     document.addEventListener('keydown', (event) => {
         const inField = elementOf(event.target)?.closest(FIELD) != null
-        const graphStep = stepOfGraphKeys(graphKey, { ...pick(event), inField }, Date.now())
+        const graphStep = stepOfGraphKeys(graphKey, event, inField, Date.now())
         graphKey = graphStep.pending
         if (graphStep.open) {
             follow(GRAPH)
             return
         }
-        if (!opensPalette({ ...pick(event), inField })) return
+        if (!opensPalette(event, inField)) return
         event.preventDefault()
         const focused = document.activeElement
-        open(focused === document.body ? null : (focused as HTMLElement | null))
+        open(
+            focused === document.body ? null : (focused as HTMLElement | null),
+            undefined,
+            undefined,
+            event.key
+        )
     })
 }
 
 /** The target of an event when it is an element: a key can also come from the document. */
 export function elementOf(target: EventTarget | null): Element | null {
     return target !== null && 'closest' in target ? (target as Element) : null
-}
-
-function pick(event: KeyboardEvent): Omit<KeyFacts, 'inField'> {
-    return {
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-        repeat: event.repeat,
-        isComposing: event.isComposing,
-        defaultPrevented: event.defaultPrevented
-    }
 }

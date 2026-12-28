@@ -10,7 +10,7 @@ import {
     type PageFacts
 } from './commands.ts'
 import { designOf } from '../designs.ts'
-import { elementOf, type PaletteHandle } from './loader.ts'
+import { elementOf, PALETTE_FORM, type PaletteHandle } from './loader.ts'
 import { install, installOffer } from '../pwa/install.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
@@ -54,6 +54,12 @@ export interface PaletteOptions {
  */
 const CLICK_WAIT = 500
 
+/**
+ * The time after the answer to a query before its event goes to the analytics
+ * (issue 276): a reader who types on sends one search, not one for each part of a word.
+ */
+const SEARCH_WAIT = 1_000
+
 /** The prefix of a query that asks for the commands alone. */
 export const COMMANDS_PREFIX = '>'
 
@@ -83,6 +89,37 @@ interface Row {
 const FIELD_NAME = 'Search the notes or run a command'
 /** The key of the row that asks for the full text. */
 const TEXT_KEY = 'search the text'
+/** The key of the row that opens the search page. */
+const ALL_KEY = 'all results'
+
+/** What the events of the palette can say (AN-07): never the text of a query, a title or a path. */
+type EventProps = Readonly<Record<string, string | number | boolean>>
+
+/**
+ * Sends an event through `window.plausible`, the queue of the shared script or
+ * the script of the analytics; without analytics nothing leaves the page. The
+ * address of the event is the home page, because the address of a note is its
+ * path and the one of the search page holds the query. The event does not
+ * count as an interaction, so the bounce rate stays comparable (business rule 9).
+ * It never throws: the event never breaks the palette.
+ */
+function send(
+    host: (Window & { plausible?: (event: string, options: object) => void }) | null,
+    event: string,
+    props: EventProps
+): void {
+    try {
+        host?.plausible?.(event, { u: `${host.location.origin}/`, interactive: false, props })
+    } catch {
+        // No analytics: the palette works all the same.
+    }
+}
+
+/** What opened the palette: a key, else the search form of the home page or the control of the header. */
+function triggerOf(opener: HTMLElement | null, key: string | undefined): string {
+    if (key !== undefined) return key === '/' ? 'slash' : 'shortcut'
+    return opener?.closest(`[${PALETTE_FORM}]`) ? 'home' : 'header'
+}
 
 /** An id that no element of the page has. */
 function freeId(document: Document, base: string): string {
@@ -332,6 +369,14 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         clickWait: unknown
     } = { pressed: false, waiting: false, clickWait: undefined }
 
+    /** The search of the field for the analytics: its query, what it found, and whether its event went. */
+    const asked: { query: string; count: number | undefined; sent: boolean; wait: unknown } = {
+        query: '',
+        count: undefined,
+        sent: false,
+        wait: undefined
+    }
+
     const query = (): string => input.value.trim()
     const commandsOnly = (): boolean => query().startsWith(COMMANDS_PREFIX)
 
@@ -386,7 +431,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         }
         if (Array.from(text).length >= 2) {
             found.push({
-                key: 'all results',
+                key: ALL_KEY,
                 group: 'text',
                 title: `All results for “${text}”`,
                 run: goTo(`${SEARCH_PAGE}?${new URLSearchParams({ q: text }).toString()}`)
@@ -518,9 +563,23 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         hold.pressed = false
     }
 
+    /** Sends the search of the field, one time for a query, when it has an answer. */
+    const sendSearch = (): void => {
+        timer.clear(asked.wait)
+        if (asked.sent || asked.count === undefined) return
+        asked.sent = true
+        send(document.defaultView, 'palette_search', {
+            query_length: Array.from(asked.query).length,
+            result_count: asked.count,
+            zero_results: asked.count === 0
+        })
+    }
+
     const view: SearchView = {
         showTitles(matches) {
             titles = matches
+            // No title is no answer yet: the full text can still find the query.
+            asked.count = matches.length || undefined
             render()
         },
         showText(found, { append }) {
@@ -546,6 +605,11 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             said = message
             render()
         },
+        answered(count) {
+            asked.count = count
+            timer.clear(asked.wait)
+            asked.wait = timer.set(sendSearch, SEARCH_WAIT)
+        },
         setQuery() {
             // The palette leaves the address of the page as it is.
         }
@@ -556,7 +620,12 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         forget()
         notice = ''
         chosen = false
-        session.type(commandsOnly() ? '' : query())
+        const text = commandsOnly() ? '' : query()
+        if (text !== asked.query) {
+            timer.clear(asked.wait)
+            Object.assign(asked, { query: text, count: undefined, sent: false })
+        }
+        session.type(text)
         render()
     }
 
@@ -565,6 +634,13 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             // The selection goes to the row, so the results take its place.
             chosen = true
             select(rows.indexOf(row))
+        } else {
+            sendSearch()
+            const all = row.key === ALL_KEY
+            send(document.defaultView, 'palette_selected', {
+                group: all ? 'all' : row.group,
+                position: all ? 1 : rows.filter(({ group }) => group === row.group).indexOf(row) + 1
+            })
         }
         const message = await row.run(newTab)
         if (message !== undefined) {
@@ -702,6 +778,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     const ended = (): void => {
         if (dialog.open) return
         forget()
+        sendSearch()
         listen(false)
         document.documentElement.classList.remove('palette-open')
         if (opener?.isConnected === true) {
@@ -715,8 +792,9 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     dialog.addEventListener('close', ended)
 
     const palette: Palette = {
-        open(from, typed) {
+        open(from, typed, key) {
             if (!dialog.open) {
+                send(document.defaultView, 'palette_opened', { trigger: triggerOf(from, key) })
                 opener = from
                 commands = commandsOf(factsOf(document))
                 if (!dialog.isConnected) document.body.append(dialog)

@@ -5,6 +5,7 @@ import {
     opensPalette,
     startPaletteLoader,
     stepOfGraphKeys,
+    type KeyFacts,
     type PaletteHandle
 } from './loader.ts'
 
@@ -34,15 +35,18 @@ afterEach(async () => {
 function started(options: { fail?: boolean } = {}): {
     loads: () => number
     openings: { opener: string; typed: string; focused: string }[]
+    keys: (string | undefined)[]
     settle: () => Promise<void>
     followed: string[]
 } {
     const followed: string[] = []
     let loads = 0
     const openings: { opener: string; typed: string; focused: string }[] = []
+    const keys: (string | undefined)[] = []
     let pending: Promise<unknown> = Promise.resolve()
     const palette: PaletteHandle = {
-        open(opener, typed) {
+        open(opener, typed, key) {
+            keys.push(key)
             openings.push({
                 opener: opener?.id || opener?.tagName.toLowerCase() || 'none',
                 typed,
@@ -66,6 +70,7 @@ function started(options: { fail?: boolean } = {}): {
         followed,
         loads: () => loads,
         openings,
+        keys,
         settle: async () => {
             await pending
             await new Promise((resolve) => setTimeout(resolve, 0))
@@ -96,18 +101,20 @@ function control(): HTMLAnchorElement {
 
 describe('the keys that open the palette (SRCH-06)', () => {
     const event = (init: Partial<KeyboardEvent>, inField = false) =>
-        opensPalette({
-            key: '',
-            ctrlKey: false,
-            metaKey: false,
-            altKey: false,
-            shiftKey: false,
-            repeat: false,
-            isComposing: false,
-            defaultPrevented: false,
-            ...init,
+        opensPalette(
+            {
+                key: '',
+                ctrlKey: false,
+                metaKey: false,
+                altKey: false,
+                shiftKey: false,
+                repeat: false,
+                isComposing: false,
+                defaultPrevented: false,
+                ...init
+            },
             inField
-        })
+        )
 
     test('`/` opens it, also with Shift (an AZERTY keyboard), never in a field', () => {
         expect(event({ key: '/' })).toBe(true)
@@ -138,44 +145,49 @@ describe('the keys that open the palette (SRCH-06)', () => {
 // Item 147 (issue 52): the sequence `g` then `g` opens the graph, when the
 // focus is not in a field; no key of the browser is taken.
 describe('the keys that open the graph', () => {
-    const facts = (init: Partial<KeyboardEvent>, inField = false) => ({
-        key: 'g',
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        repeat: false,
-        isComposing: false,
-        defaultPrevented: false,
-        ...init,
+    /** A key, and whether the focus is in a field. */
+    const facts = (init: Partial<KeyboardEvent>, inField = false): [KeyFacts, boolean] => [
+        {
+            key: 'g',
+            ctrlKey: false,
+            metaKey: false,
+            altKey: false,
+            shiftKey: false,
+            repeat: false,
+            isComposing: false,
+            defaultPrevented: false,
+            ...init
+        },
         inField
-    })
+    ]
 
     test('`g` then `g` opens it, within a short pause', () => {
-        const first = stepOfGraphKeys(undefined, facts({}), 1_000)
+        const first = stepOfGraphKeys(undefined, ...facts({}), 1_000)
         expect(first).toEqual({ open: false, pending: 1_000 })
-        expect(stepOfGraphKeys(first.pending, facts({}), 1_000 + GRAPH_KEY_PAUSE - 1)).toEqual({
+        expect(stepOfGraphKeys(first.pending, ...facts({}), 1_000 + GRAPH_KEY_PAUSE - 1)).toEqual({
             open: true,
             pending: undefined
         })
         // A long pause starts a new sequence.
-        expect(stepOfGraphKeys(1_000, facts({}), 1_000 + GRAPH_KEY_PAUSE + 1).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, ...facts({}), 1_000 + GRAPH_KEY_PAUSE + 1).open).toBe(false)
     })
 
     test('a key in a field, with Ctrl, Alt or Cmd, held, or another key in between, opens nothing', () => {
-        expect(stepOfGraphKeys(1_000, facts({}, true), 1_100)).toEqual({
+        expect(stepOfGraphKeys(1_000, ...facts({}, true), 1_100)).toEqual({
             open: false,
             pending: undefined
         })
-        expect(stepOfGraphKeys(1_000, facts({ ctrlKey: true }), 1_100).open).toBe(false)
-        expect(stepOfGraphKeys(1_000, facts({ altKey: true }), 1_100).open).toBe(false)
-        expect(stepOfGraphKeys(1_000, facts({ metaKey: true }), 1_100).open).toBe(false)
-        expect(stepOfGraphKeys(1_000, facts({ repeat: true }), 1_100).open).toBe(false)
-        expect(stepOfGraphKeys(1_000, facts({ key: 'h' }), 1_100)).toEqual({
+        expect(stepOfGraphKeys(1_000, ...facts({ ctrlKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, ...facts({ altKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, ...facts({ metaKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, ...facts({ repeat: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, ...facts({ key: 'h' }), 1_100)).toEqual({
             open: false,
             pending: undefined
         })
-        expect(stepOfGraphKeys(1_000, facts({ key: 'G', shiftKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, ...facts({ key: 'G', shiftKey: true }), 1_100).open).toBe(
+            false
+        )
     })
 
     test('the page goes to the graph', () => {
@@ -235,6 +247,17 @@ describe('the loader of the palette (SRCH-08)', () => {
         expect(key(text ?? document.body, { key: '/' })).toBe(true)
         await loader.settle()
         expect(loader.openings.map((opening) => opening.opener)).toEqual(['text'])
+    })
+
+    test('gives the key that opened it, while it loads and after (issue 276)', async () => {
+        const loader = started()
+        key(document.body, { key: '/' })
+        await loader.settle()
+        key(document.body, { key: '/' })
+        key(document.body, { key: 'k', ctrlKey: true })
+        key(document.body, { key: 'K', metaKey: true })
+        control().click()
+        expect(loader.keys).toEqual(['/', '/', 'k', 'K', undefined])
     })
 
     test('`/` in a field types a slash; Ctrl+K in a field opens the palette', async () => {
@@ -389,11 +412,13 @@ describe('the search form of the home page (R101)', () => {
     /** A loader whose palette loads when the test says so. */
     function home(options: { fail?: boolean } = {}): {
         openings: { opener: string; typed: string; focused: string }[]
+        keys: (string | undefined)[]
         followed: string[]
         finish: () => Promise<void>
     } {
         document.body.innerHTML = HOME
         const openings: { opener: string; typed: string; focused: string }[] = []
+        const keys: (string | undefined)[] = []
         const followed: string[] = []
         let finish: () => void = () => undefined
         const loaded = new Promise<void>((resolve) => {
@@ -405,7 +430,8 @@ describe('the search form of the home page (R101)', () => {
                 await loaded
                 if (options.fail === true) throw new Error('offline')
                 return () => ({
-                    open(opener, typed) {
+                    open(opener, typed, key) {
+                        keys.push(key)
                         openings.push({
                             opener: opener?.id ?? 'none',
                             typed,
@@ -418,6 +444,7 @@ describe('the search form of the home page (R101)', () => {
         )
         return {
             openings,
+            keys,
             followed,
             finish: async () => {
                 finish()
@@ -499,6 +526,7 @@ describe('the search form of the home page (R101)', () => {
         field().value = 'rain barrel'
         await loader.finish()
         expect(loader.openings).toEqual([{ opener: 'home', typed: 'rain barrel', focused: 'home' }])
+        expect(loader.keys).toEqual([undefined])
         // The text is in the palette now; the field is empty when the focus comes back.
         expect(field().value).toBe('')
         expect(loader.followed).toEqual([])
