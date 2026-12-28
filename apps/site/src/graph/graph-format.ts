@@ -177,3 +177,70 @@ export function graphPathsOf(data: GraphData): string[] {
 export function isInFolder(folder: string, wanted: string): boolean {
     return wanted === '' || folder === wanted || folder.startsWith(`${wanted}/`)
 }
+
+/** The version of the form of the facts file. A change of the form raises it. */
+export const GRAPH_FACTS_FORMAT = 1
+
+/** The way of an edge `a < b` in the facts: `a` links to `b`, `b` links to `a`, or both. */
+export const EDGE_WAYS = { forward: '1', back: '2', both: '3' } as const
+
+/**
+ * The facts of a graph data file (issue 23): what the MCP server of the site
+ * needs and the graph page does not, so no reader loads it. Every list is in
+ * the order of the nodes or of the edges of the graph data file that `graph` names.
+ */
+export interface GraphFacts {
+    readonly version: typeof GRAPH_FACTS_FORMAT
+    /**
+     * The revisions of the release of this build, as `/-/deployment.json`
+     * names them: `null` for a build that no deployment started.
+     */
+    readonly release: { readonly content: string; readonly site: string } | null
+    /** The hash of the text of the graph data file (`graphHashOf`). */
+    readonly graph: string
+    /** The folded forms of the tags, in code point order. */
+    readonly tags: readonly string[]
+    /** Per node, one after the other: the number of its tags, then their indexes in `tags`. */
+    readonly tagged: readonly number[]
+    /** Per node, the day of its last update as days since 1970-01-01: `null` when it is not known. */
+    readonly days: readonly (number | null)[]
+    /** One sign per edge, in the order of the edges (`EDGE_WAYS`). */
+    readonly ways: string
+}
+
+/** The hash of a graph data file as its facts name it, from its SHA-256 in hexadecimal. */
+export function graphHashOf(sha256: string): string {
+    return sha256.slice(0, 32)
+}
+
+/**
+ * Reads and checks the shape of a facts file, for the graph data file with
+ * these numbers of nodes and edges.
+ */
+export function graphFactsFrom(value: unknown, nodes: number, edges: number): GraphFacts {
+    const facts = value as Partial<GraphFacts> | null
+    const release = facts?.release
+    if (
+        facts === null ||
+        typeof facts !== 'object' ||
+        facts.version !== GRAPH_FACTS_FORMAT ||
+        typeof facts.graph !== 'string' ||
+        release === undefined ||
+        (release !== null &&
+            (typeof release.content !== 'string' || typeof release.site !== 'string')) ||
+        !Array.isArray(facts.tags) ||
+        !Array.isArray(facts.tagged) ||
+        !Array.isArray(facts.days) ||
+        typeof facts.ways !== 'string' ||
+        facts.days.length !== nodes ||
+        facts.ways.length !== edges
+    ) {
+        throw new Error('the facts of the graph do not have the form of the site')
+    }
+    let at = 0
+    for (let node = 0; node < nodes; node += 1) at += 1 + Number(facts.tagged[at])
+    if (at !== facts.tagged.length) {
+        throw new Error('the facts of the graph do not hold the tags of each note')
+    }
+    return facts as GraphFacts
+}

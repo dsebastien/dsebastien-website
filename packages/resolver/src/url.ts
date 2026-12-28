@@ -237,6 +237,12 @@ export const OFFLINE_PATH = '/-/offline'
 export const GRAPH_DATA_PATH = `${GRAPH_PATH}/data.json`
 
 /**
+ * The path of the facts of the graph (issue 23): what the MCP server of the
+ * site needs of each note and each edge, and the graph data file does not hold.
+ */
+export const GRAPH_FACTS_PATH = `${GRAPH_PATH}/facts.json`
+
+/**
  * The path of the folder tree (NAV-15, issue 205). Its data file is under
  * it, in a folder of the files that the pages load (`ASSET_FOLDERS`).
  */

@@ -59,3 +59,39 @@ export function buildConcurrency(
     }
     return pages
 }
+
+/** The variable of the release that a deployment builds (issue 23): `<content revision>:<site revision>`. */
+export const RELEASE_VARIABLE = 'SITE_RELEASE'
+
+/** The two revisions of a release, as its deployment record names them. */
+export interface ReleaseRevisions {
+    /** The commit of the content store. */
+    readonly content: string
+    /** The commit of the code of the site. */
+    readonly site: string
+}
+
+const RELEASE = /^([0-9a-f]{40,64}):([0-9a-f]{40,64})$/u
+
+/** The value of `SITE_RELEASE` that a deployment gives to its build. */
+export function releaseVariable(release: ReleaseRevisions): Record<string, string> {
+    return { [RELEASE_VARIABLE]: `${release.content}:${release.site}` }
+}
+
+/**
+ * The release that this build is for, or `undefined` for a build that no
+ * deployment started. Any other value stops the build.
+ */
+export function releaseOfBuild(
+    environment: Readonly<Record<string, string | undefined>> = process.env
+): ReleaseRevisions | undefined {
+    const value = environment[RELEASE_VARIABLE] ?? ''
+    if (value === '') {
+        return undefined
+    }
+    const [, content, site] = RELEASE.exec(value) ?? []
+    if (content === undefined || site === undefined) {
+        throw new Error(`${RELEASE_VARIABLE} must be two revisions with a colon between them`)
+    }
+    return { content, site }
+}
