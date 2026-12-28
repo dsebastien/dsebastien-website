@@ -1,0 +1,68 @@
+// The limits of the MCP server of the site (issue 23, MCP-02, MCP-06), each
+// with its reason. Every limit of the server is here.
+
+/** Steps of one call of `execute`: enough for a search, a filter and a read, several times. */
+export const STEPS = 10
+
+/** Rows that one step gives: a page of a list of the site holds the same number. */
+export const ROWS_PER_STEP = 100
+
+/** Rows of all the steps of a call: three full lists, and the answer stays small. */
+export const ROWS_PER_CALL = 300
+
+/** Rows of a list when the caller asks for no number. */
+export const ROWS_BY_DEFAULT = 20
+
+/** Rows that a list leaves out from its start: the recent lists of the site end at the same number. */
+export const ROWS_SKIPPED = 1000
+
+/** Notes in full of one call: a few, never a bulk read (MCP-06, AGENT-10). */
+export const FULL_NOTES = 3
+
+/** Bytes of the text of one note: about 98 notes of 100 fit whole. The answer names the page of a longer one. */
+export const NOTE_BYTES = 24 * 1024
+
+/** Bytes of the body of a request: ten steps with a full filter each take about half. */
+export const REQUEST_BYTES = 32 * 1024
+
+/** Bytes of the answer of a call: three notes of the largest size, and rows. An agent reads no more at once. */
+export const ANSWER_BYTES = 120_000
+
+/** Characters of a query, a tag, a type or a value to compare with. */
+export const TEXT_LENGTH = 200
+
+/** Characters of the path of a note: three times the longest path of the site. */
+export const PATH_LENGTH = 1000
+
+/** Conditions of one filter. */
+export const CONDITIONS = 5
+
+/**
+ * Reads of the site in one call. A request of the host has 32 Worker
+ * invocations at most: this one, one of the daily cap, and these leave ten free.
+ */
+export const SITE_READS = 20
+
+/** Redirects of a note that a read follows: an old path, then an alias. */
+export const REDIRECTS = 2
+
+/** Time of all the reads of one call, in milliseconds: a site that hangs never holds a call. */
+export const SITE_TIME = 15_000
+
+/**
+ * Loads of the graph that an isolate does at the same time. One takes about
+ * 15 MB while it runs, and an isolate has 128 MB.
+ */
+export const LOADS_AT_ONCE = 3
+
+/**
+ * CPU time of one request, in milliseconds. A call that loads the graph of the
+ * site takes about 40, and one that has it a few: this stops a call that runs wild.
+ */
+export const CPU_MS = 300
+
+/** Requests of one client address in a period of seconds: an agent that works needs fewer. */
+export const CLIENT_RATE = { limit: 20, period: 60 } as const
+
+/** Calls of `execute` of all the callers in a UTC day: the most that the server can cost. */
+export const CALLS_PER_DAY = 5000

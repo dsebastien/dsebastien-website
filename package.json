@@ -45,6 +45,7 @@
         "originals": "bun scripts/originals.ts",
         "deploy": "bun scripts/deploy.ts",
         "deploy:revert": "bun scripts/deploy-revert.ts",
+        "deploy:mcp": "bun scripts/deploy-mcp.ts",
         "variants": "bun scripts/variants.ts",
         "plugin:vault": "bun scripts/plugin-vault.ts",
         "budgets": "bun scripts/page-budgets.ts",
