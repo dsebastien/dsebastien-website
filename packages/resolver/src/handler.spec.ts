@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { failureResponse, siteHandler, type Release, type StoredFile } from './handler.ts'
+import {
+    BROTLI_FOLDERS,
+    brotliCopyOf,
+    failureResponse,
+    siteHandler,
+    type Release,
+    type StoredFile
+} from './handler.ts'
 import { resolve } from './resolver.ts'
 import { resolverMapOf, type SiteFiles } from './site.ts'
 import { FILE_POLICY, WORKER_POLICY } from './security.ts'
@@ -1037,6 +1044,22 @@ describe('a file that the pages load', () => {
             'application/json; charset=utf-8',
             'public, max-age=0, must-revalidate'
         ],
+        // The search files that are named by a hash (issue 278).
+        [
+            '/-/search/titles/6f6e.1a2b3c4d.json',
+            'application/json; charset=utf-8',
+            'public, max-age=31536000, immutable'
+        ],
+        [
+            '/-/search/pagefind/pagefind.en_1a2b3c4d5e.pf_meta',
+            'application/octet-stream',
+            'public, max-age=31536000, immutable'
+        ],
+        [
+            '/-/search/pagefind/pagefind.js',
+            'text/javascript; charset=utf-8',
+            'public, max-age=0, must-revalidate'
+        ],
         // The data of the graph (issue 52).
         [
             '/-/graph/data.json',
@@ -1060,6 +1083,53 @@ describe('a file that the pages load', () => {
         expect(response.status).toBe(200)
         expect(response.headers.get('content-type')).toBe(type)
         expect(response.headers.get('cache-control')).toBe(cache)
+    })
+})
+
+// Issue 228: the hosts and the build share the paths of the Brotli copies.
+describe('the Brotli copy of a file that the pages load', () => {
+    test('has a path of its own, for a text file of each kind that is on', () => {
+        for (const folder of Object.keys(BROTLI_FOLDERS)) {
+            const on = { ...BROTLI_FOLDERS, [folder]: true }
+            const off = { ...BROTLI_FOLDERS, [folder]: false }
+            for (const name of ['a.js', 'a.css', 'a.json', 'a.svg', 'sub/a.json']) {
+                const path = `/${folder}/${name}`
+                expect(brotliCopyOf(path, on)).toBe(`/-/br${path}.br`)
+                expect(brotliCopyOf(path, off)).toBeUndefined()
+            }
+            expect(brotliCopyOf(`/${folder}/a.woff2`, on)).toBeUndefined()
+        }
+    })
+
+    test.each(['/Welcome', '/index.css', '/-/md/a.json', '/-/link-previews/a.svg', '/_astro/js'])(
+        'is not there for %s',
+        (path) => {
+            expect(brotliCopyOf(path, { '_astro': true, '-/search': true })).toBeUndefined()
+        }
+    )
+
+    test('goes to the host as it is: its body is never encoded again', async () => {
+        const inits: unknown[] = []
+        const original = globalThis.Response
+        globalThis.Response = class extends original {
+            constructor(body?: BodyInit | null, init?: ResponseInit) {
+                super(body, init)
+                inits.push(init)
+            }
+        }
+        try {
+            const asset = (encoding?: 'br') => (): Promise<StoredFile> =>
+                Promise.resolve({
+                    ...stored('x'),
+                    ...(encoding === undefined ? {} : { encoding })
+                })
+            await get('/_astro/site.css', {}, { asset: asset('br') })
+            expect(inits).toEqual([expect.objectContaining({ encodeBody: 'manual' })])
+            await get('/_astro/site.css', {}, { asset: asset() })
+            expect(inits[1]).not.toHaveProperty('encodeBody')
+        } finally {
+            globalThis.Response = original
+        }
     })
 })
 

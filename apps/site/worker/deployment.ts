@@ -7,8 +7,11 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    ASSET_FOLDERS,
+    BROTLI_FOLDERS,
     hasVariants,
     imageVariants,
+    LONG_CACHE_PATHS,
     MAP_HEAD_FILE,
     mapHeadFrom,
     mapPartFile,
@@ -28,7 +31,7 @@ import {
     type AnalyticsSettings
 } from '../src/analytics/analytics.ts'
 import { readPublishedCanvases, readPublishedNotes } from '../src/content-store.ts'
-import { FULL_TEXT_BASE, TITLES_FOLDER } from '../src/search/paths.ts'
+import { SOUNDS_FOLDER } from '../src/music/sounds.ts'
 import { HOST_NAME } from '../src/host-name.ts'
 import { AGENT_SEARCH_RATE, SEARCH_LIMITER_BINDING } from './agent-search.ts'
 
@@ -199,11 +202,46 @@ function rateLimitNamespace(worker: string): string {
 }
 
 /**
+ * The files that the host gives without the Worker in a folder with Brotli
+ * copies (issue 228): the ones that never have a copy, so that the Worker
+ * costs them nothing. The documentation of the host shows a `*` at the end of
+ * a pattern only; the ones with a `*` before the end of a name work with the
+ * code of wrangler. If the host does not match one, the Worker gives the file.
+ */
+const WITHOUT_WORKER: Readonly<Record<string, readonly string[]>> = {
+    '_astro': [`!/${SOUNDS_FOLDER}/*`, '!/_astro/*.woff2', '!/_astro/*.png'],
+    '-/search': [
+        '!/-/search/pagefind/fragment/*',
+        '!/-/search/pagefind/index/*',
+        '!/-/search/pagefind/filter/*',
+        '!/-/search/pagefind/*.pf_meta',
+        '!/-/search/pagefind/*.pagefind'
+    ]
+}
+
+/**
+ * The paths for which the Worker runs before the static files, as wrangler
+ * takes them: every path but the folders of the files that the pages load. It
+ * also runs for the folders with Brotli copies (`BROTLI_FOLDERS`), but not for
+ * their files of `WITHOUT_WORKER`. A pattern with `!` wins over the others.
+ */
+export function workerFirstPaths(
+    folders: Readonly<Record<string, boolean>> = BROTLI_FOLDERS
+): string[] {
+    return [
+        '/*',
+        ...ASSET_FOLDERS.flatMap((folder) =>
+            folders[folder] === true ? (WITHOUT_WORKER[folder] ?? []) : [`!/${folder}/*`]
+        )
+    ]
+}
+
+/**
  * The configuration of the Worker of a target. The static files give a file
  * only by its exact name (`html_handling` and `not_found_handling` are
  * `none`): with another value they redirect the `.html` paths and the Worker
- * answers 500 (issue 117). The Worker runs first for every path but the
- * folders of the files that the pages load. The host is always a route of
+ * answers 500 (issue 117). The Worker runs first for the paths of
+ * `workerFirstPaths()`. The host is always a route of
  * the zone, never a custom domain: wrangler replaces the DNS record of a
  * custom domain without a question when it runs with no terminal, so a wrong
  * host would take over a live name. A route changes no DNS record.
@@ -232,14 +270,7 @@ export function workerConfiguration(
             binding: 'ASSETS',
             html_handling: 'none',
             not_found_handling: 'none',
-            run_worker_first: [
-                '/*',
-                '!/_astro/*',
-                '!/-/search/*',
-                '!/-/graph/*',
-                '!/-/folders/*',
-                '!/-/link-previews/*'
-            ]
+            run_worker_first: workerFirstPaths()
         },
         r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: target.bucket }],
         vars: {
@@ -268,33 +299,13 @@ function reportSiteIdOf(target: DeployTarget): string | undefined {
 }
 
 /**
- * The rules of the files that are kept for a year, because their names hold a
- * hash of their content: the files of the pages, the link previews, and the
- * search files that are named by their hash (the parts of the title index
- * under `titles/`, and the fragments, the index parts, the filters and the
- * meta file of Pagefind). A search file with a fixed name (the keys file
- * `titles.json`, `pagefind-entry.json`, the scripts and the engines) is not
- * here: it keeps its check at each use.
- */
-export const LONG_CACHE_PATHS: readonly string[] = [
-    '/_astro/*',
-    '/-/link-previews/*',
-    `${TITLES_FOLDER}/*`,
-    `${FULL_TEXT_BASE}fragment/*`,
-    `${FULL_TEXT_BASE}index/*`,
-    `${FULL_TEXT_BASE}filter/*`,
-    `${FULL_TEXT_BASE}pagefind.*.pf_meta`
-]
-
-/**
  * The whole `_headers` file of the static files: the deployment writes it
  * into the output, over any file of that name. On every host, the files of
  * `LONG_CACHE_PATHS` are kept for a year: they are named
  * with a hash of their bytes, and the host gives them `max-age=0,
  * must-revalidate` by default. On a preview host, it marks every static file
  * noindex; that is what covers the files that the host gives without the
- * Worker (`/_astro/`, `/-/search/`, `/-/graph/`, `/-/folders/`,
- * `/-/link-previews/`), because the Worker marks its own answers. Every static file gets the security headers that
+ * Worker (`workerFirstPaths()`), because the Worker marks its own answers. Every static file gets the security headers that
  * the Worker gives to its answers (SEC-01).
  */
 export function headersFile(target: DeployTarget): string {

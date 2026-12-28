@@ -22,8 +22,10 @@ import {
     releaseImages,
     usedAttachmentKeys,
     withoutTokens,
-    workerConfiguration
+    workerConfiguration,
+    workerFirstPaths
 } from './deployment.ts'
+import { SOUNDS_FOLDER } from '../src/music/sounds.ts'
 import { titleFilesOf } from '../src/search/title-files.ts'
 import { titleIndexOf } from '../src/search/titles.ts'
 
@@ -215,15 +217,36 @@ describe('the configuration of the Worker', () => {
             binding: 'ASSETS',
             html_handling: 'none',
             not_found_handling: 'none',
-            run_worker_first: [
-                '/*',
-                '!/_astro/*',
-                '!/-/search/*',
-                '!/-/graph/*',
-                '!/-/folders/*',
-                '!/-/link-previews/*'
-            ]
+            run_worker_first: workerFirstPaths()
         })
+    })
+
+    // Issue 228: the Worker gives the Brotli copies, so it runs for the kinds of files that have some.
+    test('runs the Worker for the kinds of files with Brotli copies, but not for their fonts, images, sounds and index parts', () => {
+        const on = { '_astro': true, '-/search': true, '-/graph': true, '-/folders': true }
+        expect(workerFirstPaths(on)).toEqual([
+            '/*',
+            `!/${SOUNDS_FOLDER}/*`,
+            '!/_astro/*.woff2',
+            '!/_astro/*.png',
+            '!/-/search/pagefind/fragment/*',
+            '!/-/search/pagefind/index/*',
+            '!/-/search/pagefind/filter/*',
+            '!/-/search/pagefind/*.pf_meta',
+            '!/-/search/pagefind/*.pagefind',
+            '!/-/link-previews/*'
+        ])
+    })
+
+    test('leaves a kind of files that is off outside of the Worker', () => {
+        expect(
+            workerFirstPaths({
+                '_astro': false,
+                '-/search': false,
+                '-/graph': true,
+                '-/folders': false
+            })
+        ).toEqual(['/*', '!/_astro/*', '!/-/search/*', '!/-/folders/*', '!/-/link-previews/*'])
     })
 })
 
