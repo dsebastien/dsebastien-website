@@ -27,7 +27,6 @@ import {
     LLMS_PATH,
     pageMarkdownPath,
     pageOfMarkdownPath,
-    SEARCH_PATH,
     SITE_ORIGIN,
     SITEMAP_INDEX_PATH
 } from './url.ts'
@@ -56,10 +55,7 @@ export interface StoredFile {
      * answers 304.
      */
     readonly tag?: string
-    /**
-     * `br` when the bytes are the Brotli copy of the file (issue 228): the
-     * answer says so, and its tag is never the one of the plain file.
-     */
+    /** `br` when the bytes are the Brotli copy of the file (issue 228). */
     readonly encoding?: 'br'
     /** The bytes of the file, or of a part of it. */
     readonly read: (range?: ByteRange) => BodyInit | Promise<BodyInit>
@@ -142,77 +138,30 @@ export const ASSET_FOLDERS: readonly string[] = [
 ]
 
 /**
- * THE SWITCH of the Brotli copies (issue 228, R204): the kinds of files that
- * have a copy at quality 11, by their folder. `true`: the build writes the
- * copies of its large text files, and the Worker runs for the folder and
- * gives them. `false`: no copy, and the host gives the folder without the
- * Worker. The author keeps `true` only for a kind that measures faster on the
- * preview host. The build, the Worker and its routes all read it here.
+ * The folders of `ASSET_FOLDERS` whose large files have a Brotli copy at
+ * quality 11 (issue 228, R204). The build writes the copies, and the Worker
+ * runs for these folders and gives them; the host gives every other folder
+ * without the Worker. A folder is here only when its files measure faster this
+ * way on the preview host: the data of the graph alone does.
  */
-export const BROTLI_FOLDERS: Readonly<Record<string, boolean>> = {
-    // The style sheets and the scripts.
-    '_astro': true,
-    // The title index and the scripts of the full text.
-    '-/search': true,
-    // The data of the graph.
-    '-/graph': true,
-    // The data of the folder tree.
-    '-/folders': true
-}
+export const BROTLI_FOLDERS: readonly string[] = ['-/graph']
 
 /**
- * The folder of the Brotli copies in the output of the build. It is no folder
- * of `ASSET_FOLDERS` and the resolver map names none of its files, so a
- * request for a copy by its own path gets "not found".
+ * The folder of the Brotli copies in the output of the build. The resolver map
+ * names none of its files, so a request for a copy by its own path gets "not
+ * found".
  */
 export const BROTLI_COPIES_FOLDER = '-/br'
 
-/** The ends of the names of the text files that can have a Brotli copy. */
-const TEXT_ASSET = /\.(?:css|js|json|svg)$/u
-
 /**
- * The path of the Brotli copy of a file that the pages load, by the path of
- * the file. `undefined` for a file that never has one: its kind is off, or it
- * is no text. A path here does not say that the copy exists: the build writes
- * none for a small file.
+ * The path of the Brotli copy of a file, by the path of the file. `undefined`
+ * outside of `BROTLI_FOLDERS`. The build writes no copy of a small file.
  */
-export function brotliCopyOf(
-    path: string,
-    folders: Readonly<Record<string, boolean>> = BROTLI_FOLDERS
-): string | undefined {
-    const on = Object.entries(folders).some(
-        ([folder, copies]) => copies && path.startsWith(`/${folder}/`)
-    )
-    return on && TEXT_ASSET.test(path) ? `/${BROTLI_COPIES_FOLDER}${path}.br` : undefined
+export function brotliCopyOf(path: string): string | undefined {
+    return BROTLI_FOLDERS.some((folder) => path.startsWith(`/${folder}/`))
+        ? `/${BROTLI_COPIES_FOLDER}${path}.br`
+        : undefined
 }
-
-/**
- * The paths of the files that are kept for a year, because their names hold a
- * hash of their content: the files of the pages, the link previews, and the
- * search files that are named by their hash (the parts of the title index
- * under `titles/`, and the fragments, the index parts, the filters and the
- * meta file of Pagefind). A `*` stands for any characters, as in the
- * `_headers` file of the host. A search file with a fixed name (the keys file
- * `titles.json`, `pagefind-entry.json`, the scripts and the engines) is not
- * here: it keeps its check at each use.
- */
-export const LONG_CACHE_PATHS: readonly string[] = [
-    '/_astro/*',
-    `/${LINK_PREVIEW_FOLDER}/*`,
-    `${SEARCH_PATH}/titles/*`,
-    `${SEARCH_PATH}/pagefind/fragment/*`,
-    `${SEARCH_PATH}/pagefind/index/*`,
-    `${SEARCH_PATH}/pagefind/filter/*`,
-    `${SEARCH_PATH}/pagefind/pagefind.*.pf_meta`
-]
-
-/** The same paths, as one expression. */
-const LONG_CACHE = new RegExp(
-    `^(?:${LONG_CACHE_PATHS.map((path) => path.replaceAll('.', '\\.').replaceAll('*', '.*')).join(
-        '|'
-    )})$`,
-    'u'
-)
 
 /**
  * The deployment record of a release (STORE-08), in the output of the build:
@@ -322,9 +271,9 @@ function alternateLink(markdown: string): string {
  * canonical URL (URL-11, URL-18), or the Brotli copy of a file (issue 228). It
  * is the tag of the file with the name of the form at the end of its text, in
  * the same strong or weak form. The first form has the tag of its own file, so
- * the two forms of one URL never share a tag, also on a host whose tags are
- * the size and the time of a file. A cache that holds both forms and asks with
- * both tags gets 304 for the form that the server chose.
+ * the two forms of one URL never share a tag, also on a host whose
+ * tags are the size and the time of a file. A cache that holds both forms
+ * and asks with both tags gets 304 for the form that the server chose.
  */
 function formTag(tag: string, form: 'md' | 'br'): string {
     return `${tag.slice(0, -1)}-${form}"`
@@ -398,14 +347,14 @@ async function canvasFileResponse(
 }
 
 /**
- * How long a client keeps a file that the pages load: a year for a file that
- * is named with a hash of its bytes (`LONG_CACHE_PATHS`), and a check at each
- * use for a file whose name stays. The host gives the same headers to the
- * files that it serves without the Worker (the `_headers` file of
- * `apps/site/worker/deployment.ts`).
+ * How long a client keeps a file that the pages load: a year for a file of
+ * `/_astro/` and of the link cards, which are named with a hash of their
+ * bytes, and a check at each use for the files of the search, whose names stay. The host gives the
+ * same headers to the files that it serves without the Worker (the
+ * `_headers` file of `apps/site/worker/deployment.ts`).
  */
 function assetCacheControl(path: string): string {
-    return LONG_CACHE.test(path)
+    return path.startsWith('/_astro/') || path.startsWith(`/${LINK_PREVIEW_FOLDER}/`)
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=0, must-revalidate'
 }
@@ -427,13 +376,9 @@ async function fileResponse(
     range?: ByteRange
 ): Promise<Response> {
     if (file.encoding !== undefined) {
-        // The bytes are encoded already: without `encodeBody`, the Worker of
-        // the host would encode them a second time.
-        init = {
-            ...init,
-            headers: { ...init.headers, 'content-encoding': file.encoding },
-            encodeBody: 'manual'
-        }
+        // `encodeBody`: the Worker of the host never encodes these bytes again.
+        const headers = { ...init.headers, 'content-encoding': file.encoding }
+        init = { ...init, headers, encodeBody: 'manual' }
     }
     if (request.method !== 'HEAD') {
         return new Response(await file.read(range), init)
@@ -715,32 +660,25 @@ async function siteFileResponse(
 }
 
 /**
- * The answer of a file that the pages load, by the path of its URL: with its
- * tag for a 304, and with the headers that the host gives to the files that it
- * serves without the Worker. A file that can have a Brotli copy has two forms
- * at its URL, so both say `Vary: Accept-Encoding` (issue 228).
+ * The answer of a file that the pages load, by the path of its URL. A file
+ * that can have a Brotli copy has two forms at that URL, so both say `Vary:
+ * Accept-Encoding`, and each has a tag of its own (issue 228).
  */
 export async function assetResponse(
     request: Request,
     path: string,
-    file: StoredFile,
-    folders: Readonly<Record<string, boolean>> = BROTLI_FOLDERS
+    file: StoredFile
 ): Promise<Response> {
     const tagged: StoredFile =
         file.encoding === undefined || file.tag === undefined
             ? file
             : { ...file, tag: formTag(file.tag, file.encoding) }
+    const type = ASSET_TYPES.get(extensionOf(path)) ?? 'application/octet-stream'
     return secured(
-        await siteFileResponse(
-            request,
-            tagged,
-            ASSET_TYPES.get(extensionOf(path)) ?? 'application/octet-stream',
-            200,
-            {
-                'cache-control': assetCacheControl(path),
-                ...(brotliCopyOf(path, folders) === undefined ? {} : { vary: 'Accept-Encoding' })
-            }
-        )
+        await siteFileResponse(request, tagged, type, 200, {
+            'cache-control': assetCacheControl(path),
+            ...(brotliCopyOf(path) === undefined ? {} : { vary: 'Accept-Encoding' })
+        })
     )
 }
 

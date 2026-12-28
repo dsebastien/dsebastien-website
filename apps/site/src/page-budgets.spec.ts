@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { brotliDecompressSync } from 'node:zlib'
 import type { Element, Root } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import {
@@ -693,6 +694,14 @@ describe('budgets of the note page', () => {
 // itself loads only the small loader of the local graph.
 describe('budgets of the graph', () => {
     const dist = (): string => outDir ?? ''
+
+    // Issue 228: the host gives the bytes that the budgets count.
+    test('the build writes the Brotli copy of the data of the graph', async () => {
+        const data = await readFile(join(dist(), '-', 'graph', 'data.json'))
+        const copy = await readFile(join(dist(), '-', 'br', '-', 'graph', 'data.json.br'))
+        expect(brotliDecompressSync(copy).equals(data)).toBe(true)
+        expect(copy.byteLength).toBe(brotliSize(data))
+    })
     const read = async (address: string): Promise<Uint8Array> =>
         new Uint8Array(await readFile(join(dist(), decodeURIComponent(address))))
 

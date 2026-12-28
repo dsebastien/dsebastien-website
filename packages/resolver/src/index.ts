@@ -16,7 +16,6 @@ export {
     BROTLI_FOLDERS,
     brotliCopyOf,
     LINK_PREVIEW_FOLDER,
-    LONG_CACHE_PATHS,
     DEPLOYMENT_RECORD_FILE,
     failureResponse,
     siteHandler,
@@ -140,6 +139,7 @@ export {
     PAGE_POLICY_FILE,
     pagePolicyFrom,
     SCRIPTLESS_PAGE_POLICY,
+    secured,
     SECURITY_HEADERS,
     WORKER_POLICY
 } from './security.ts'

@@ -2,8 +2,8 @@ import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { defineConfig } from 'astro/config'
-import { linkPreviewFiles } from './src/link-previews/build-previews.ts'
 import { brotliCopies } from './src/brotli-copies.ts'
+import { linkPreviewFiles } from './src/link-previews/build-previews.ts'
 import { resolverMapParts } from './src/map-parts.ts'
 import { pagePolicyFile } from './src/page-policy.ts'
 import { pageScriptFile } from './src/page-script.ts'
@@ -47,8 +47,8 @@ export default defineConfig({
     // Policy of the pages gets the hashes of their inline scripts and styles
     // (SEC-01, issue 79). The service worker gets the version of the build
     // and the files of the offline page (issue 109). The instrument files of
-    // the music go into the output (REN-07, PERF-21). The Brotli copies of the
-    // large shared files come last: every file has its last bytes (issue 228).
+    // the music go into the output (REN-07, PERF-21). The data of the graph
+    // gets a Brotli copy (issue 228).
     integrations: [
         // A build that a test starts syncs the content alone: the syncs share `.astro/`.
         contentSyncLock(

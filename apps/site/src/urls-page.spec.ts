@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { brotliDecompressSync } from 'node:zlib'
-import { BROTLI_FOLDERS, canonicalPath, folderPath } from '@dsebastien-website/resolver'
+import { canonicalPath, folderPath } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
 import { createWorker, type StaticFiles } from '../worker/worker.ts'
 import { checkNotModified, checkUrlCase, readUrlTable } from './url-table.ts'
@@ -378,20 +377,6 @@ describe.each(HOSTS)('the icons of the site on %s', (host: Host) => {
         ])
     })
 })
-
-// Issue 228: the build writes the copies, and the Worker finds them, unless the kind is off.
-test.if(BROTLI_FOLDERS['_astro'] === true)(
-    'the Worker gives the style sheet of a page as its Brotli copy, with the same text',
-    async () => {
-        const html = await (await get('/Welcome')).text()
-        const path = /<link rel="stylesheet" href="([^"]+)"/u.exec(html)?.[1] ?? ''
-        const plain = await get(path, {}, 'the Worker')
-        expect(plain.headers.get('content-encoding')).toBeNull()
-        const copy = await get(path, { 'accept-encoding': 'br' }, 'the Worker')
-        expect(copy.headers.get('content-encoding')).toBe('br')
-        expect(brotliDecompressSync(await copy.arrayBuffer()).toString()).toBe(await plain.text())
-    }
-)
 
 // Issue 10: the files for agents answer as plain text, checked again at each
 // use as the sitemaps are, and a cache keeps them until a tag changes (URL-18).
