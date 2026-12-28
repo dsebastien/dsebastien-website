@@ -5,6 +5,7 @@ import {
     mapPartFile,
     mapPartsOf,
     partOfKey,
+    SECURITY_HEADERS,
     SITE_ORIGIN,
     resolverMapOf,
     variantKey,
@@ -264,7 +265,13 @@ interface Host {
     keptAlive: Promise<unknown>[]
     /** Moves the clock of the Worker forward. */
     wait(milliseconds: number): void
-    get(path: string, headers?: Record<string, string>, method?: string): Promise<Response>
+    get(
+        path: string,
+        headers?: Record<string, string>,
+        method?: string,
+        /** What the host says of the connection of the visitor (`request.cf`). */
+        cf?: Record<string, unknown>
+    ): Promise<Response>
 }
 
 /** How many times the Worker read the resolver map. */
@@ -327,8 +334,15 @@ function host(
         wait: (milliseconds) => {
             time += milliseconds
         },
-        get: (path, headers = {}, method = 'GET') =>
-            worker.fetch(new Request(`${ORIGIN}${path}`, { headers, method }), env, context)
+        get: (path, headers = {}, method = 'GET', cf) =>
+            worker.fetch(
+                Object.assign(
+                    new Request(`${ORIGIN}${path}`, { headers, method }),
+                    cf === undefined ? {} : { cf }
+                ),
+                env,
+                context
+            )
     }
 }
 
@@ -1189,6 +1203,218 @@ describe('the first request of an instance (issue 121)', () => {
         const response = await host(rest).get('/Welcome')
         expect(response.status).toBe(500)
         expect(response.headers.get('server-timing')).toBe(NEW_INSTANCE_TIMING)
+    })
+})
+
+// Issue 228: the data of the graph has a Brotli copy of the build under `-/br/`.
+describe('the Brotli copy of the data of the graph', () => {
+    const DATA = '/-/graph/data.json'
+    const COPY = `/-/br${DATA}.br`
+    const WITH_PLAIN = { ...SITE, [DATA]: '{}' }
+    const WITH_COPY = { ...WITH_PLAIN, [COPY]: 'the bytes of the copy' }
+    const COPY_TAG = `"tag of ${COPY}-br"`
+    const PLAIN_TAG = `"tag of ${DATA}"`
+
+    async function form(response: Response): Promise<string> {
+        const encoding = response.headers.get('content-encoding') ?? 'plain'
+        return `${String(response.status)} ${encoding} ${await response.text()}`
+    }
+    const BROTLI = '200 br the bytes of the copy'
+    const PLAIN = '200 plain {}'
+
+    test('gives the copy to a client that accepts Brotli, with the headers of the plain file', async () => {
+        const site = host(WITH_COPY, true, { NOINDEX: 'true' })
+        const response = await site.get(DATA, { 'accept-encoding': 'gzip, deflate, br, zstd' })
+        expect(response.headers.get('etag')).toBe(COPY_TAG)
+        expect(response.headers.get('vary')).toBe('Accept-Encoding')
+        expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
+        expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+        expect(response.headers.get('x-robots-tag')).toBe('noindex')
+        expect(await form(response)).toBe(BROTLI)
+        // Not the plain file, and nothing of the release.
+        expect(site.files.asked).toEqual([COPY])
+    })
+
+    test.each(['br', 'BR', 'gzip;q=1.0, br ; q=0.1', 'gzip,br;q=1'])(
+        'gives the copy for "%s"',
+        async (accepted) => {
+            const response = await host(WITH_COPY).get(DATA, { 'accept-encoding': accepted })
+            expect(await form(response)).toBe(BROTLI)
+        }
+    )
+
+    test.each([
+        undefined,
+        '',
+        'gzip, deflate',
+        'gzip, br;q=0',
+        'br; Q=0.000, gzip',
+        'br;q=no',
+        'brotli, xbr',
+        '*'
+    ])('gives the plain file for "%s"', async (accepted) => {
+        const site = host(WITH_COPY)
+        const response = await site.get(
+            DATA,
+            accepted === undefined ? {} : { 'accept-encoding': accepted }
+        )
+        expect(response.headers.get('etag')).toBe(PLAIN_TAG)
+        expect(response.headers.get('vary')).toBe('Accept-Encoding')
+        expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+        expect(await form(response)).toBe(PLAIN)
+        expect(site.files.asked).toEqual([DATA])
+    })
+
+    // The edge can write the header of the request again: the one of the visitor wins.
+    test.each([
+        ['gzip', 'gzip, br', BROTLI],
+        ['gzip, br', 'gzip', PLAIN],
+        ['gzip, br', '', PLAIN],
+        ['gzip, br', undefined, BROTLI]
+    ])('for "%s" from the edge and "%s" from the visitor', async (edge, visitor, expected) => {
+        const response = await host(WITH_COPY).get(DATA, { 'accept-encoding': edge }, 'GET', {
+            colo: 'BRU',
+            ...(visitor === undefined ? {} : { clientAcceptEncoding: visitor })
+        })
+        expect(await form(response)).toBe(expected)
+    })
+
+    test('answers 304 for the tag of the form that the client gets, and only for it', async () => {
+        const site = host(WITH_COPY)
+        const ask = async (accepted: string, tag: string): Promise<Response> =>
+            await site.get(DATA, { 'accept-encoding': accepted, 'if-none-match': tag })
+        for (const [accepted, tag] of [
+            ['br', COPY_TAG],
+            ['br', `W/${COPY_TAG}`],
+            ['gzip', PLAIN_TAG],
+            // The host makes a tag weak when it compresses the plain file.
+            ['gzip', `W/${PLAIN_TAG}`]
+        ] as const) {
+            const response = await ask(accepted, tag)
+            expect(response.status).toBe(304)
+            expect(response.headers.get('etag')).toBe(tag.replace('W/', ''))
+            expect(response.headers.get('vary')).toBe('Accept-Encoding')
+            expect(response.headers.get('cache-control')).toContain('must-revalidate')
+            expect(response.headers.get('content-encoding')).toBeNull()
+            expect(await response.text()).toBe('')
+        }
+        expect((await ask('br', PLAIN_TAG)).status).toBe(200)
+        expect((await ask('gzip', COPY_TAG)).status).toBe(200)
+        expect(site.files.cancelled).toEqual([COPY, COPY, DATA, DATA])
+    })
+
+    test('gives HEAD the headers of the form that GET gives, and no body', async () => {
+        const site = host(WITH_COPY)
+        const copy = await site.get(DATA, { 'accept-encoding': 'br' }, 'HEAD')
+        expect(copy.headers.get('content-encoding')).toBe('br')
+        expect(copy.headers.get('etag')).toBe(COPY_TAG)
+        expect(await copy.text()).toBe('')
+        const plain = await site.get(DATA, {}, 'HEAD')
+        expect(plain.headers.get('content-encoding')).toBeNull()
+        expect(plain.headers.get('etag')).toBe(PLAIN_TAG)
+        expect(site.files.cancelled).toEqual([COPY, DATA])
+    })
+
+    test('gives the plain file when the release has no copy, or the host fails for it', async () => {
+        const accepts = { 'accept-encoding': 'br' }
+        const none = await host(WITH_PLAIN).get(DATA, accepts)
+        expect(none.headers.get('vary')).toBe('Accept-Encoding')
+        expect(none.headers.get('etag')).toBe(PLAIN_TAG)
+        expect(await form(none)).toBe(PLAIN)
+        for (const failure of ['reject', 500, 307] as const) {
+            const site = host(WITH_COPY, true, {}, { [COPY]: [failure] })
+            expect(await form(await site.get(DATA, accepts))).toBe(PLAIN)
+        }
+    })
+
+    test('never gives a copy by its own path', async () => {
+        for (const path of [COPY, COPY.replace('br/', '%62r/'), `/_astro/..%2f-/br${DATA}.br`]) {
+            const response = await host(WITH_COPY).get(path, { 'accept-encoding': 'br' })
+            expect(response.status).toBe(404)
+            expect(await response.text()).toBe('<h1>Not found</h1>')
+        }
+    })
+
+    test('looks for no copy of the other files that the pages load', async () => {
+        const site = host()
+        const response = await site.get('/_astro/site.abc.css', { 'accept-encoding': 'br' })
+        expect(response.headers.get('vary')).toBeNull()
+        expect(response.headers.get('content-encoding')).toBeNull()
+        expect(site.files.asked.filter((path) => path.startsWith('/-/br/'))).toEqual([])
+    })
+
+    test('gives the "not found" page for a file of the folder that does not exist', async () => {
+        const response = await host(WITH_COPY).get('/-/graph/no.json', { 'accept-encoding': 'br' })
+        expect(response.status).toBe(404)
+        expect(await response.text()).toBe('<h1>Not found</h1>')
+    })
+
+    test.each(['reject', 500, 503] as const)(
+        'reads the plain file again one time, after 50 ms, when the host fails for it (%s)',
+        async (failure) => {
+            const site = host(WITH_COPY, true, {}, { [DATA]: [failure] })
+            expect(await form(await site.get(DATA))).toBe(PLAIN)
+            expect(site.files.asked).toEqual([DATA, DATA])
+            expect(site.paused).toEqual([50])
+            const down = host(WITH_COPY, true, {}, { [DATA]: [failure, failure, failure] })
+            const response = await down.get(DATA)
+            expect(response.status).toBe(500)
+            expect(response.headers.get('cache-control')).toBe('no-store')
+            expect(down.files.asked).toEqual([DATA, DATA])
+            expect(down.reported.length).toBeGreaterThan(0)
+        }
+    )
+
+    test('gives the plain file when the read of the copy does not settle in one second', async () => {
+        const site = host(WITH_COPY, true, {}, { [COPY]: ['hold'] })
+        const answer = site.get(DATA, { 'accept-encoding': 'br' })
+        await Bun.sleep(0)
+        expect(site.timers.map((timer) => timer.milliseconds)).toEqual([1_000])
+        site.timers[0]?.fire()
+        expect(await form(await answer)).toBe(PLAIN)
+        expect(site.reported).toHaveLength(1)
+        // The copy that comes too late is let go.
+        site.files.settle('answer')
+        await Bun.sleep(0)
+        expect(site.files.cancelled).toEqual([COPY])
+    })
+
+    test('stops the timer of the copy when its read settles', async () => {
+        const site = host(WITH_COPY)
+        await site.get(DATA, { 'accept-encoding': 'br' })
+        expect(site.timers.map((timer) => timer.stopped)).toEqual([true])
+    })
+
+    // As the host does without the Worker: no body, no tag, no cache time, no `Allow`.
+    test.each(['POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'])(
+        'answers 405 to %s',
+        async (method) => {
+            const site = host(WITH_COPY, true, { NOINDEX: 'true' })
+            const response = await site.get(DATA, { 'accept-encoding': 'br' }, method)
+            expect(response.status).toBe(405)
+            expect(await response.text()).toBe('')
+            expect(Object.fromEntries(response.headers)).toEqual({
+                ...SECURITY_HEADERS,
+                'x-robots-tag': 'noindex'
+            })
+            expect(site.files.asked).toEqual([DATA])
+            expect(site.files.cancelled).toEqual([DATA])
+            expect((await host().get(DATA, {}, method)).status).toBe(404)
+        }
+    )
+
+    // As when the host gives the file without the Worker: a release that the
+    // Worker cannot read keeps it, and the mark of a new instance stays for
+    // the first answer that reads the release.
+    test('needs no read of the release, and leaves the mark of a new instance to a page', async () => {
+        const rest = Object.fromEntries(Object.entries(WITH_COPY).filter(([path]) => path !== MAP))
+        const broken = await host(rest).get(DATA, { 'accept-encoding': 'br' })
+        expect(await form(broken)).toBe(BROTLI)
+        const site = host(WITH_COPY)
+        expect((await site.get(DATA)).headers.get('server-timing')).toBeNull()
+        const page = await site.get('/Welcome')
+        expect(page.headers.get('server-timing')).toBe(NEW_INSTANCE_TIMING)
     })
 })
 

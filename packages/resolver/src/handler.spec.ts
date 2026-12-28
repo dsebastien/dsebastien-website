@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { failureResponse, siteHandler, type Release, type StoredFile } from './handler.ts'
+import {
+    brotliCopyOf,
+    failureResponse,
+    siteHandler,
+    type Release,
+    type StoredFile
+} from './handler.ts'
 import { resolve } from './resolver.ts'
 import { resolverMapOf, type SiteFiles } from './site.ts'
 import { FILE_POLICY, WORKER_POLICY } from './security.ts'
@@ -1060,6 +1066,35 @@ describe('a file that the pages load', () => {
         expect(response.status).toBe(200)
         expect(response.headers.get('content-type')).toBe(type)
         expect(response.headers.get('cache-control')).toBe(cache)
+    })
+})
+
+// Issue 228: the build and the Worker share the path of the Brotli copy.
+describe('the Brotli copy of a file that the pages load', () => {
+    test('has a path of its own for the data of the graph only', () => {
+        expect(brotliCopyOf('/-/graph/data.json')).toBe('/-/br/-/graph/data.json.br')
+        for (const path of ['/-/graph', '/_astro/a.css', '/-/search/titles.json', '/Welcome']) {
+            expect(brotliCopyOf(path)).toBeUndefined()
+        }
+    })
+
+    // Bun ignores `encodeBody`: without it, the host would encode the bytes a second time.
+    test('goes to the host as it is: its body is never encoded again', async () => {
+        const inits: unknown[] = []
+        const original = globalThis.Response
+        globalThis.Response = class extends original {
+            constructor(body?: BodyInit | null, init?: ResponseInit) {
+                super(body, init)
+                inits.push(init)
+            }
+        }
+        try {
+            const copy: StoredFile = { ...stored('x'), encoding: 'br' }
+            await get('/-/graph/data.json', {}, { asset: () => Promise.resolve(copy) })
+            expect(inits).toEqual([expect.objectContaining({ encodeBody: 'manual' })])
+        } finally {
+            globalThis.Response = original
+        }
     })
 })
 

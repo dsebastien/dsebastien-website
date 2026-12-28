@@ -11,6 +11,10 @@ export {
 export { errorFormat, errorText, type ErrorStatus, SERVER_ERROR_FILE } from './errors.ts'
 export {
     ASSET_FOLDERS,
+    assetResponse,
+    BROTLI_COPIES_FOLDER,
+    BROTLI_FOLDERS,
+    brotliCopyOf,
     LINK_PREVIEW_FOLDER,
     DEPLOYMENT_RECORD_FILE,
     failureResponse,
@@ -135,6 +139,7 @@ export {
     PAGE_POLICY_FILE,
     pagePolicyFrom,
     SCRIPTLESS_PAGE_POLICY,
+    secured,
     SECURITY_HEADERS,
     WORKER_POLICY
 } from './security.ts'

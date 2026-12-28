@@ -55,6 +55,8 @@ export interface StoredFile {
      * answers 304.
      */
     readonly tag?: string
+    /** `br` when the bytes are the Brotli copy of the file (issue 228). */
+    readonly encoding?: 'br'
     /** The bytes of the file, or of a part of it. */
     readonly read: (range?: ByteRange) => BodyInit | Promise<BodyInit>
     /** Lets go of the file. The handler calls it when an answer needs no byte of the file. */
@@ -134,6 +136,32 @@ export const ASSET_FOLDERS: readonly string[] = [
     '-/folders',
     LINK_PREVIEW_FOLDER
 ]
+
+/**
+ * The folders of `ASSET_FOLDERS` whose large files have a Brotli copy at
+ * quality 11 (issue 228, R204). The build writes the copies, and the Worker
+ * runs for these folders and gives them; the host gives every other folder
+ * without the Worker. A folder is here only when its files measure faster this
+ * way on the preview host: the data of the graph alone does.
+ */
+export const BROTLI_FOLDERS: readonly string[] = ['-/graph']
+
+/**
+ * The folder of the Brotli copies in the output of the build. The resolver map
+ * names none of its files, so a request for a copy by its own path gets "not
+ * found".
+ */
+export const BROTLI_COPIES_FOLDER = '-/br'
+
+/**
+ * The path of the Brotli copy of a file, by the path of the file. `undefined`
+ * outside of `BROTLI_FOLDERS`. The build writes no copy of a small file.
+ */
+export function brotliCopyOf(path: string): string | undefined {
+    return BROTLI_FOLDERS.some((folder) => path.startsWith(`/${folder}/`))
+        ? `/${BROTLI_COPIES_FOLDER}${path}.br`
+        : undefined
+}
 
 /**
  * The deployment record of a release (STORE-08), in the output of the build:
@@ -239,15 +267,16 @@ function alternateLink(markdown: string): string {
 }
 
 /**
- * The tag of the Markdown form of a note at its canonical URL (URL-11,
- * URL-18): the tag of the file with `-md` at the end of its text, in the
- * same strong or weak form. The page of the note has the tag of its own
- * file, so the two forms of one URL never share a tag, also on a host whose
+ * The tag of the second form of a URL: the Markdown form of a note at its
+ * canonical URL (URL-11, URL-18), or the Brotli copy of a file (issue 228). It
+ * is the tag of the file with the name of the form at the end of its text, in
+ * the same strong or weak form. The first form has the tag of its own file, so
+ * the two forms of one URL never share a tag, also on a host whose
  * tags are the size and the time of a file. A cache that holds both forms
  * and asks with both tags gets 304 for the form that the server chose.
  */
-function formTag(tag: string): string {
-    return `${tag.slice(0, -1)}-md"`
+function formTag(tag: string, form: 'md' | 'br'): string {
+    return `${tag.slice(0, -1)}-${form}"`
 }
 
 /**
@@ -284,7 +313,8 @@ async function markdownFormResponse(
         return await siteFileResponse(request, file, FILE_TYPES.markdown, 200, headers)
     }
     headers['vary'] = form.vary
-    const tagged: StoredFile = file.tag === undefined ? file : { ...file, tag: formTag(file.tag) }
+    const tagged: StoredFile =
+        file.tag === undefined ? file : { ...file, tag: formTag(file.tag, 'md') }
     return await siteFileResponse(request, tagged, FILE_TYPES.markdown, 200, headers)
 }
 
@@ -342,9 +372,14 @@ function extensionOf(name: string): string {
 async function fileResponse(
     request: Request,
     file: StoredFile,
-    init: { status?: number; headers: Record<string, string> },
+    init: { status?: number; headers: Record<string, string>; encodeBody?: 'manual' },
     range?: ByteRange
 ): Promise<Response> {
+    if (file.encoding !== undefined) {
+        // `encodeBody`: the Worker of the host never encodes these bytes again.
+        const headers = { ...init.headers, 'content-encoding': file.encoding }
+        init = { ...init, headers, encodeBody: 'manual' }
+    }
     if (request.method !== 'HEAD') {
         return new Response(await file.read(range), init)
     }
@@ -625,6 +660,29 @@ async function siteFileResponse(
 }
 
 /**
+ * The answer of a file that the pages load, by the path of its URL. A file
+ * that can have a Brotli copy has two forms at that URL, so both say `Vary:
+ * Accept-Encoding`, and each has a tag of its own (issue 228).
+ */
+export async function assetResponse(
+    request: Request,
+    path: string,
+    file: StoredFile
+): Promise<Response> {
+    const tagged: StoredFile =
+        file.encoding === undefined || file.tag === undefined
+            ? file
+            : { ...file, tag: formTag(file.tag, file.encoding) }
+    const type = ASSET_TYPES.get(extensionOf(path)) ?? 'application/octet-stream'
+    return secured(
+        await siteFileResponse(request, tagged, type, 200, {
+            'cache-control': assetCacheControl(path),
+            ...(brotliCopyOf(path) === undefined ? {} : { vary: 'Accept-Encoding' })
+        })
+    )
+}
+
+/**
  * The address of the note that a path with `.md` at its end names (issue
  * 217): the path without that suffix, by the rule of the resolver. `undefined`
  * for a path without the suffix, with nothing before it, or under the prefix
@@ -662,13 +720,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
             return undefined
         }
         if (asset !== undefined) {
-            return await fileResponse(request, asset, {
-                headers: {
-                    'content-type':
-                        ASSET_TYPES.get(extensionOf(pathname)) ?? 'application/octet-stream',
-                    'cache-control': assetCacheControl(pathname)
-                }
-            })
+            return await assetResponse(request, pathname, asset)
         }
         if (pathname === `/${DEPLOYMENT_RECORD_FILE}`) {
             const record = await release.file(DEPLOYMENT_RECORD_FILE)

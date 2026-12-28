@@ -1,5 +1,7 @@
 import {
     ASSET_FOLDERS,
+    assetResponse,
+    brotliCopyOf,
     CSP_REPORT_PATH,
     failureResponse,
     MAP_HEAD_FILE,
@@ -10,6 +12,7 @@ import {
     pagePolicyFrom,
     partedResolver,
     partOfKey,
+    secured,
     SERVER_ERROR_FILE,
     siteHandler,
     type MapHead,
@@ -147,6 +150,30 @@ async function staticFile(
         read: () => response.body ?? '',
         discard: () => discard(response)
     }
+}
+
+/**
+ * True when the visitor accepts Brotli: `br` in `Accept-Encoding`, with a
+ * weight that is not 0. A `*` does not count: the plain file is right for it.
+ * The edge can write the header of the request again; it then gives the one of
+ * the visitor in `request.cf.clientAcceptEncoding`.
+ */
+function acceptsBrotli(request: Request): boolean {
+    const cf: unknown = 'cf' in request ? request.cf : undefined
+    const visitor =
+        typeof cf === 'object' && cf !== null && 'clientAcceptEncoding' in cf
+            ? cf.clientAcceptEncoding
+            : undefined
+    const accepted =
+        typeof visitor === 'string' ? visitor : (request.headers.get('accept-encoding') ?? '')
+    return accepted.split(',').some((entry) => {
+        const [coding = '', ...parameters] = entry.split(';').map((part) => part.trim())
+        const weight = parameters.find((parameter) => /^q\s*=/iu.test(parameter))
+        return (
+            coding.toLowerCase() === 'br' &&
+            (weight === undefined || Number(weight.slice(weight.indexOf('=') + 1)) > 0)
+        )
+    })
 }
 
 /**
@@ -469,6 +496,9 @@ const RETRY_AFTER = 10_000
  */
 const READ_TIME_LIMIT = 5_000
 
+/** The most time that the read of a Brotli copy can take, in milliseconds: the plain file then takes its place. */
+const COPY_TIME_LIMIT = 1_000
+
 /** Starts a timer that calls `expire` after a time in milliseconds. It gives the function that stops it. */
 type StartTimer = (milliseconds: number, expire: () => void) => () => void
 
@@ -483,14 +513,13 @@ async function withinTime<T>(
     read: Promise<T>,
     milliseconds: number,
     limit: number,
-    startTimer: StartTimer
+    startTimer: StartTimer,
+    what = 'the release'
 ): Promise<T> {
     let stop = (): void => undefined
     const expired = new Promise<never>((_resolve, reject) => {
         stop = startTimer(Math.max(0, milliseconds), () => {
-            reject(
-                new TimeLimitFailure(`the read of the release takes more than ${String(limit)} ms`)
-            )
+            reject(new TimeLimitFailure(`the read of ${what} takes more than ${String(limit)} ms`))
         })
     })
     try {
@@ -628,6 +657,76 @@ export function createWorker(options: WorkerOptions = {}): {
         context?.waitUntil(kept)
         return shared
     }
+    /** The Brotli copy of a file. `undefined` when there is none, or when the host fails to give it in time. */
+    async function brotliCopy(files: StaticFiles, path: string): Promise<StoredFile | undefined> {
+        const read = staticFile(files, path)
+        try {
+            const limit = COPY_TIME_LIMIT
+            const copy = await withinTime(read, limit, limit, startTimer, path)
+            return copy === undefined || copy === 'missing'
+                ? undefined
+                : { ...copy, encoding: 'br' }
+        } catch (error) {
+            report(error)
+            // A copy that comes too late is let go.
+            read.then(
+                (late) => (late === 'missing' ? undefined : late?.discard?.()),
+                () => undefined
+            )
+            return undefined
+        }
+    }
+    /** A static file, read again one time after a short pause when the host fails for it. */
+    async function steadyFile(
+        files: StaticFiles,
+        path: string
+    ): Promise<StoredFile | 'missing' | undefined> {
+        try {
+            const file = await staticFile(files, path)
+            if (file !== 'missing') {
+                return file
+            }
+            report(new Error(`the host fails to give ${path}, reading it again`))
+        } catch (error) {
+            report(new Error(`first read of ${path} failed, reading it again`, { cause: error }))
+        }
+        await pause(PAUSE_BEFORE_SECOND_READ)
+        return await staticFile(files, path)
+    }
+    /**
+     * The answer of a file of a folder with Brotli copies (issue 228): the
+     * copy for a visitor who accepts it, else the plain file. It needs nothing
+     * of the release, as when the host gives a file without the Worker, and it
+     * answers 405 to any other method, as the host does. `undefined` when
+     * there is no such file.
+     */
+    async function copiedFileAnswer(
+        request: Request,
+        files: StaticFiles,
+        path: string,
+        copyPath: string
+    ): Promise<Response | undefined> {
+        const reads = request.method === 'GET' || request.method === 'HEAD'
+        try {
+            const copy =
+                reads && acceptsBrotli(request) ? await brotliCopy(files, copyPath) : undefined
+            const file = copy ?? (await steadyFile(files, path))
+            if (file === undefined) {
+                return undefined
+            }
+            if (file === 'missing') {
+                return failureResponse(request)
+            }
+            if (!reads) {
+                await file.discard?.()
+                return secured(new Response(null, { status: 405 }))
+            }
+            return await assetResponse(request, path, file)
+        } catch (error) {
+            report(error)
+            return failureResponse(request)
+        }
+    }
     async function answer(
         request: Request,
         env: Environment,
@@ -708,6 +807,15 @@ export function createWorker(options: WorkerOptions = {}): {
             } else if (path === CSP_REPORT_PATH) {
                 response = await reportAnswer(request, env, context)
             } else {
+                const copyPath = isAssetPath(path) ? brotliCopyOf(path) : undefined
+                if (copyPath !== undefined) {
+                    // It leaves the mark of a new instance to the first
+                    // answer that reads the release.
+                    const file = await copiedFileAnswer(request, env.ASSETS, path, copyPath)
+                    if (file !== undefined) {
+                        return env.NOINDEX === 'true' ? markedNoindex(file) : file
+                    }
+                }
                 response = await answer(request, env, context)
             }
             if (!answered) {

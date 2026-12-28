@@ -539,6 +539,7 @@ Round 5 states the four faces as the shape of the tool and does not name the swi
 | HOST-04 | The hosting keeps the HTML form and the Markdown form of a note apart. A reader never gets Markdown by mistake                                                                                                                                          | hosting 4.2                 |
 | HOST-05 | Media answers range requests (video, audio). The Worker gives an attachment from the object storage at its hashed path, with its ranges and the headers of an attachment: no host name of its own for media (R75)                                       | hosting 3.7                 |
 | HOST-06 | The hosts of the notes and of the store stay. The former stats host answers with one redirect to the stats pages of the notes site                                                                                                                      | ADR 0001, decisions D1, R20 |
+| HOST-07 | The data of the graph goes to a visitor who accepts Brotli as a copy at quality 11 that the build writes; every other visitor gets the plain file. The other files that the pages load stay outside the Worker: they did not measure faster (issue 228) | R204                        |
 
 ### 7.7 Remote MCP server of the site
 

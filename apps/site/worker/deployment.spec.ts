@@ -209,7 +209,8 @@ describe('the configuration of the Worker', () => {
     })
 
     // The configuration of the prototype of issue 21 (point 2 of the comment on issue 32).
-    test('gives a file only by its exact name, and runs the Worker first but for the files that the pages load', () => {
+    // The Worker gives the data of the graph as its Brotli copy (issue 228).
+    test('gives a file only by its exact name, and runs the Worker first but for the files that the pages load, the graph apart', () => {
         expect(workerConfiguration(PREVIEW, PATHS).assets).toEqual({
             directory: PATHS.dist,
             binding: 'ASSETS',
@@ -219,7 +220,6 @@ describe('the configuration of the Worker', () => {
                 '/*',
                 '!/_astro/*',
                 '!/-/search/*',
-                '!/-/graph/*',
                 '!/-/folders/*',
                 '!/-/link-previews/*'
             ]

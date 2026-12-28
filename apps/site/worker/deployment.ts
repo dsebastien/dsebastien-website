@@ -7,6 +7,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    ASSET_FOLDERS,
+    BROTLI_FOLDERS,
     hasVariants,
     imageVariants,
     MAP_HEAD_FILE,
@@ -203,7 +205,8 @@ function rateLimitNamespace(worker: string): string {
  * only by its exact name (`html_handling` and `not_found_handling` are
  * `none`): with another value they redirect the `.html` paths and the Worker
  * answers 500 (issue 117). The Worker runs first for every path but the
- * folders of the files that the pages load. The host is always a route of
+ * folders of the files that the pages load, and it runs for the ones of these
+ * folders with Brotli copies (`BROTLI_FOLDERS`, issue 228). The host is always a route of
  * the zone, never a custom domain: wrangler replaces the DNS record of a
  * custom domain without a question when it runs with no terminal, so a wrong
  * host would take over a live name. A route changes no DNS record.
@@ -234,11 +237,9 @@ export function workerConfiguration(
             not_found_handling: 'none',
             run_worker_first: [
                 '/*',
-                '!/_astro/*',
-                '!/-/search/*',
-                '!/-/graph/*',
-                '!/-/folders/*',
-                '!/-/link-previews/*'
+                ...ASSET_FOLDERS.filter((folder) => !BROTLI_FOLDERS.includes(folder)).map(
+                    (folder) => `!/${folder}/*`
+                )
             ]
         },
         r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: target.bucket }],
@@ -293,7 +294,7 @@ export const LONG_CACHE_PATHS: readonly string[] = [
  * with a hash of their bytes, and the host gives them `max-age=0,
  * must-revalidate` by default. On a preview host, it marks every static file
  * noindex; that is what covers the files that the host gives without the
- * Worker (`/_astro/`, `/-/search/`, `/-/graph/`, `/-/folders/`,
+ * Worker (`/_astro/`, `/-/search/`, `/-/folders/`,
  * `/-/link-previews/`), because the Worker marks its own answers. Every static file gets the security headers that
  * the Worker gives to its answers (SEC-01).
  */
