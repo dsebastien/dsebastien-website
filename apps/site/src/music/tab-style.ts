@@ -5,7 +5,7 @@ import { join } from 'node:path'
 // score (issue 53): it declares the music font. The policy of the pages
 // (SEC-01) allows no inline style, so the build adds the hash of its text, as
 // alphaTab writes it: the first music font of a page (no suffix) at the music
-// font size of Bravura. This text follows the version of alphaTab
+// font size of Bravura, which the font of the library is a subset of. This text follows the version of alphaTab
 // (`_createStyleElements` of `BrowserUiFacade`): when an update changes it,
 // the Chrome test of the music page sees a violation of the policy.
 
@@ -13,7 +13,7 @@ import { join } from 'node:path'
 const MUSIC_FONT_SIZE = 36
 
 /** The file of the music font in a build, under `_astro`. */
-const MUSIC_FONT_FILE = /^Bravura\.[^.]+\.woff2$/u
+const MUSIC_FONT_FILE = /^MusicNotationGlyphs\.[^.]+\.woff2$/u
 
 /** The text of the `<style>` element of alphaTab for a music font at an address. */
 export function tabFontStyle(fontAddress: string): string {

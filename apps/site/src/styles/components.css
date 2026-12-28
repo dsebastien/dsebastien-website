@@ -1099,10 +1099,17 @@
 }
 
 /* One place for every bar: in the flow, below what it plays. The library keeps
-   the bar of a tab at the bottom of the screen while the tab shows, and no
-   other bar; on a phone, that bar covers the lines of the tab. */
-.note-text.note-text .mn-tab .mn-play.mn-tab-bar {
+   the area of the bar of a tab (the bar, and the position bar of a long tab)
+   at the bottom of the screen while the tab shows, and no other bar; on a
+   phone, that area covers the lines of the tab. */
+.note-text.note-text .mn-tab .mn-tab-bar-area {
     bottom: auto;
+}
+
+/* A panel of that area opens downward when the bar is high on the screen: it
+   stays over the next block, which comes later in the page. */
+.note-text.note-text .mn-tab .mn-tab-bar-area:has([aria-expanded='true']) {
+    z-index: 1;
 }
 
 /* A block in full screen keeps the theme of the page: its background, text

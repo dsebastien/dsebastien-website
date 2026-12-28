@@ -61,6 +61,35 @@ export function followFullScreen(doc: Document, win: Window): void {
     }
 }
 
+/** The panels of the bars that open over the page: the settings and the parts of a tab. */
+const OPEN_PANELS = '.mn-settings-panel:not([hidden]), .mn-tab-parts-list:not([hidden])'
+
+/**
+ * Gives the text of a note the room of a panel that opens below its end: the
+ * contained paint of the text (issue 79) cuts it there, under the last block
+ * of a note. The bars of the site stay below what they play (R208), so a
+ * panel opens downward when the bar is high on the screen.
+ */
+export function followPanels(doc: Document, win: Window): void {
+    const update = (): void => {
+        for (const text of doc.querySelectorAll<HTMLElement>('.note-text')) {
+            const panels = [...text.querySelectorAll(OPEN_PANELS)]
+            const room = Number.parseFloat(text.style.paddingBottom) || 0
+            const end = text.getBoundingClientRect().bottom - room
+            const ends = panels.map((panel) => panel.getBoundingClientRect().bottom - end)
+            const needed = Math.ceil(Math.max(0, ...ends))
+            if (needed !== room)
+                text.style.paddingBottom = needed === 0 ? '' : `${String(needed)}px`
+        }
+    }
+    const later = (): void => {
+        win.setTimeout(update, 0)
+    }
+    for (const type of ['click', 'keydown']) {
+        doc.addEventListener(type, later, { capture: true, passive: true })
+    }
+}
+
 function blockOf(code: Element): CodeBlock {
     return { classes: [...code.classList], text: code.textContent }
 }
@@ -85,6 +114,7 @@ export function startMusic(doc: Document, win: Window): void {
     if (!diagrams && !tabs) return
     linkStyles(doc)
     followFullScreen(doc, win)
+    followPanels(doc, win)
     let diagramPart: Promise<Drawer> | undefined
     let tabPart: Promise<Drawer> | undefined
     const drawerOf = (code: Element): Promise<Drawer> =>
