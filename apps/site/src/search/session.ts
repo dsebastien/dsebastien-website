@@ -74,7 +74,7 @@ const LONGEST_QUERY = 100
 const MOST_WORDS = 8
 
 /** The query that the session searches for: its first 8 words, cut to 100 characters. */
-function limited(query: string): string {
+export function limited(query: string): string {
     const words = query.trim().split(/\s+/u).slice(0, MOST_WORDS).join(' ')
     return Array.from(words).slice(0, LONGEST_QUERY).join('')
 }

@@ -1111,6 +1111,39 @@ describe('the analytics (AN-07)', () => {
         ])
     })
 
+    test('Escape, which empties the field, sends the search before the time is up', async () => {
+        palette.open(null, '')
+        await type('rain')
+        key({ key: 'Enter' })
+        await settle()
+        expect(status()).toBe('No note matches.')
+        key({ key: 'Escape' })
+        key({ key: 'Escape' })
+        expect(dialog().open).toBe(false)
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 4, result_count: 0, zero_results: true }]
+        ])
+    })
+
+    test('a query of more than 8 words and one with two spaces are the query that is searched', async () => {
+        palette.open(null, '')
+        await type('co a b c d e f g')
+        timer.run()
+        await type('co a b  c d e f g h')
+        await wait()
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 16, result_count: 2, zero_results: false }]
+        ])
+    })
+
+    test('a query that finds a command and no note is no search', async () => {
+        palette.open(null, '')
+        await type('random')
+        await wait()
+        palette.close()
+        expect(sent()).toEqual([])
+    })
+
     test('a search that failed, a short query and the commands alone send no search', async () => {
         gate = Promise.reject(new Error('offline'))
         gate.catch(() => undefined)

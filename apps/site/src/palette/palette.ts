@@ -1,5 +1,5 @@
 import { createSearch, type ExcerptPart, type FullTextHit, type Search } from '../search/engine.ts'
-import { clock, createSession, type SearchView, type Timer } from '../search/session.ts'
+import { clock, createSession, limited, type SearchView, type Timer } from '../search/session.ts'
 import { siteSources } from '../search/site-sources.ts'
 import type { TitleMatch } from '../search/titles.ts'
 import {
@@ -568,6 +568,8 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         timer.clear(asked.wait)
         if (asked.sent || asked.count === undefined) return
         asked.sent = true
+        // No note, but a command of that name: the reader looked for the command.
+        if (asked.count === 0 && matchCommands(asked.query, commands).length > 0) return
         send(document.defaultView, 'palette_search', {
             query_length: Array.from(asked.query).length,
             result_count: asked.count,
@@ -621,9 +623,13 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         notice = ''
         chosen = false
         const text = commandsOnly() ? '' : query()
-        if (text !== asked.query) {
+        // The query as the session searches it: it gives no new answer to the same one.
+        const searched = limited(text)
+        if (searched !== asked.query) {
+            // A reader who empties the field ends the search; one who types on changes it.
+            if (searched === '') sendSearch()
             timer.clear(asked.wait)
-            Object.assign(asked, { query: text, count: undefined, sent: false })
+            Object.assign(asked, { query: searched, count: undefined, sent: false })
         }
         session.type(text)
         render()

@@ -310,6 +310,15 @@ describe('the excerpt of a full-text result', () => {
         )
     })
 
+    test('leaves out a title that ends with an emoji, and keeps a title of one word in a list', async () => {
+        expect(await excerptOf('Party 🎉', 'Party 🎉 PARTY 🎉 Dig the bed.', [])).toBe(
+            'Dig the bed.'
+        )
+        expect(await excerptOf('Mint', 'Mint. MINT. Basil. Mint. Sage.', ['mint'])).toBe(
+            'Basil. [Mint.] Sage.'
+        )
+    })
+
     test('keeps the title in a sentence (issue 277)', async () => {
         const text = 'Steep it. Compost tea feeds the roots, and we like compost tea.'
         expect(await excerptOf('Compost tea', text, ['tea'])).toBe(

@@ -37,22 +37,25 @@ function folded(text: string): string {
  * The places of the words that say the title again (issue 277): a sentence of
  * its own that is the title, in any case. The text of a note starts with the
  * title of the page, and often repeats it as a heading. A title inside a
- * sentence stays.
+ * sentence stays, and so does a title of one word after the start: there it
+ * can be an item of a list.
  */
 function titlePlaces(words: readonly string[], title: string): ReadonlySet<number> {
     const places = new Set<number>()
     const name = folded(title)
     if (name === '') return places
+    const phrase = /\s/u.test(title.trim())
     for (let start = 0; start < words.length; start += 1) {
-        if (start > 0 && !/[.?!]$/u.test(words[start - 1] ?? '')) continue
+        const again = start === 0 || places.has(start - 1)
+        if (!again && !(phrase && /[.?!]$/u.test(words[start - 1] ?? ''))) continue
         let text = ''
         let end = start
         while (end < words.length && text.length < name.length) {
             text += folded(words[end] ?? '')
             end += 1
         }
-        // Pagefind ends a heading with a full stop, when it has no mark of its own.
-        const alone = text === `${name}.` || (text === name && /[.,:;?!]$/u.test(name))
+        // Pagefind ends a heading with a full stop, but not after a mark or an emoji.
+        const alone = text === `${name}.` || (text === name && /[^\p{L}\p{N})\]"'”’]$/u.test(name))
         if (!alone) continue
         for (let place = start; place < end; place += 1) places.add(place)
         start = end - 1
