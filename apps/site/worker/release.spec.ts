@@ -406,7 +406,9 @@ describe('a deployment', () => {
             builtAt: '2031-04-01T08:00:00Z',
             previous: null,
             // The generation of the image variants that its pages name (R92).
-            variants: VARIANT_GENERATION
+            variants: VARIANT_GENERATION,
+            // The page, the two parts of the map, `_headers` and the record itself (issue 232).
+            files: 5
         })
         expect(await readFile(join(site.dist(), '_headers'), 'utf8')).toBe(
             '/*\n  X-Robots-Tag: noindex\n'

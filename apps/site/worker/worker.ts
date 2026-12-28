@@ -1,5 +1,8 @@
 import {
     ASSET_FOLDERS,
+    assetResponse,
+    BROTLI_FOLDERS,
+    brotliCopyOf,
     CSP_REPORT_PATH,
     failureResponse,
     MAP_HEAD_FILE,
@@ -147,6 +150,57 @@ async function staticFile(
         read: () => response.body ?? '',
         discard: () => discard(response)
     }
+}
+
+/**
+ * True when the visitor accepts Brotli: `br` in `Accept-Encoding`, with a
+ * weight that is not 0. A `*` does not count: the plain file is right for it.
+ * The edge can write the header of the request again; it then gives the one of
+ * the visitor in `request.cf.clientAcceptEncoding`.
+ */
+function acceptsBrotli(request: Request): boolean {
+    const cf: unknown = 'cf' in request ? request.cf : undefined
+    const visitor =
+        typeof cf === 'object' && cf !== null && 'clientAcceptEncoding' in cf
+            ? cf.clientAcceptEncoding
+            : undefined
+    const accepted =
+        typeof visitor === 'string' ? visitor : (request.headers.get('accept-encoding') ?? '')
+    return accepted.split(',').some((entry) => {
+        const [coding = '', ...parameters] = entry.split(';').map((part) => part.trim())
+        const weight = parameters.find((parameter) => /^q\s*=/iu.test(parameter))
+        return (
+            coding.toLowerCase() === 'br' &&
+            (weight === undefined || Number(weight.slice(weight.indexOf('=') + 1)) > 0)
+        )
+    })
+}
+
+/**
+ * A file that the pages load, by the path of its URL: its Brotli copy for a
+ * visitor who accepts it (issue 228), else the plain file. A release has no
+ * copy of a small file; a copy that the host fails to give is reported, and
+ * the plain file takes its place.
+ */
+async function assetFile(
+    request: Request,
+    files: StaticFiles,
+    path: string,
+    folders: Readonly<Record<string, boolean>>,
+    report: (error: unknown) => void
+): Promise<StoredFile | 'missing' | undefined> {
+    const copyPath = brotliCopyOf(path, folders)
+    if (copyPath !== undefined && acceptsBrotli(request)) {
+        try {
+            const copy = await staticFile(files, copyPath)
+            if (copy !== undefined && copy !== 'missing') {
+                return { ...copy, encoding: 'br' }
+            }
+        } catch (error) {
+            report(error)
+        }
+    }
+    return await staticFile(files, path)
 }
 
 /**
@@ -529,6 +583,8 @@ export interface WorkerOptions {
     readonly startTimer?: StartTimer
     /** Sends a request outside of the host (the events of the reports). By default the fetch of the host. */
     readonly fetch?: (request: Request) => Promise<Response>
+    /** The kinds of files with Brotli copies (issue 228). By default the switch of the site. */
+    readonly brotliFolders?: Readonly<Record<string, boolean>>
 }
 
 /**
@@ -566,6 +622,7 @@ export function createWorker(options: WorkerOptions = {}): {
             }
         })
     const send = options.fetch ?? ((request: Request): Promise<Response> => fetch(request))
+    const brotliFolders = options.brotliFolders ?? BROTLI_FOLDERS
     /** The cap of the reports of this isolate, made at the first report. */
     let cap: ViolationCap | undefined
     /** The answer of the endpoint of the reports of the policy (issue 210). */
@@ -628,10 +685,17 @@ export function createWorker(options: WorkerOptions = {}): {
         context?.waitUntil(kept)
         return shared
     }
+    /**
+     * The answer that needs the release.
+     *
+     * @param asset the file that the pages load, when the path names one: read
+     * before, and only missing here.
+     */
     async function answer(
         request: Request,
         env: Environment,
-        context: RequestContext | undefined
+        context: RequestContext | undefined,
+        asset: Promise<StoredFile | 'missing' | undefined> = Promise.resolve(undefined)
     ): Promise<Response> {
         if (failedAt !== undefined && now() - failedAt < RETRY_AFTER) {
             return failureResponse(request)
@@ -682,8 +746,7 @@ export function createWorker(options: WorkerOptions = {}): {
                 const file = await staticFile(env.ASSETS, pathOfFile(name))
                 return file === 'missing' ? undefined : file
             },
-            asset: (path) =>
-                isAssetPath(path) ? staticFile(env.ASSETS, path) : Promise.resolve(undefined),
+            asset: () => asset,
             ...(storage === undefined
                 ? {}
                 : { attachment: (key: string) => storedObject(storage, key, facts) }),
@@ -708,7 +771,19 @@ export function createWorker(options: WorkerOptions = {}): {
             } else if (path === CSP_REPORT_PATH) {
                 response = await reportAnswer(request, env, context)
             } else {
-                response = await answer(request, env, context)
+                const asset = isAssetPath(path)
+                    ? assetFile(request, env.ASSETS, path, brotliFolders, report)
+                    : undefined
+                // A file that the pages load needs nothing of the release, as
+                // when the host gives it without the Worker (issue 228): it
+                // waits for no read, and it does not take the mark of a new
+                // instance from the first answer that reads the release.
+                const file = await asset?.catch(() => undefined)
+                if (file !== undefined && file !== 'missing') {
+                    const given = await assetResponse(request, path, file, brotliFolders)
+                    return env.NOINDEX === 'true' ? markedNoindex(given) : given
+                }
+                response = await answer(request, env, context, asset)
             }
             if (!answered) {
                 answered = true

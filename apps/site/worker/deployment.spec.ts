@@ -12,6 +12,8 @@ import {
     checkOutput,
     checkOutputAnalytics,
     checkOutputLimits,
+    fileCountWarning,
+    hostedFiles,
     checkOutputPolicy,
     deploymentRecordFrom,
     deployToken,
@@ -20,8 +22,10 @@ import {
     releaseImages,
     usedAttachmentKeys,
     withoutTokens,
-    workerConfiguration
+    workerConfiguration,
+    workerFirstPaths
 } from './deployment.ts'
+import { SOUNDS_FOLDER } from '../src/music/sounds.ts'
 import { titleFilesOf } from '../src/search/title-files.ts'
 import { titleIndexOf } from '../src/search/titles.ts'
 
@@ -213,15 +217,36 @@ describe('the configuration of the Worker', () => {
             binding: 'ASSETS',
             html_handling: 'none',
             not_found_handling: 'none',
-            run_worker_first: [
-                '/*',
-                '!/_astro/*',
-                '!/-/search/*',
-                '!/-/graph/*',
-                '!/-/folders/*',
-                '!/-/link-previews/*'
-            ]
+            run_worker_first: workerFirstPaths()
         })
+    })
+
+    // Issue 228: the Worker gives the Brotli copies, so it runs for the kinds of files that have some.
+    test('runs the Worker for the kinds of files with Brotli copies, but not for their fonts, images, sounds and index parts', () => {
+        const on = { '_astro': true, '-/search': true, '-/graph': true, '-/folders': true }
+        expect(workerFirstPaths(on)).toEqual([
+            '/*',
+            `!/${SOUNDS_FOLDER}/*`,
+            '!/_astro/*.woff2',
+            '!/_astro/*.png',
+            '!/-/search/pagefind/fragment/*',
+            '!/-/search/pagefind/index/*',
+            '!/-/search/pagefind/filter/*',
+            '!/-/search/pagefind/*.pf_meta',
+            '!/-/search/pagefind/*.pagefind',
+            '!/-/link-previews/*'
+        ])
+    })
+
+    test('leaves a kind of files that is off outside of the Worker', () => {
+        expect(
+            workerFirstPaths({
+                '_astro': false,
+                '-/search': false,
+                '-/graph': true,
+                '-/folders': false
+            })
+        ).toEqual(['/*', '!/_astro/*', '!/-/search/*', '!/-/folders/*', '!/-/link-previews/*'])
     })
 })
 
@@ -571,6 +596,30 @@ describe('the limits of the host', () => {
     })
 })
 
+describe('the warning before the limit of files (issue 232)', () => {
+    test('says nothing below 90,000 files, or when the count is not known', () => {
+        expect(fileCountWarning(89_999)).toBeUndefined()
+        expect(fileCountWarning(undefined)).toBeUndefined()
+    })
+
+    test('warns from 90,000 files, with the count and the limit', () => {
+        const warning = fileCountWarning(90_000)
+        expect(warning).toContain('90000 files')
+        expect(warning).toContain('100000')
+    })
+
+    test('counts the files that the host takes only', async () => {
+        await withFolder(async (folder) => {
+            await mkdir(join(folder, '-'), { recursive: true })
+            await writeFile(join(folder, 'index.html'), 'home')
+            await writeFile(join(folder, '-', 'home.md'), 'home')
+            await writeFile(join(folder, '-', 'resolver-map.json'), '{}')
+            await writeFile(join(folder, '.assetsignore'), ASSETS_IGNORE)
+            expect(await hostedFiles(folder)).toBe(2)
+        })
+    })
+})
+
 describe('the deployment record', () => {
     const RECORD = {
         contentRevision: 'a'.repeat(40),
@@ -629,6 +678,17 @@ describe('the deployment record', () => {
         expect(deploymentRecordFrom({ ...RECORD, newContentStore: 'yes' })).toBeUndefined()
     })
 
+    // Issue 232: a build at Cloudflare tells the machine that waits how many files it has.
+    test('reads the count of the files, and nothing else in its place', () => {
+        expect(deploymentRecordFrom({ ...RECORD, files: 78_002 })).toEqual({
+            ...RECORD,
+            files: 78_002
+        })
+        for (const files of [0, -1, 1.5, '78002', null]) {
+            expect(deploymentRecordFrom({ ...RECORD, files })).toBeUndefined()
+        }
+    })
+
     // R104: the takedown on a state that is not sealed builds the trusted sealed state.
     test('reads the sealed revision that the release was built from, and nothing else in its place', () => {
         const builtFrom = 'c'.repeat(40)
@@ -676,6 +736,7 @@ describe('the token of a deployment', () => {
                 AWS_SECRET_ACCESS_KEY: 'three',
                 OPENAI_API_KEY: 'four',
                 Db_Password: 'five',
+                NOTES_PRODUCTION_DEPLOY_HOOK: 'six',
                 PATH: '/usr/bin',
                 SSH_AUTH_SOCK: '/run/agent',
                 HOME: '/home/test'

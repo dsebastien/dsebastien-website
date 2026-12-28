@@ -7,8 +7,11 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    ASSET_FOLDERS,
+    BROTLI_FOLDERS,
     hasVariants,
     imageVariants,
+    LONG_CACHE_PATHS,
     MAP_HEAD_FILE,
     mapHeadFrom,
     mapPartFile,
@@ -28,7 +31,7 @@ import {
     type AnalyticsSettings
 } from '../src/analytics/analytics.ts'
 import { readPublishedCanvases, readPublishedNotes } from '../src/content-store.ts'
-import { FULL_TEXT_BASE, TITLES_FOLDER } from '../src/search/paths.ts'
+import { SOUNDS_FOLDER } from '../src/music/sounds.ts'
 import { HOST_NAME } from '../src/host-name.ts'
 import { AGENT_SEARCH_RATE, SEARCH_LIMITER_BINDING } from './agent-search.ts'
 
@@ -199,11 +202,46 @@ function rateLimitNamespace(worker: string): string {
 }
 
 /**
+ * The files that the host gives without the Worker in a folder with Brotli
+ * copies (issue 228): the ones that never have a copy, so that the Worker
+ * costs them nothing. The documentation of the host shows a `*` at the end of
+ * a pattern only; the ones with a `*` before the end of a name work with the
+ * code of wrangler. If the host does not match one, the Worker gives the file.
+ */
+const WITHOUT_WORKER: Readonly<Record<string, readonly string[]>> = {
+    '_astro': [`!/${SOUNDS_FOLDER}/*`, '!/_astro/*.woff2', '!/_astro/*.png'],
+    '-/search': [
+        '!/-/search/pagefind/fragment/*',
+        '!/-/search/pagefind/index/*',
+        '!/-/search/pagefind/filter/*',
+        '!/-/search/pagefind/*.pf_meta',
+        '!/-/search/pagefind/*.pagefind'
+    ]
+}
+
+/**
+ * The paths for which the Worker runs before the static files, as wrangler
+ * takes them: every path but the folders of the files that the pages load. It
+ * also runs for the folders with Brotli copies (`BROTLI_FOLDERS`), but not for
+ * their files of `WITHOUT_WORKER`. A pattern with `!` wins over the others.
+ */
+export function workerFirstPaths(
+    folders: Readonly<Record<string, boolean>> = BROTLI_FOLDERS
+): string[] {
+    return [
+        '/*',
+        ...ASSET_FOLDERS.flatMap((folder) =>
+            folders[folder] === true ? (WITHOUT_WORKER[folder] ?? []) : [`!/${folder}/*`]
+        )
+    ]
+}
+
+/**
  * The configuration of the Worker of a target. The static files give a file
  * only by its exact name (`html_handling` and `not_found_handling` are
  * `none`): with another value they redirect the `.html` paths and the Worker
- * answers 500 (issue 117). The Worker runs first for every path but the
- * folders of the files that the pages load. The host is always a route of
+ * answers 500 (issue 117). The Worker runs first for the paths of
+ * `workerFirstPaths()`. The host is always a route of
  * the zone, never a custom domain: wrangler replaces the DNS record of a
  * custom domain without a question when it runs with no terminal, so a wrong
  * host would take over a live name. A route changes no DNS record.
@@ -232,14 +270,7 @@ export function workerConfiguration(
             binding: 'ASSETS',
             html_handling: 'none',
             not_found_handling: 'none',
-            run_worker_first: [
-                '/*',
-                '!/_astro/*',
-                '!/-/search/*',
-                '!/-/graph/*',
-                '!/-/folders/*',
-                '!/-/link-previews/*'
-            ]
+            run_worker_first: workerFirstPaths()
         },
         r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: target.bucket }],
         vars: {
@@ -268,33 +299,13 @@ function reportSiteIdOf(target: DeployTarget): string | undefined {
 }
 
 /**
- * The rules of the files that are kept for a year, because their names hold a
- * hash of their content: the files of the pages, the link previews, and the
- * search files that are named by their hash (the parts of the title index
- * under `titles/`, and the fragments, the index parts, the filters and the
- * meta file of Pagefind). A search file with a fixed name (the keys file
- * `titles.json`, `pagefind-entry.json`, the scripts and the engines) is not
- * here: it keeps its check at each use.
- */
-export const LONG_CACHE_PATHS: readonly string[] = [
-    '/_astro/*',
-    '/-/link-previews/*',
-    `${TITLES_FOLDER}/*`,
-    `${FULL_TEXT_BASE}fragment/*`,
-    `${FULL_TEXT_BASE}index/*`,
-    `${FULL_TEXT_BASE}filter/*`,
-    `${FULL_TEXT_BASE}pagefind.*.pf_meta`
-]
-
-/**
  * The whole `_headers` file of the static files: the deployment writes it
  * into the output, over any file of that name. On every host, the files of
  * `LONG_CACHE_PATHS` are kept for a year: they are named
  * with a hash of their bytes, and the host gives them `max-age=0,
  * must-revalidate` by default. On a preview host, it marks every static file
  * noindex; that is what covers the files that the host gives without the
- * Worker (`/_astro/`, `/-/search/`, `/-/graph/`, `/-/folders/`,
- * `/-/link-previews/`), because the Worker marks its own answers. Every static file gets the security headers that
+ * Worker (`workerFirstPaths()`), because the Worker marks its own answers. Every static file gets the security headers that
  * the Worker gives to its answers (SEC-01).
  */
 export function headersFile(target: DeployTarget): string {
@@ -445,6 +456,9 @@ export interface HostLimits {
 /** The limits of the host on its paid plan (R75): 100,000 files, 25 MiB per file. */
 export const HOST_LIMITS: HostLimits = { files: 100_000, fileSize: 25 * 1024 * 1024 }
 
+/** The count of files from which a deployment warns (issue 232): 10,000 before the limit of the host. */
+export const FILE_WARNING = 90_000
+
 /** The class of a file of the output, for the counts: its first folder, two levels under `-/`. */
 function classOf(name: string): string {
     const parts = name.split('/')
@@ -452,6 +466,34 @@ function classOf(name: string): string {
         return '/'
     }
     return parts[0] === '-' && parts.length > 2 ? `-/${parts[1] ?? ''}` : (parts[0] ?? '/')
+}
+
+/** The names of the files of the output that go to the host, relative to its folder. */
+async function hostedNames(folder: string): Promise<string[]> {
+    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+    return entries
+        .filter((entry) => entry.isFile())
+        .map((entry) =>
+            join(entry.parentPath, entry.name)
+                .slice(folder.length + 1)
+                .replaceAll('\\', '/')
+        )
+        .filter((name) => !NOT_UPLOADED.has(name))
+}
+
+/** The number of files of the output that go to the host. */
+export async function hostedFiles(folder: string): Promise<number> {
+    return (await hostedNames(folder)).length
+}
+
+/**
+ * The warning of a release that comes near the limit of files of the host
+ * (issue 232), or `undefined`: above the limit, `checkOutputLimits()` stops it.
+ */
+export function fileCountWarning(files: number | undefined): string | undefined {
+    return files === undefined || files < FILE_WARNING
+        ? undefined
+        : `the site has ${String(files)} files, and the host refuses a new version above ${String(HOST_LIMITS.files)}: make room before then`
 }
 
 /**
@@ -465,21 +507,11 @@ export async function checkOutputLimits(
     folder: string,
     limits: HostLimits = HOST_LIMITS
 ): Promise<string | undefined> {
-    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+    const names = await hostedNames(folder)
+    const files = names.length
     const counts = new Map<string, number>()
     const large: string[] = []
-    let files = 0
-    for (const entry of entries) {
-        if (!entry.isFile()) {
-            continue
-        }
-        const name = join(entry.parentPath, entry.name)
-            .slice(folder.length + 1)
-            .replaceAll('\\', '/')
-        if (NOT_UPLOADED.has(name)) {
-            continue
-        }
-        files += 1
+    for (const name of names) {
         counts.set(classOf(name), (counts.get(classOf(name)) ?? 0) + 1)
         if ((await stat(join(folder, name))).size > limits.fileSize) {
             large.push(name)
@@ -545,6 +577,12 @@ export interface DeploymentRecord extends ReleaseBuild {
      * variants.
      */
     readonly variants?: number
+    /**
+     * The number of files that the release put on the host (issue 232), so
+     * that a machine that waits for a build at Cloudflare can warn before
+     * the limit. Missing in a record of a release deployed before it existed.
+     */
+    readonly files?: number
 }
 
 const REVISION = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u
@@ -576,7 +614,12 @@ export function deploymentRecordFrom(value: unknown): DeploymentRecord | undefin
     if (build === undefined || typeof value !== 'object' || value === null) {
         return undefined
     }
-    let move: { newContentStore?: true; variants?: number; builtFrom?: string } = {}
+    let move: {
+        newContentStore?: true
+        variants?: number
+        files?: number
+        builtFrom?: string
+    } = {}
     if ('newContentStore' in value && value.newContentStore !== undefined) {
         if (value.newContentStore !== true) {
             return undefined
@@ -592,6 +635,16 @@ export function deploymentRecordFrom(value: unknown): DeploymentRecord | undefin
             return undefined
         }
         move = { ...move, variants: value.variants }
+    }
+    if ('files' in value && value.files !== undefined) {
+        if (
+            typeof value.files !== 'number' ||
+            !Number.isSafeInteger(value.files) ||
+            value.files < 1
+        ) {
+            return undefined
+        }
+        move = { ...move, files: value.files }
     }
     if ('builtFrom' in value && value.builtFrom !== undefined) {
         if (typeof value.builtFrom !== 'string' || !REVISION.test(value.builtFrom)) {
@@ -612,12 +665,12 @@ export function deploymentRecordFrom(value: unknown): DeploymentRecord | undefin
 /** The variables that can hold the token of a deployment, in their order. */
 const TOKEN_VARIABLES = ['NOTES_DEPLOY_CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN'] as const
 
-/** The words of the names of the variables that can hold a secret, in any letter case. */
-const SECRET_WORDS = /TOKEN|SECRET|KEY|PASSWORD/iu
+/** The words of the names of the variables that can hold a secret, in any letter case (a deploy hook is one). */
+const SECRET_WORDS = /TOKEN|SECRET|KEY|PASSWORD|HOOK/iu
 
 /**
  * The environment without every variable whose name holds TOKEN, SECRET,
- * KEY or PASSWORD, in any letter case: the steps that run code of packages
+ * KEY, PASSWORD or HOOK, in any letter case: the steps that run code of packages
  * (the pull, the install, the build) never get the token of the deployment
  * or another secret of the machine.
  */

@@ -32,11 +32,21 @@ import {
     withoutNames
 } from '../apps/site/worker/content-copy.ts'
 import {
+    commandWithin,
+    copyUploadPorts,
+    deployInCloud,
+    deployPlaceOf,
+    reasonForMachine,
+    restartVariables,
+    stopTree,
+    takeDeployHook,
+    underDeployLocks,
+    type Held
+} from '../apps/site/worker/cloud-deploy.ts'
+import {
     inheritedLockWarning,
-    lockHeldBy,
     lockWarningFor,
-    processIsAlive,
-    takeDeployLock
+    processIsAlive
 } from '../apps/site/worker/deploy-lock.ts'
 import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-variants.ts'
 import {
@@ -45,13 +55,9 @@ import {
     PublicOutput,
     progressOptionsOf
 } from '../apps/site/worker/deploy-progress.ts'
-import { r2State, r2Storage } from '../apps/site/worker/r2.ts'
+import { r2Claims, r2State, r2Storage } from '../apps/site/worker/r2.ts'
 import { sharedPreviewsFor } from '../apps/site/worker/shared-previews.ts'
-import {
-    placeOf,
-    takeSharedLockFor,
-    type SharedLockAccess
-} from '../apps/site/worker/shared-lock.ts'
+import { placeOf, takeSharedLockFor } from '../apps/site/worker/shared-lock.ts'
 import {
     LINK_PREVIEWS_USED,
     previewSettingsOf
@@ -61,10 +67,12 @@ import {
     deployRelease,
     LIVE_CHECKS,
     readHostRecord,
+    recordOfHost,
     searchHostOf,
     RESULT_MARK,
     resultLine,
     stoppedResult,
+    uploadAhead,
     type DeployResult
 } from '../apps/site/worker/release.ts'
 
@@ -105,6 +113,11 @@ import {
 // with the cache of its clone joined with them, and once the release is live
 // the object holds the previews that it uses, and no other. A dry run and
 // `--dist` touch neither the object nor, for it, the cache of the clone.
+// With `NOTES_DEPLOY_PLACE=cloud` (issue 290, R201) a plain deployment of the
+// canonical host is built at Cloudflare: this run uploads the attachments,
+// starts the build with a push of `main` to `deploy/production` or with the
+// deploy hook (`NOTES_PRODUCTION_DEPLOY_HOOK`, a secret), and waits for it
+// (`apps/site/worker/cloud-deploy.ts`).
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SITE = join(ROOT, 'apps', 'site')
@@ -112,6 +125,16 @@ const WRANGLER = join(SITE, 'node_modules', '.bin', 'wrangler')
 
 /** The most time of one request for a shared state object, its pauses after a 429 included. */
 const STATE_BUDGET_MS = 60_000
+
+/** The most time of one request of the wait for a build at Cloudflare, and of its hook. */
+const POLL_REQUEST_MS = 10_000
+const HOOK_REQUEST_MS = 30_000
+
+/** The most time of a git command that starts a build. */
+const PUSH_MS = 120_000
+
+/** The address of the deploy hook, a secret: it leaves the environment, so no child gets it. */
+const HOOK = takeDeployHook(process.env)
 
 /**
  * The progress of this deploy (issue 231): its events go to the output and
@@ -233,25 +256,10 @@ async function run(
     }
 }
 
-/** Stops a command with the programs that it started. */
-async function stopTree(pid: number): Promise<void> {
-    const killer =
-        process.platform === 'win32'
-            ? Bun.spawn(['taskkill', '/pid', String(pid), '/T', '/F'], {
-                  stdio: ['ignore', 'ignore', 'ignore']
-              })
-            : Bun.spawn(['pkill', '-TERM', '-P', String(pid)], {
-                  stdio: ['ignore', 'ignore', 'ignore']
-              })
-    await killer.exited
-    if (process.platform !== 'win32') {
-        process.kill(pid, 'SIGTERM')
-    }
-}
-
 /** The output of a git command in a folder, without its end of line. */
 async function git(folder: string, ...command: string[]): Promise<string> {
     const child = Bun.spawn(['git', '-C', folder, ...command], {
+        env: process.env,
         stdio: ['ignore', 'pipe', 'inherit']
     })
     const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
@@ -289,45 +297,6 @@ function lockFileOf(target: DeployTarget): string {
     return join(ROOT, '.cache', 'deploy', target.worker, 'lock')
 }
 
-/**
- * Runs the task under the lock of the deployments of the target: one at a
- * time per target on this machine. The restart of `--from-main` runs under
- * the lock of its parent, with its claim. It gives the warning of a lock that
- * it took over. After the file lock, a run that changes the host takes the
- * shared lock too (issue 290, R191): `shared` has the token of the deploy,
- * and is `undefined` for a dry run and for a run with no token.
- */
-async function underLock<T>(
-    target: DeployTarget,
-    shared: SharedLockAccess | undefined,
-    task: (warning: string | undefined) => Promise<T>
-): Promise<T> {
-    const file = lockFileOf(target)
-    if (await lockHeldBy(file, process.ppid)) {
-        // The warning of a lock that the parent took over goes into the result.
-        return await task(inheritedLockWarning(process.env))
-    }
-    const lock = await takeDeployLock(file, {
-        pid: process.pid,
-        now: () => new Date(),
-        isAlive: processIsAlive
-    })
-    try {
-        // A failed claim, or a storage that cannot be reached, stops the run.
-        const claim =
-            shared === undefined
-                ? undefined
-                : await takeSharedLockFor(shared, join(dirname(file), 'claim'))
-        try {
-            return await task(lock.warning)
-        } finally {
-            await claim?.release()
-        }
-    } finally {
-        await lock.release()
-    }
-}
-
 /** Prints the result as the last line, and gives the exit code. */
 function finish(result: DeployResult): number {
     safeWrite(`${resultLine(result)}\n`)
@@ -342,7 +311,7 @@ function finish(result: DeployResult): number {
 async function fromMain(
     args: readonly string[],
     target: DeployTarget,
-    warning: string | undefined
+    held: Held
 ): Promise<number> {
     const changes = await git(ROOT, 'status', '--porcelain')
     if (changes !== '') {
@@ -364,11 +333,21 @@ async function fromMain(
         )
     }
     await run(['bun', 'install', '--frozen-lockfile'])
+    const restart = await restartVariables(
+        held,
+        HOOK,
+        await Bun.file(join(ROOT, 'apps', 'site', 'worker', 'cloud-deploy.ts')).exists()
+    )
     const child = Bun.spawn(
         ['bun', join(ROOT, 'scripts', 'deploy.ts'), ...args.filter((arg) => arg !== '--from-main')],
         {
             cwd: ROOT,
-            env: { ...process.env, ...lockWarningFor(warning) },
+            // The restart is this deployment: it alone gets the hook.
+            env: {
+                ...process.env,
+                ...lockWarningFor(held.warning),
+                ...restart
+            },
             stdio: ['inherit', 'pipe', 'inherit']
         }
     )
@@ -403,19 +382,124 @@ async function fromMain(
     return code
 }
 
-async function deploy(
+interface DeployValues {
+    'content-store'?: string | undefined
+    'attachments'?: string | undefined
+    'dist'?: string | undefined
+    'takedown': boolean
+    'dry-run': boolean
+    'switch': boolean
+    'new-content-store'?: string | undefined
+    'target': string
+}
+
+function say(line: string): void {
+    safeWrite(`${line}\n`)
+}
+
+/** A fetch of one request with a time limit: a poll never hangs. */
+function bounded(url: string | URL, init: RequestInit): Promise<Response> {
+    return fetch(url, { ...init, signal: AbortSignal.timeout(POLL_REQUEST_MS) })
+}
+
+/**
+ * The deployment in the cloud mode (issue 290): the build at Cloudflare, or
+ * the machine when the release needs it or the build could not start.
+ */
+async function cloudDeploy(
     target: DeployTarget,
-    values: {
-        'content-store'?: string | undefined
-        'attachments'?: string | undefined
-        'dist'?: string | undefined
-        'takedown': boolean
-        'dry-run': boolean
-        'switch': boolean
-        'new-content-store'?: string | undefined
-        'target': string
-    }
+    values: DeployValues,
+    held: Held
 ): Promise<DeployResult> {
+    const onMachine = async (reason: string): Promise<DeployResult> => {
+        say(`cloud mode: this machine deploys, because ${reason}`)
+        await held.shared.take()
+        return await deploy(target, values)
+    }
+    const reason = held.parentHoldsClaim
+        ? 'the clone of the deploys was older than the cloud mode when this deployment started'
+        : reasonForMachine(
+              {
+                  takedown: values.takedown,
+                  dryRun: values['dry-run'],
+                  dist: values.dist !== undefined,
+                  switch: values.switch,
+                  newContentStore: values['new-content-store'] !== undefined
+              },
+              target
+          )
+    if (reason !== undefined) {
+        return await onMachine(reason)
+    }
+    const token = deployToken(process.env)
+    const store = values['content-store']
+    const attachments = values.attachments
+    if (token === undefined || store === undefined || attachments === undefined) {
+        return await onMachine('an argument or the token is missing')
+    }
+    const url = `https://${target.host}/`
+    const access = { accountId: target.accountId, bucket: target.bucket, token }
+    const copy = resolve(store)
+    const ports = copyUploadPorts(copy, process.env, () => recordOfHost(url, bounded))
+    await progress.begin(false)
+    const outcome = await deployInCloud({
+        url,
+        hook: HOOK,
+        now: () => new Date(),
+        wait: (milliseconds) => Bun.sleep(milliseconds),
+        log: say,
+        progress,
+        readRecord: () => readHostRecord(url, bounded),
+        guard: ports.guard,
+        removalsBetween: (from, to) => removalsBetween(copy, from, to),
+        descendsFromHead: (head, revision) => descendsFrom(copy, head, revision),
+        fetchStore: () => inspectContentCopy(copy),
+        claims: r2Claims({ ...access, budgetMs: POLL_REQUEST_MS, fetch: bounded }),
+        shared: held.shared,
+        upload: () =>
+            uploadAhead({
+                ...ports,
+                storage: r2Storage(access),
+                attachments: attachmentFolder(resolve(attachments)),
+                encode: encodeVariants,
+                now: () => new Date(),
+                progress,
+                log: say
+            }),
+        withdrawnAt: (revision) => withdrawnAttachmentKeys(copy, revision),
+        git: (args) =>
+            commandWithin(['git', '-C', ROOT, ...args], {
+                env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+                milliseconds: PUSH_MS
+            }),
+        post: async (address) => {
+            const response = await fetch(address, {
+                method: 'POST',
+                redirect: 'manual',
+                signal: AbortSignal.timeout(HOOK_REQUEST_MS)
+            })
+            await response.body?.cancel()
+            return response.status
+        }
+    })
+    if (outcome.kind === 'cloud') {
+        return outcome.result
+    }
+    const result = await onMachine(outcome.reason)
+    return {
+        ...result,
+        uploaded: outcome.uploaded + result.uploaded,
+        warnings: [
+            ...new Set([
+                ...(outcome.warning === undefined ? [] : [outcome.warning]),
+                ...outcome.warnings,
+                ...result.warnings
+            ])
+        ]
+    }
+}
+
+async function deploy(target: DeployTarget, values: DeployValues): Promise<DeployResult> {
     try {
         await progress.begin(values.takedown)
         const dryRun = values['dry-run']
@@ -793,23 +877,51 @@ async function main(): Promise<number> {
         return finish(stopped(error))
     }
     try {
+        const cloud = deployPlaceOf(process.env) === 'cloud'
         const token = deployToken(process.env)
         const shared =
             values['dry-run'] || token === undefined
                 ? undefined
                 : { accountId: target.accountId, bucket: target.bucket, token }
-        return await underLock(target, shared, async (warning) => {
+        const file = lockFileOf(target)
+        const inherited = inheritedLockWarning(process.env)
+        const locks = {
+            file,
+            pid: process.pid,
+            parentPid: process.ppid,
+            now: () => new Date(),
+            isAlive: processIsAlive,
+            environment: process.env,
+            cloud,
+            restarts: values['from-main'],
+            // A failed claim, or a storage that cannot be reached, stops the run.
+            takeShared:
+                shared === undefined
+                    ? undefined
+                    : () => takeSharedLockFor(shared, join(dirname(file), 'claim')),
+            ...(inherited === undefined ? {} : { inheritedWarning: inherited })
+        }
+        return await underDeployLocks(locks, async (held) => {
+            const { warning } = held
             if (warning !== undefined) {
                 console.warn(warning)
             }
             if (values['from-main']) {
                 try {
-                    return await fromMain(args, target, warning)
+                    return await fromMain(args, target, held)
                 } catch (error) {
                     return finish(stopped(error, target))
                 }
             }
-            const result = await deploy(target, { ...values, target: values.target ?? '' })
+            const given = { ...values, target: values.target ?? '' }
+            let result: DeployResult
+            try {
+                result = cloud
+                    ? await cloudDeploy(target, given, held)
+                    : await deploy(target, given)
+            } catch (error) {
+                result = stopped(error, target)
+            }
             const shown =
                 warning === undefined
                     ? result
