@@ -10,6 +10,17 @@
 // of the reader goes out: no address, no user agent, no cookie, no header of
 // the request.
 
+import { boundedText } from './bounded-text.ts'
+import {
+    DailyCap,
+    dailyLimit,
+    type CapNamespace,
+    type CapState,
+    type DailyLimit
+} from './daily-cap.ts'
+
+export type { CapNamespace, CapState }
+
 /** The name of the event of a violation in the analytics. */
 export const CSP_VIOLATION_EVENT = 'csp_violation'
 
@@ -67,9 +78,6 @@ export const DAILY_EVENT_CAP = 100
 /** The name of the one instance of the cap: one count for the whole Worker. */
 export const CAP_INSTANCE = 'csp-report-cap'
 
-/** A UTC day, `YYYY-MM-DD`. */
-const DAY = /^\d{4}-\d{2}-\d{2}$/u
-
 /** The types of a report: the Reporting API, and the older form of `report-uri`. */
 const REPORTS_TYPE = 'application/reports+json'
 const OLDER_TYPE = 'application/csp-report'
@@ -95,89 +103,21 @@ export interface Violation {
  * The cap of the events (about 100 a day, so the quota of the analytics stays
  * safe): `take()` counts one event and says whether it may go.
  */
-export interface ViolationCap {
-    take(): Promise<boolean>
-}
-
-/** What the cap uses of the SQL storage of a Durable Object. */
-export interface CapState {
-    readonly storage: {
-        readonly sql: {
-            exec(
-                query: string,
-                ...bindings: (string | number)[]
-            ): { toArray(): Record<string, unknown>[] }
-        }
-    }
-}
+export type ViolationCap = DailyLimit
 
 /**
- * The Durable Object of the cap (SQLite storage): one instance for the whole
- * Worker, by a fixed name, that counts the events of each UTC day exactly.
- * The host runs one request of an instance at a time, and each request is one
- * SQL statement that counts, so two isolates never pass the cap together.
- * `POST /take?day=YYYY-MM-DD` answers 204 while the day is under the cap, 429
- * over it, 400 without a valid day. It keeps the count of the current day only.
+ * The Durable Object of the cap of the reports: one instance for the whole
+ * Worker, by a fixed name (`DailyCap`).
  */
-export class CspReportCap {
-    private readonly sql: CapState['storage']['sql']
-
+export class CspReportCap extends DailyCap {
     constructor(state: CapState) {
-        this.sql = state.storage.sql
-        // Each statement is read to its end, so it has run when the call returns.
-        this.sql
-            .exec('CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, count INTEGER NOT NULL)')
-            .toArray()
-    }
-
-    fetch(request: Request): Response {
-        const day = new URL(request.url).searchParams.get('day') ?? ''
-        if (!DAY.test(day)) {
-            return new Response(null, { status: 400 })
-        }
-        this.sql.exec('DELETE FROM days WHERE day < ?', day).toArray()
-        const [row] = this.sql
-            .exec(
-                'INSERT INTO days (day, count) VALUES (?, 1) ' +
-                    'ON CONFLICT (day) DO UPDATE SET count = count + 1 RETURNING count',
-                day
-            )
-            .toArray()
-        const count = Number(row?.['count'])
-        return new Response(null, { status: count <= DAILY_EVENT_CAP ? 204 : 429 })
+        super(state, DAILY_EVENT_CAP)
     }
 }
 
-/** What the Worker uses of the binding of the Durable Object of the cap. */
-export interface CapNamespace {
-    idFromName(name: string): unknown
-    get(id: unknown): { fetch(request: Request): Promise<Response> }
-}
-
-/**
- * The cap of an isolate, through the one instance of the Durable Object. Once
- * the instance refused a day, the isolate asks it no more that day, so a
- * flood of reports costs no request of the instance.
- */
+/** The cap of the events of an isolate, through the one instance of `CspReportCap`. */
 export function dailyCap(namespace: CapNamespace, now: () => number): ViolationCap {
-    let closedDay: string | undefined
-    return {
-        take: async () => {
-            const day = new Date(now()).toISOString().slice(0, 10)
-            if (day === closedDay) {
-                return false
-            }
-            const instance = namespace.get(namespace.idFromName(CAP_INSTANCE))
-            const response = await instance.fetch(
-                new Request(`https://cap.invalid/take?day=${day}`, { method: 'POST' })
-            )
-            await response.body?.cancel()
-            if (response.status === 429) {
-                closedDay = day
-            }
-            return response.status === 204
-        }
-    }
+    return dailyLimit(namespace, CAP_INSTANCE, now)
 }
 
 /** What the endpoint takes from the Worker. */
@@ -198,39 +138,6 @@ export interface CspReportSettings {
 /** An answer with no content, never kept. */
 function bare(status: number, headers: Record<string, string> = {}): Response {
     return new Response(null, { status, headers: { 'cache-control': 'no-store', ...headers } })
-}
-
-/** The body of a request as text, or `undefined` when it has more bytes than the limit. */
-async function boundedText(request: Request): Promise<string | undefined> {
-    const said = Number(request.headers.get('content-length') ?? '0')
-    if (said > REPORT_BODY_LIMIT) {
-        return undefined
-    }
-    if (request.body === null) {
-        return ''
-    }
-    const reader = request.body.getReader()
-    const parts: Uint8Array[] = []
-    let size = 0
-    for (;;) {
-        const { done, value } = await reader.read()
-        if (done) {
-            break
-        }
-        size += value.byteLength
-        if (size > REPORT_BODY_LIMIT) {
-            await reader.cancel()
-            return undefined
-        }
-        parts.push(value)
-    }
-    const bytes = new Uint8Array(size)
-    let offset = 0
-    for (const part of parts) {
-        bytes.set(part, offset)
-        offset += part.byteLength
-    }
-    return new TextDecoder().decode(bytes)
 }
 
 /** The fields of an object, or `undefined`. */
@@ -405,7 +312,7 @@ export async function cspReport(request: Request, settings: CspReportSettings): 
     if (type !== REPORTS_TYPE && type !== OLDER_TYPE) {
         return bare(415)
     }
-    const text = await boundedText(request)
+    const text = await boundedText(request, REPORT_BODY_LIMIT)
     if (text === undefined) {
         return bare(413)
     }
