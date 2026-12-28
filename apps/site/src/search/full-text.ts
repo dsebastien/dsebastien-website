@@ -1,4 +1,4 @@
-import { excerptParts, type FullTextEngine, type FullTextHit } from './engine.ts'
+import { excerptParts, unescaped, type FullTextEngine, type FullTextHit } from './engine.ts'
 
 // The full text of the search with Pagefind (SRCH-04, decision R63). Only
 // this module knows the library: the build writes its index of the note
@@ -23,29 +23,79 @@ function isPagefind(value: unknown): value is PagefindModule {
     )
 }
 
-/** The words of an excerpt of Pagefind (its default length). */
+/** The words of an excerpt (the default length of Pagefind). */
 const EXCERPT_WORDS = 30
 
+/** A text with no space and no case, to compare a title with the words of a note. */
+function folded(text: string): string {
+    return unescaped(text)
+        .replace(/[\s\u200B]+/gu, '')
+        .toLowerCase()
+}
+
 /**
- * The excerpt of a result. The fragment of a long note holds the start of its
- * text only (issue 275, R189), and Pagefind would show the end of that text
- * for a word past it: when a word is past the text, the excerpt shows the
- * first word found in the text, else the start of the note.
+ * The places of the words that say the title again (issue 277): a sentence of
+ * its own that is the title, in any case. The text of a note starts with the
+ * title of the page, and often repeats it as a heading. A title inside a
+ * sentence stays.
  */
-function excerptOf(data: Record<string, unknown>, excerpt: string): string {
+function titlePlaces(words: readonly string[], title: string): ReadonlySet<number> {
+    const places = new Set<number>()
+    const name = folded(title)
+    if (name === '') return places
+    for (let start = 0; start < words.length; start += 1) {
+        if (start > 0 && !/[.?!]$/u.test(words[start - 1] ?? '')) continue
+        let text = ''
+        let end = start
+        while (end < words.length && text.length < name.length) {
+            text += folded(words[end] ?? '')
+            end += 1
+        }
+        // Pagefind ends a heading with a full stop, when it has no mark of its own.
+        const alone = text === `${name}.` || (text === name && /[.,:;?!]$/u.test(name))
+        if (!alone) continue
+        for (let place = start; place < end; place += 1) places.add(place)
+        start = end - 1
+    }
+    return places
+}
+
+/**
+ * The excerpt of a result: the words around the place that holds the most
+ * words found, else the start of the note, with no sentence that only says the
+ * title again (the result shows it). It comes from the text of the fragment,
+ * not from the excerpt of Pagefind: that one can start in the middle of the
+ * title, and for a word past the text of a long note, which is cut (issue 275,
+ * R189), it shows the end of that text.
+ */
+function excerptOf(data: Record<string, unknown>, excerpt: string, title: string): string {
     const text = data['raw_content']
     const locations = data['locations']
     if (typeof text !== 'string' || !Array.isArray(locations)) return excerpt
     const spaced = !text.includes('\u200B')
     const words = spaced ? text.split(/[^\S\uFEFF]+/u) : text.split('\u200B')
-    const found = locations.filter(
-        (place): place is number => typeof place === 'number' && place < words.length
-    )
-    if (found.length === locations.length) return excerpt
-    const first = found.length === 0 ? 0 : Math.min(...found) - EXCERPT_WORDS / 2
-    const start = Math.max(0, Math.min(first, words.length - EXCERPT_WORDS))
-    for (const place of found) words[place] = `<mark>${words[place] ?? ''}</mark>`
-    return words
+    const left = titlePlaces(words, title)
+    const found = new Set<unknown>(locations)
+    const kept: string[] = []
+    const marks: number[] = []
+    words.forEach((word, place) => {
+        if (left.has(place)) return
+        if (found.has(place)) marks.push(kept.length)
+        kept.push(found.has(place) ? `<mark>${word}</mark>` : word)
+    })
+    const half = EXCERPT_WORDS / 2
+    let most = 0
+    let first = 0
+    marks.forEach((place, at) => {
+        let next = at
+        while ((marks[next] ?? Infinity) < place + half) next += 1
+        if (next - at > most) {
+            most = next - at
+            first = place - half
+        }
+    })
+    const start = Math.max(0, Math.min(first, kept.length - EXCERPT_WORDS))
+    return kept
         .slice(start, start + EXCERPT_WORDS)
         .join(spaced ? ' ' : '')
         .trim()
@@ -63,7 +113,7 @@ function hitOf(data: unknown): FullTextHit | undefined {
         path: data['url'],
         title,
         ...(type === undefined ? {} : { type }),
-        excerpt: excerptParts(excerptOf(data, data['excerpt']))
+        excerpt: excerptParts(excerptOf(data, data['excerpt'], title))
     }
 }
 

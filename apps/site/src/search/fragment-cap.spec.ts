@@ -195,7 +195,7 @@ describe('the full-text index of a long note', () => {
         if (hit === undefined) throw new Error('no hit')
         expect(hit.path).toBe('/long-garden-diary')
         expect(hit.excerpt.some((part) => part.marked)).toBe(false)
-        expect(textOf(hit)).toStartWith('Long garden diary. marigold opens the diary')
+        expect(textOf(hit)).toStartWith('marigold opens the diary')
         expect(textOf(hit).split(' ').length).toBe(30)
 
         // A word before and past the cut: the excerpt shows it before the cut.
@@ -206,7 +206,7 @@ describe('the full-text index of a long note', () => {
         ])
         expect(textOf(both)).toContain('marigold opens the diary')
 
-        // A word before the cut only: the excerpt of Pagefind.
+        // A word before the cut only.
         const [before] = await (await engine.search('opens')).hits(0, 10)
         expect(before?.excerpt.find((part) => part.marked)?.text).toBe('opens')
 

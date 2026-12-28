@@ -175,7 +175,7 @@ export function createSearch(sources: SearchSources): Search {
  * The text of a piece of an excerpt. The full-text library writes `<` and
  * `>` as entities and leaves `&` as it is, so only those two are read.
  */
-function unescaped(text: string): string {
+export function unescaped(text: string): string {
     return text.replaceAll('&lt;', '<').replaceAll('&gt;', '>')
 }
 
