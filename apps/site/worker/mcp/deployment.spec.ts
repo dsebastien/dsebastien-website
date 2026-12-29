@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { workerConfiguration, type DeployTarget } from '../deployment.ts'
 import { mcpConfiguration } from './deployment.ts'
-import { CLIENT_RATE } from './limits.ts'
 import * as entry from './worker.ts'
 
 // The Worker of the MCP server (issue 23): its configuration and its entry,
@@ -41,7 +40,7 @@ describe('the configuration of the MCP server', () => {
 
     test('has a rate limit that it shares with no other Worker', () => {
         const [limit] = configuration.ratelimits
-        expect(limit.simple).toEqual(CLIENT_RATE)
+        expect(limit.simple).toEqual({ limit: 60, period: 60 })
         const site = workerConfiguration(TARGET, { main: 'worker.ts', dist: 'dist' })
         expect(limit.namespace_id).not.toBe(site.ratelimits[0].namespace_id)
     })

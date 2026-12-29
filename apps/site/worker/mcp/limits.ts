@@ -80,21 +80,22 @@ export const LOAD_LOOK = 25
  */
 export const CPU_MS = 300
 
-/** Requests of one client address in a period of seconds: an agent that works needs fewer. */
-export const CLIENT_RATE = { limit: 20, period: 60 } as const
+/** Requests of one client address in a period of seconds: one a second, for an agent that works or a few behind one address. */
+export const CLIENT_RATE = { limit: 60, period: 60 } as const
 
 /** Calls of `execute` of all the callers in a UTC day: the most that the server can cost. */
-export const CALLS_PER_DAY = 5000
+export const CALLS_PER_DAY = 25_000
 
 /**
  * Calls of `execute` of one client in a UTC day (an IPv4 address, or an IPv6
- * /56): a tenth of the day, so a few busy clients leave the server open for the others.
+ * /56): less than a tenth of the day, so a few busy clients leave the server open for the others.
  */
-export const CALLS_PER_CLIENT = 500
+export const CALLS_PER_CLIENT = 2000
 
 /**
  * Buckets that the clients of a day are counted in. The count of a bucket
- * names no client: many addresses have the same one.
+ * names no client: many addresses have the same one. It is also the most rows
+ * that the shares of a day take, whatever the other limits are.
  */
 export const CLIENT_BUCKETS = 4096
 

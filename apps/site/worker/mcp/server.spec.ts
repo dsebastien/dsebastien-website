@@ -7,7 +7,6 @@ import { graphHashOf } from '../../src/graph/graph-format.ts'
 import {
     ANSWER_BYTES,
     CANVAS_JSON_BYTES,
-    CALLS_PER_CLIENT,
     CALLS_PER_DAY,
     CLIENT_RATE,
     COUNT_TIME,
@@ -541,7 +540,7 @@ describe('the limits of the callers', () => {
         expect(refused.status).toBe(429)
         expect(refused.headers.get('retry-after')).toBe(String(CLIENT_RATE.period))
         expect(request.bodyUsed).toBe(false)
-        expect((await rpc(refused)).error?.message).toContain('Too many requests')
+        expect((await rpc(refused)).error?.message).toContain('the limit is 60 in 60 seconds')
         expect(state.taken).toBe(0)
     })
 
@@ -580,7 +579,7 @@ describe('the limits of the callers', () => {
         const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
         expect(isError).toBe(true)
         expect(text).toContain('your share')
-        expect(text).toContain(String(CALLS_PER_CLIENT))
+        expect(text).toContain('2000 calls of execute')
         expect(text).toContain('00:00 UTC')
         expect(text).not.toContain('all its callers')
         expect(state.requests).toHaveLength(0)
@@ -657,7 +656,7 @@ describe('the limits of the callers', () => {
         expect(state.taken).toBe(0)
         await run(handle, [step('a', 'recent_notes', {}), step('b', 'recent_notes', {})])
         expect(state.taken).toBe(1)
-        expect(CALLS_PER_DAY).toBe(5000)
+        expect(CALLS_PER_DAY).toBe(25_000)
     })
 })
 

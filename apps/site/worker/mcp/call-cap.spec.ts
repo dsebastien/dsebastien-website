@@ -11,7 +11,11 @@ const CLIENT = '192.0.2.7'
 const OTHER = '2001:db8:1:2::/64'
 
 /** The SQL storage of a Durable Object, on SQLite in memory. */
-function storage(): { state: CapState; all: (table: string) => Record<string, unknown>[] } {
+function storage(): {
+    state: CapState
+    all: (table: string) => Record<string, unknown>[]
+    setTotal: (count: number) => void
+} {
     const database = new Database(':memory:')
     const rows = (query: string, bindings: (string | number)[] = []) =>
         database.query(query).all(...bindings) as Record<string, unknown>[]
@@ -26,13 +30,15 @@ function storage(): { state: CapState; all: (table: string) => Record<string, un
                 }
             }
         },
-        all: (table) => rows(`SELECT * FROM ${table}`)
+        all: (table) => rows(`SELECT * FROM ${table}`),
+        /** Sets the count of the day, as many calls of other clients do. */
+        setTotal: (count: number) => rows('UPDATE days SET count = ?', [count])
     }
 }
 
 /** The cap of an isolate on one object, with the requests that the object got. */
 function cap(day = '2031-05-01') {
-    const { state, all } = storage()
+    const { state, all, setTotal } = storage()
     const instance = new McpCallCap(state)
     const requests: Request[] = []
     const clock = { now: Date.parse(`${day}T10:00:00Z`) }
@@ -46,7 +52,7 @@ function cap(day = '2031-05-01') {
         })
     }
     const limit = callCap(namespace, () => clock.now)
-    return { all, requests, clock, take: (client: string) => limit.take(client) }
+    return { all, setTotal, requests, clock, take: (client: string) => limit.take(client) }
 }
 
 type Cap = ReturnType<typeof cap>
@@ -62,7 +68,7 @@ const total = ({ all }: Cap): unknown => all('days')[0]?.['count']
 describe('the daily cap of the MCP server', () => {
     test('gives each client its share, and a call over the share does not count', async () => {
         const day = cap()
-        expect(CALLS_PER_CLIENT).toBe(500)
+        expect(CALLS_PER_CLIENT).toBe(2000)
         expect(await takes(day, CLIENT, CALLS_PER_CLIENT)).toEqual(new Set(['open']))
         expect(await takes(day, CLIENT, 3)).toEqual(new Set(['share']))
         expect(total(day)).toBe(CALLS_PER_CLIENT)
@@ -74,17 +80,10 @@ describe('the daily cap of the MCP server', () => {
 
     test('closes for everybody at the total of the day, and asks the object no more', async () => {
         const day = cap()
-        let open = 0
-        for (let client = 0; open < CALLS_PER_DAY; client += 1) {
-            for (let call = 0; call < 50 && open < CALLS_PER_DAY; call += 1) {
-                if (
-                    (await day.take(`198.51.${String(client >> 8)}.${String(client & 255)}`)) ===
-                    'open'
-                ) {
-                    open += 1
-                }
-            }
-        }
+        expect(CALLS_PER_DAY).toBe(25_000)
+        await day.take(CLIENT)
+        day.setTotal(CALLS_PER_DAY - 1)
+        expect(await day.take('198.51.100.7')).toBe('open')
         expect(await day.take(OTHER)).toBe('day')
         const asked = day.requests.length
         expect(await day.take(CLIENT)).toBe('day')
@@ -153,6 +152,19 @@ describe('the daily cap of the MCP server', () => {
             buckets.add(other.all('shares')[0]?.['bucket'])
         }
         expect(buckets.size).toBeGreaterThan(1)
+    })
+
+    test('keeps a bounded number of rows, however many clients a day has', async () => {
+        const day = cap()
+        const clients = CLIENT_BUCKETS * 2
+        expect(clients).toBeLessThan(CALLS_PER_DAY)
+        for (let client = 0; client < clients; client += 1) {
+            await day.take(`198.51.${String(client >> 8)}.${String(client & 255)}`)
+        }
+        expect(total(day)).toBe(clients)
+        const shares = day.all('shares').length
+        expect(shares).toBeWithin(CLIENT_BUCKETS / 2, CLIENT_BUCKETS + 1)
+        expect([day.all('days').length, day.all('salts').length]).toEqual([1, 1])
     })
 
     test('refuses a request with no valid day or no client, and any other answer is a failure', async () => {
