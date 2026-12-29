@@ -6,6 +6,7 @@ import {
     FOLDERS_DATA_PATH,
     FOLDERS_PATH,
     GRAPH_DATA_PATH,
+    GRAPH_FACTS_PATH,
     GRAPH_PATH,
     LIBRARY_PATH,
     otherNotesPath,
@@ -149,6 +150,7 @@ describe('paths of the pages of a list', () => {
     test('the graph is a generated page, with its data file under its path (issue 52)', () => {
         expect(GRAPH_PATH).toBe('/-/graph')
         expect(GRAPH_DATA_PATH).toBe('/-/graph/data.json')
+        expect(GRAPH_FACTS_PATH).toBe('/-/graph/facts.json')
     })
 
     test('the folder tree is a generated page, with its data file under its path (issue 205)', () => {

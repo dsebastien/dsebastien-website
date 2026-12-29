@@ -192,7 +192,7 @@ const CAP_CLASS = 'CspReportCap'
  * namespace, and two Workers of the account have another one in practice.
  * The namespace is in the configuration: no step in the dashboard.
  */
-function rateLimitNamespace(worker: string): string {
+export function rateLimitNamespace(worker: string): string {
     let hash = 0x811c9dc5
     for (const byte of new TextEncoder().encode(worker)) {
         hash = Math.imul(hash ^ byte, 0x01000193) >>> 0

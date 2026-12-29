@@ -1,0 +1,1363 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, jest, spyOn, test } from 'bun:test'
+import { canonicalPath, GRAPH_DATA_PATH, GRAPH_FACTS_PATH } from '@dsebastien-website/resolver'
+import { graphDataOf, graphDataText } from '../../src/graph/graph-data.ts'
+import { graphFactsOf } from '../../src/graph/graph-facts.ts'
+import { graphHashOf } from '../../src/graph/graph-format.ts'
+import {
+    ANSWER_BYTES,
+    CALLS_PER_CLIENT,
+    CALLS_PER_DAY,
+    CLIENT_RATE,
+    COUNT_TIME,
+    FULL_NOTES,
+    NOTE_BYTES,
+    REQUEST_BYTES,
+    ROWS_PER_CALL,
+    LOAD_TIME,
+    LOADS_AT_ONCE,
+    ROWS_PER_STEP,
+    SITE_READS,
+    SITE_TIME,
+    STEPS,
+    TEXT_LENGTH
+} from './limits.ts'
+import { createMcpServer, MCP_PATH, type McpServerOptions } from './server.ts'
+import { cutText } from './tools.ts'
+
+// The MCP server of the site (issue 23) on a site in memory with invented
+// notes: the protocol, the two tools, the limits and the hostile requests.
+// `server-on-site.spec.ts` runs it on the built fixture site.
+
+const ORIGIN = 'https://garden.example'
+const VERSION = '2026-07-28'
+const OLDER = '2025-11-25'
+
+interface Note {
+    readonly title: string
+    readonly tags?: readonly string[]
+    readonly day?: string
+    readonly type?: string
+    readonly links?: readonly string[]
+    /** The Markdown form. */
+    readonly text?: string
+}
+
+/** The Markdown form of a note, with its header block. */
+function markdown(text: string, contentClass = 'own', license = 'CC-BY-4.0'): string {
+    return `---\nnote:\n  title: "Note"\n  url: "${ORIGIN}/Note"\n  author: "A gardener"\n  license: "${license}"\n  content_class: "${contentClass}"\n---\n${text}\n`
+}
+
+const GARDEN: readonly Note[] = [
+    {
+        title: 'Compost',
+        type: 'Permanent note',
+        tags: ['garden/soil'],
+        day: '2031-04-01',
+        links: ['Soil'],
+        text: markdown('Turn it.')
+    },
+    {
+        title: 'Soil',
+        type: 'Permanent note',
+        tags: ['garden'],
+        day: '2031-04-03',
+        links: ['Water', 'Compost'],
+        text: markdown('It lives.')
+    },
+    { title: 'Water', type: 'Book', day: '2031-04-02', text: markdown('Rain.', 'third-party') },
+    {
+        title: 'Talk',
+        type: 'Transcript',
+        tags: ['media'],
+        text: markdown('Hello all.', 'all-rights-reserved', 'all-rights-reserved')
+    }
+]
+
+/** The files of a release of an invented site. */
+function release(notes: readonly Note[], name: string) {
+    const revisions = { content: name.repeat(40), site: 'e'.repeat(40) }
+    const all = notes.map((note) => ({
+        ...note,
+        vaultPath: `${note.title}.md`,
+        path: canonicalPath(`${note.title}.md`)
+    }))
+    const links = all.flatMap(({ vaultPath, links: to = [] }) =>
+        to.map((title) => ({ from: vaultPath, to: `${title}.md` }))
+    )
+    const data = graphDataOf(
+        all.map(({ vaultPath, path, title, type }) => ({
+            vaultPath,
+            path,
+            title,
+            ...(type === undefined ? {} : { type: { name: type.toLowerCase(), one: type } })
+        })),
+        links
+    )
+    const graph = graphDataText(data)
+    const facts = JSON.stringify(
+        graphFactsOf({
+            data,
+            hash: graphHashOf(createHash('sha256').update(graph).digest('hex')),
+            release: revisions,
+            notes: all.map(({ vaultPath, path, tags = [], day }) => ({
+                vaultPath,
+                path,
+                tags,
+                updated: day
+            })),
+            links
+        })
+    )
+    const record = JSON.stringify({
+        contentRevision: revisions.content,
+        siteRevision: revisions.site,
+        builtAt: '2031-05-01T00:00:00Z'
+    })
+    return { notes: all, graph, facts, record }
+}
+
+type Answer = (request: Request) => Response | undefined | Promise<Response | undefined>
+
+/** A server on an invented site, with the requests that the site got. */
+function serverOn(
+    options: {
+        notes?: readonly Note[]
+        /** An answer of the site before its files. */
+        first?: Answer
+        now?: () => number
+    } & Partial<McpServerOptions> = {}
+) {
+    const state = {
+        release: release(options.notes ?? GARDEN, 'a'),
+        requests: [] as Request[],
+        reported: [] as string[],
+        taken: 0
+    }
+    const site = {
+        async fetch(request: Request): Promise<Response> {
+            state.requests.push(request)
+            const first = await options.first?.(request)
+            if (first !== undefined) return first
+            const { pathname } = new URL(request.url)
+            const { graph, facts, record, notes } = state.release
+            if (pathname === GRAPH_DATA_PATH) return new Response(graph)
+            if (pathname === GRAPH_FACTS_PATH) return new Response(facts)
+            if (pathname === '/-/deployment.json') return new Response(record)
+            const text = notes.find(({ path }) => path === pathname)?.text
+            return text === undefined
+                ? new Response('Not found', { status: 404 })
+                : new Response(text, {
+                      headers: {
+                          'content-type': 'text/markdown; charset=utf-8',
+                          'content-signal': 'ai-train=no'
+                      }
+                  })
+        }
+    }
+    const handle = createMcpServer(
+        {
+            site,
+            limiter: { limit: () => Promise.resolve({ success: true }) },
+            cap: {
+                take: () => {
+                    state.taken += 1
+                    return Promise.resolve('open')
+                }
+            },
+            report: (kind) => state.reported.push(kind),
+            ...options
+        },
+        options.now
+    )
+    return { state, handle }
+}
+
+type Handle = (request: Request) => Promise<Response>
+
+function post(body: unknown, headers: Record<string, string> = {}): Request {
+    return new Request(`${ORIGIN}${MCP_PATH}`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/json',
+            'accept': 'application/json, text/event-stream',
+            'cf-connecting-ip': '192.0.2.7',
+            ...headers
+        },
+        body: typeof body === 'string' ? body : JSON.stringify(body)
+    })
+}
+
+/** A request of a client of the current revision. */
+function current(
+    method: string,
+    params: Record<string, unknown> = {},
+    headers: Record<string, string> = {}
+): Request {
+    return post(
+        {
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: {
+                ...params,
+                _meta: {
+                    'io.modelcontextprotocol/protocolVersion': VERSION,
+                    'io.modelcontextprotocol/clientCapabilities': {}
+                }
+            }
+        },
+        {
+            'mcp-protocol-version': VERSION,
+            'mcp-method': method,
+            ...(typeof params['name'] === 'string' ? { 'mcp-name': params['name'] } : {}),
+            ...headers
+        }
+    )
+}
+
+interface Rpc {
+    readonly id?: string | number
+    readonly result?: Record<string, unknown> & {
+        readonly content?: { readonly text: string }[]
+        readonly isError?: boolean
+    }
+    readonly error?: { readonly code: number; readonly message: string; readonly data?: unknown }
+}
+
+async function rpc(response: Response): Promise<Rpc> {
+    return (await response.json()) as Rpc
+}
+
+interface Result {
+    readonly step: string
+    readonly error?: string
+    readonly total?: number
+    readonly rows?: Record<string, unknown>[]
+    readonly notes?: Record<string, unknown>[]
+}
+
+/** Runs steps, and gives the results or the message of the refusal. */
+async function run(
+    handle: Handle,
+    steps: unknown
+): Promise<{ isError: boolean; text: string; results: Result[]; wire: number }> {
+    const response = await handle(current('tools/call', { name: 'execute', arguments: { steps } }))
+    expect(response.status).toBe(200)
+    const wire = (await response.clone().arrayBuffer()).byteLength
+    const { result } = await rpc(response)
+    const text = result?.content?.[0]?.text ?? ''
+    return {
+        isError: result?.isError === true,
+        text,
+        wire,
+        results: text.startsWith('{') ? (JSON.parse(text) as { results: Result[] }).results : []
+    }
+}
+
+const step = (id: string, command: string, params: object, show?: boolean) => ({
+    id,
+    command,
+    params,
+    ...(show === undefined ? {} : { show })
+})
+
+const titles = (result: Result | undefined): unknown[] =>
+    (result?.rows ?? []).map(({ title }) => title)
+
+describe('a client of the current revision', () => {
+    test('discovers the server, lists the two tools and calls them, with no handshake', async () => {
+        const { handle } = serverOn()
+        const discovered = await rpc(await handle(current('server/discover')))
+        expect(discovered.id).toBe(1)
+        expect(discovered.result).toMatchObject({
+            resultType: 'complete',
+            supportedVersions: [VERSION, OLDER, '2025-06-18'],
+            capabilities: { tools: {} },
+            cacheScope: 'public',
+            _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'dsebastien-notes' } }
+        })
+        const listed = await rpc(await handle(current('tools/list')))
+        const tools = listed.result?.['tools'] as { name: string; inputSchema: { type: string } }[]
+        expect(tools.map(({ name }) => name)).toEqual(['search', 'execute'])
+        expect(tools.every(({ inputSchema }) => inputSchema.type === 'object')).toBe(true)
+        expect(listed.result).toMatchObject({ resultType: 'complete', cacheScope: 'public' })
+        const found = await rpc(await handle(current('tools/call', { name: 'search' })))
+        expect(found.result).toMatchObject({ resultType: 'complete', isError: false })
+    })
+
+    test('gets an answer that nothing keeps, with the security headers', async () => {
+        const response = await serverOn().handle(current('tools/list'))
+        expect(response.headers.get('content-type')).toStartWith('application/json')
+        expect(response.headers.get('cache-control')).toBe('no-store')
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+        expect(response.headers.get('content-security-policy')).toContain("default-src 'none'")
+        expect(response.headers.get('mcp-session-id')).toBeNull()
+        expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    })
+
+    test('must send headers that are the ones of its message', async () => {
+        const { handle } = serverOn()
+        const wrong = [
+            current('tools/list', {}, { 'mcp-method': 'tools/call' }),
+            current('tools/call', { name: 'search' }, { 'mcp-name': 'execute' }),
+            current('tools/list', {}, { 'mcp-protocol-version': OLDER })
+        ]
+        for (const request of wrong) {
+            const response = await handle(request)
+            expect(response.status).toBe(400)
+            expect((await rpc(response)).error?.code).toBe(-32020)
+        }
+        // A name in Base64 is the same name.
+        const encoded = { 'mcp-name': `=?base64?${btoa('search')}?=` }
+        const response = await handle(current('tools/call', { name: 'search' }, encoded))
+        expect(response.status).toBe(200)
+    })
+
+    test('reads why a method, a tool, a version or a message is wrong', async () => {
+        const { handle } = serverOn()
+        const ask = async (request: Request): Promise<[number, number | undefined]> => {
+            const response = await handle(request)
+            return [response.status, (await rpc(response)).error?.code]
+        }
+        expect(await ask(current('resources/list'))).toEqual([404, -32601])
+        expect(await ask(current('initialize'))).toEqual([404, -32601])
+        expect(await ask(current('tools/call', { name: 'constructor' }))).toEqual([400, -32602])
+        expect(
+            await ask(
+                post(
+                    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+                    { 'mcp-protocol-version': '2099-01-01' }
+                )
+            )
+        ).toEqual([400, -32022])
+        // The current revision with no `_meta`.
+        expect(
+            await ask(
+                post(
+                    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+                    { 'mcp-protocol-version': VERSION, 'mcp-method': 'tools/list' }
+                )
+            )
+        ).toEqual([400, -32602])
+        expect(await ask(post('{'))).toEqual([400, -32700])
+        expect(await ask(post([{ jsonrpc: '2.0', id: 1, method: 'ping' }]))).toEqual([400, -32600])
+        expect(await ask(post({ id: 1, method: 'ping' }))).toEqual([400, -32600])
+        expect(await ask(post({ jsonrpc: '2.0', id: null, method: 'ping' }))).toEqual([400, -32600])
+        expect(await ask(post({ jsonrpc: '2.0', id: 1, method: 'ping', params: [] }))).toEqual([
+            400, -32602
+        ])
+    })
+})
+
+describe('an older client', () => {
+    const older = (method: string, params?: object): Request =>
+        post(
+            { jsonrpc: '2.0', id: 1, method, params },
+            method === 'initialize' ? {} : { 'mcp-protocol-version': OLDER }
+        )
+
+    test('opens with initialize, gets no session, and calls the same tools', async () => {
+        const { handle } = serverOn()
+        const opened = await handle(
+            older('initialize', { protocolVersion: OLDER, capabilities: {}, clientInfo: {} })
+        )
+        expect(opened.headers.get('mcp-session-id')).toBeNull()
+        expect((await rpc(opened)).result).toMatchObject({
+            protocolVersion: OLDER,
+            capabilities: { tools: {} },
+            serverInfo: { name: 'dsebastien-notes' }
+        })
+        const ready = await handle(
+            post(
+                { jsonrpc: '2.0', method: 'notifications/initialized' },
+                { 'mcp-protocol-version': OLDER }
+            )
+        )
+        expect([ready.status, await ready.text()]).toEqual([202, ''])
+        expect((await rpc(await handle(older('ping')))).result).toEqual({})
+        const listed = await rpc(await handle(older('tools/list')))
+        expect(listed.result?.['tools']).toHaveLength(2)
+        const steps = [step('a', 'list_notes', { tag: 'media' })]
+        const called = await rpc(
+            await handle(older('tools/call', { name: 'execute', arguments: { steps } }))
+        )
+        expect(called.result?.isError).toBe(false)
+    })
+
+    test('gets a version of the server when it asks for one that is not there', async () => {
+        const { handle } = serverOn()
+        for (const [asked, given] of [
+            ['2025-06-18', '2025-06-18'],
+            ['2024-11-05', OLDER],
+            [VERSION, OLDER]
+        ]) {
+            const response = await handle(older('initialize', { protocolVersion: asked }))
+            expect((await rpc(response)).result?.['protocolVersion']).toBe(given)
+        }
+    })
+
+    test('reads an error of a method or of a tool in the body of an answer', async () => {
+        const { handle } = serverOn()
+        const method = await handle(older('server/discover'))
+        expect([method.status, (await rpc(method)).error?.code]).toEqual([200, -32601])
+        const tool = await handle(older('tools/call', { name: 'write' }))
+        expect([tool.status, (await rpc(tool)).error?.code]).toEqual([200, -32602])
+    })
+
+    test('with no version header after initialize is refused, as the specification says', async () => {
+        const { handle } = serverOn()
+        const response = await handle(post({ jsonrpc: '2.0', id: 4, method: 'tools/list' }))
+        expect(response.status).toBe(400)
+        const { id, error } = await rpc(response)
+        expect([id, error?.code]).toEqual([4, -32020])
+    })
+})
+
+describe('the HTTP of the server', () => {
+    test('takes POST on its path only', async () => {
+        const { handle } = serverOn()
+        for (const method of ['GET', 'DELETE', 'OPTIONS', 'PUT']) {
+            const response = await handle(new Request(`${ORIGIN}${MCP_PATH}`, { method }))
+            expect([response.status, response.headers.get('allow')]).toEqual([405, 'POST'])
+        }
+        const other = new Request(`${ORIGIN}${MCP_PATH}/x`, { method: 'POST' })
+        expect((await handle(other)).status).toBe(404)
+    })
+
+    test('refuses another origin, another content type, another accept and no client address', async () => {
+        const { handle, state } = serverOn()
+        const statusOf = async (headers: Record<string, string>): Promise<number> =>
+            (await handle(current('tools/list', {}, headers))).status
+        expect(await statusOf({ origin: 'https://weeds.example' })).toBe(403)
+        expect(await statusOf({ origin: 'null' })).toBe(403)
+        // The same host with another scheme or port is another origin.
+        expect(await statusOf({ origin: 'http://garden.example' })).toBe(403)
+        expect(await statusOf({ origin: 'https://garden.example:8443' })).toBe(403)
+        expect(await statusOf({ origin: ORIGIN })).toBe(200)
+        expect(await statusOf({ 'content-type': 'text/plain' })).toBe(415)
+        expect(await statusOf({ accept: 'text/event-stream' })).toBe(406)
+        expect(await statusOf({ 'cf-connecting-ip': '' })).toBe(400)
+        expect(state.requests).toHaveLength(0)
+    })
+
+    test('refuses a body over the limit, by its length or by its bytes', async () => {
+        const { handle } = serverOn()
+        const huge = await handle(post('x'.repeat(REQUEST_BYTES + 1)))
+        expect(huge.status).toBe(413)
+        // A stream says no length: the read stops at the limit.
+        let sent = 0
+        const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                sent += 1
+                controller.enqueue(new Uint8Array(8 * 1024).fill(32))
+            }
+        })
+        const endless = new Request(`${ORIGIN}${MCP_PATH}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'cf-connecting-ip': '192.0.2.7' },
+            body
+        })
+        expect((await handle(endless)).status).toBe(413)
+        expect(sent).toBeLessThan(10)
+    })
+
+    test('answers a deeply nested body with an error, in an instant', async () => {
+        const { handle } = serverOn()
+        const depth = 10_000
+        const nested = '['.repeat(depth) + ']'.repeat(depth)
+        const deep = await handle(
+            post(
+                `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"steps":${nested}}}}`,
+                { 'mcp-protocol-version': OLDER }
+            )
+        )
+        // The parser refuses it (400) or the check of the steps does (an answer with the error).
+        const { error, result } = await rpc(deep)
+        expect(error !== undefined || result?.isError === true).toBe(true)
+    })
+})
+
+describe('the limits of the callers', () => {
+    test('a flood of one address is refused before its body is read, with what to do', async () => {
+        const keys: string[] = []
+        const { handle, state } = serverOn({
+            limiter: {
+                limit: ({ key }) => {
+                    keys.push(key)
+                    return Promise.resolve({ success: keys.length <= CLIENT_RATE.limit })
+                }
+            }
+        })
+        const statuses: number[] = []
+        for (let index = 0; index < CLIENT_RATE.limit + 3; index += 1) {
+            statuses.push((await handle(current('tools/list'))).status)
+        }
+        expect(statuses.filter((status) => status === 200)).toHaveLength(CLIENT_RATE.limit)
+        const request = current('tools/list')
+        const refused = await handle(request)
+        expect(refused.status).toBe(429)
+        expect(refused.headers.get('retry-after')).toBe(String(CLIENT_RATE.period))
+        expect(request.bodyUsed).toBe(false)
+        expect((await rpc(refused)).error?.message).toContain('Too many requests')
+        expect(state.taken).toBe(0)
+    })
+
+    test('a rate limit that does not answer closes the server', async () => {
+        const { handle, state } = serverOn({
+            limiter: { limit: () => Promise.reject(new Error('192.0.2.7')) }
+        })
+        const response = await handle(current('tools/list'))
+        expect(response.status).toBe(503)
+        expect(await response.text()).not.toContain('192.0.2.7')
+        expect(state.reported).toEqual(['the rate limit does not answer'])
+    })
+
+    test('a used-up day answers with an error that an agent can read, and reads nothing', async () => {
+        const { handle, state } = serverOn({ cap: { take: () => Promise.resolve('day') } })
+        const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(isError).toBe(true)
+        expect(text).toContain('00:00 UTC')
+        expect(state.requests).toHaveLength(0)
+    })
+
+    test('a daily cap that does not answer closes the server', async () => {
+        const { handle, state } = serverOn({
+            cap: { take: () => Promise.reject(new Error('the object is gone')) }
+        })
+        const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(isError).toBe(true)
+        expect(text).toContain('not available now')
+        expect(text).not.toContain('object')
+        expect(state.requests).toHaveLength(0)
+        expect(state.reported).toEqual(['the daily limit does not answer'])
+    })
+
+    test('a used-up share of one client says so, in another text than the day', async () => {
+        const { handle, state } = serverOn({ cap: { take: () => Promise.resolve('share') } })
+        const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(isError).toBe(true)
+        expect(text).toContain('your share')
+        expect(text).toContain(String(CALLS_PER_CLIENT))
+        expect(text).toContain('00:00 UTC')
+        expect(text).not.toContain('all its callers')
+        expect(state.requests).toHaveLength(0)
+    })
+
+    test('each client has its own count, and an IPv6 client is its /64', async () => {
+        const rate: string[] = []
+        const day: string[] = []
+        const { handle } = serverOn({
+            limiter: {
+                limit: ({ key }) => {
+                    rate.push(key)
+                    return Promise.resolve({ success: true })
+                }
+            },
+            cap: {
+                take: (client) => {
+                    day.push(client)
+                    return Promise.resolve('open')
+                }
+            }
+        })
+        const steps = [step('a', 'recent_notes', {})]
+        for (const address of ['192.0.2.7', '192.0.2.8', '2001:db8:1:2:3:4:5:6']) {
+            const params = { name: 'execute', arguments: { steps } }
+            await handle(current('tools/call', params, { 'cf-connecting-ip': address }))
+        }
+        const clients = ['192.0.2.7', '192.0.2.8', '2001:db8:1:2::/64']
+        expect([rate, day]).toEqual([clients, clients])
+    })
+
+    /** Answers a request with the time of the counts passed. */
+    async function afterCountTime<T>(ask: () => Promise<T>): Promise<T | 'no answer'> {
+        jest.useFakeTimers()
+        try {
+            const answer = ask()
+            for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
+            jest.advanceTimersByTime(COUNT_TIME)
+            let result: T | 'no answer' = 'no answer'
+            void answer.then((value) => {
+                result = value
+            })
+            for (let turn = 0; turn < 200; turn += 1) await Promise.resolve()
+            return result
+        } finally {
+            jest.useRealTimers()
+        }
+    }
+
+    test('a rate limit or a daily cap that hangs closes the server in some seconds', async () => {
+        const never = new Promise<never>(() => undefined)
+        expect(COUNT_TIME).toBeLessThanOrEqual(5000)
+        const rate = serverOn({ limiter: { limit: () => never } })
+        const limited = await afterCountTime(() => rate.handle(current('tools/list')))
+        expect(limited).not.toBe('no answer')
+        expect(limited).toMatchObject({ status: 503 })
+        expect(rate.state.reported).toEqual(['the rate limit does not answer'])
+        const day = serverOn({ cap: { take: () => never } })
+        const params = {
+            name: 'execute',
+            arguments: { steps: [step('a', 'recent_notes', {})] }
+        }
+        const closed = await afterCountTime(() => day.handle(current('tools/call', params)))
+        expect(closed).not.toBe('no answer')
+        expect(day.state.reported).toEqual(['the daily limit does not answer'])
+        expect(day.state.requests).toHaveLength(0)
+    })
+
+    test('the day counts the calls of execute that are right, and no other request', async () => {
+        const { handle, state } = serverOn()
+        await handle(current('tools/list'))
+        await handle(current('tools/call', { name: 'search' }))
+        await run(handle, [step('a', 'nothing', {})])
+        expect(state.taken).toBe(0)
+        await run(handle, [step('a', 'recent_notes', {}), step('b', 'recent_notes', {})])
+        expect(state.taken).toBe(1)
+        expect(CALLS_PER_DAY).toBe(5000)
+    })
+})
+
+describe('the tool search', () => {
+    const commands = async (input?: object): Promise<string[]> => {
+        const response = await serverOn().handle(
+            current('tools/call', { name: 'search', arguments: input })
+        )
+        const text = (await rpc(response)).result?.content?.[0]?.text ?? ''
+        return (JSON.parse(text) as { commands: { name: string }[] }).commands.map(
+            ({ name }) => name
+        )
+    }
+
+    test('gives the commands with their parameters, by their words', async () => {
+        const all = await commands()
+        expect(all).toEqual([
+            'find_notes',
+            'read_note',
+            'list_notes',
+            'recent_notes',
+            'linked_notes',
+            'filter_rows'
+        ])
+        expect(await commands({ query: 'backlinks' })).toEqual(['linked_notes'])
+        // No match: every command, never an empty answer.
+        expect(await commands({ query: 'zzz' })).toEqual(all)
+    })
+})
+
+describe('the commands', () => {
+    test('list by type and by tag, the newest update first, with the tags under a tag', async () => {
+        const { handle } = serverOn()
+        const { results, isError } = await run(handle, [
+            step('type', 'list_notes', { type: 'permanent NOTE' }),
+            step('tag', 'list_notes', { tag: '#Garden' }),
+            step('both', 'list_notes', { tag: 'garden/soil', type: 'Permanent note' }),
+            step('recent', 'recent_notes', { limit: 2 }),
+            step('next', 'recent_notes', { limit: 2, offset: 2 })
+        ])
+        expect(isError).toBe(false)
+        expect(results.map(titles)).toEqual([
+            ['Soil', 'Compost'],
+            ['Soil', 'Compost'],
+            ['Compost'],
+            ['Soil', 'Water'],
+            ['Compost', 'Talk']
+        ])
+        expect(results[3]?.total).toBe(4)
+        expect(results[2]?.rows).toEqual([
+            {
+                title: 'Compost',
+                path: '/Compost',
+                type: 'Permanent note',
+                updated: '2031-04-01',
+                tags: ['garden/soil']
+            }
+        ])
+    })
+
+    test('name the types and the near tags for one that is not there', async () => {
+        const { handle } = serverOn()
+        const type = await run(handle, [step('a', 'list_notes', { type: 'Weed' })])
+        expect(type.results[0]?.error).toContain('Permanent note')
+        const tag = await run(handle, [step('a', 'list_notes', { tag: 'soil' })])
+        expect(tag.results[0]?.error).toContain('garden/soil')
+        expect([type.isError, tag.isError]).toEqual([true, true])
+    })
+
+    test('give the links and the backlinks of a note', async () => {
+        const { handle } = serverOn()
+        const { results } = await run(
+            handle,
+            ['out', 'in', 'both'].map((way) => step(way, 'linked_notes', { path: '/Soil', way }))
+        )
+        expect(results.map(titles)).toEqual([
+            ['Compost', 'Water'],
+            ['Compost'],
+            ['Compost', 'Water']
+        ])
+        expect(results[2]?.rows?.map(({ way }) => way)).toEqual(['both', 'out'])
+    })
+
+    test('read notes by a reference, with the license of each and its signals', async () => {
+        const { handle, state } = serverOn()
+        const { results } = await run(handle, [
+            step('own', 'list_notes', { type: 'Permanent note' }, false),
+            step('text', 'read_note', { paths: { $from: 'own', pick: 'path' } })
+        ])
+        expect(results).toHaveLength(1)
+        expect(results[0]?.notes).toMatchObject([
+            {
+                path: '/Soil',
+                license: 'CC-BY-4.0',
+                contentClass: 'own',
+                contentSignal: 'ai-train=no'
+            },
+            { path: '/Compost' }
+        ])
+        expect(results[0]?.notes?.[0]?.['noteText']).toContain('It lives.')
+        // The site learns nothing of the caller.
+        const asked = state.requests.find(({ url }) => url.endsWith('/Soil'))
+        expect([...(asked?.headers.keys() ?? [])]).toEqual(['accept'])
+    })
+
+    test('filter with plain texts: a pattern is only a text', async () => {
+        const { handle } = serverOn()
+        const where = (field: string, test: string, value: string) =>
+            step(`${field} ${test} ${value}`, 'filter_rows', {
+                step: 'all',
+                where: [{ field, test, value }],
+                fields: ['title']
+            })
+        const { results } = await run(handle, [
+            step('all', 'recent_notes', {}, false),
+            where('title', 'contains', '.*'),
+            where('title', 'contains', '(a+)+$'),
+            where('title', 'contains', 'OI'),
+            where('updated', 'from', '2031-04-02'),
+            where('tags', 'is', 'garden'),
+            where('type', 'is_not', 'permanent note')
+        ])
+        expect(results.map(({ rows }) => rows)).toEqual([
+            [],
+            [],
+            [{ title: 'Soil' }],
+            [{ title: 'Soil' }, { title: 'Water' }],
+            [{ title: 'Soil' }],
+            [{ title: 'Water' }, { title: 'Talk' }]
+        ])
+    })
+})
+
+describe('the steps of a call', () => {
+    const refusals: [string, unknown, string][] = [
+        ['no step', [], 'a list of 1 to 10 items'],
+        [
+            'too many steps',
+            Array.from({ length: STEPS + 1 }, (_, index) =>
+                step(String(index), 'recent_notes', {})
+            ),
+            'a list of 1 to 10 items'
+        ],
+        [
+            'a step that refers to itself',
+            [step('a', 'read_note', { paths: { $from: 'a', pick: 'path' } })],
+            'a step before it'
+        ],
+        [
+            'a step that refers to a later one',
+            [
+                step('a', 'read_note', { paths: { $from: 'b', pick: 'path' } }),
+                step('b', 'recent_notes', {})
+            ],
+            'a step before it'
+        ],
+        ['a filter of itself', [step('a', 'filter_rows', { step: 'a' })], 'a step before it'],
+        [
+            'two steps with one id',
+            [step('a', 'recent_notes', {}), step('a', 'recent_notes', {})],
+            'the id of a step before it'
+        ],
+        [
+            'a command from the prototype',
+            [step('a', 'constructor', {})],
+            'steps[0].command must be one of'
+        ],
+        [
+            'a pick from the prototype',
+            [
+                step('a', 'recent_notes', {}),
+                step('b', 'read_note', { paths: { $from: 'a', pick: '__proto__' } })
+            ],
+            'pick must be one of'
+        ],
+        [
+            'a reference with a path language',
+            [
+                step('a', 'recent_notes', {}),
+                step('b', 'read_note', { paths: { $from: 'a', pick: 'path', at: '$..*' } })
+            ],
+            'these fields only'
+        ],
+        [
+            'a reference in a parameter that takes none',
+            [
+                step('a', 'recent_notes', {}),
+                step('b', 'recent_notes', { limit: { $from: 'a', pick: 'path' } })
+            ],
+            'whole number'
+        ],
+        ['an unknown parameter', [step('a', 'recent_notes', { all: true })], 'these fields only'],
+        [
+            'too many rows',
+            [step('a', 'recent_notes', { limit: ROWS_PER_STEP + 1 })],
+            'from 1 to 100'
+        ],
+        [
+            'too many notes in full',
+            [step('a', 'read_note', { paths: ['/a', '/b', '/c', '/d'] })],
+            'a list of 1 to 3 items'
+        ],
+        ['a long query', [step('a', 'find_notes', { query: 'x'.repeat(201) })], '200 characters'],
+        ['an empty query', [step('a', 'find_notes', { query: ' ' })], 'not empty'],
+        ['no query', [step('a', 'find_notes', {})], 'query is missing']
+    ]
+
+    test.each(refusals)('refuse %s before any work', async (_name, steps, message) => {
+        const { handle, state } = serverOn()
+        const { isError, text } = await run(handle, steps)
+        expect(isError).toBe(true)
+        expect(text).toContain(message)
+        expect([state.taken, state.requests.length]).toEqual([0, 0])
+    })
+
+    test('refuse the keys of a prototype in the parameters', async () => {
+        const { handle, state } = serverOn()
+        const body = (params: string): Request =>
+            post(
+                `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"steps":[{"id":"a","command":"recent_notes","params":${params}}]}}}`,
+                { 'mcp-protocol-version': OLDER }
+            )
+        for (const params of ['{"__proto__":{"limit":5}}', '{"constructor":{"prototype":{}}}']) {
+            const { result } = await rpc(await handle(body(params)))
+            expect(result?.isError).toBe(true)
+        }
+        expect(state.taken).toBe(0)
+        expect(Object.hasOwn(Object.prototype, 'limit')).toBe(false)
+    })
+
+    test('stop at a step that fails, and keep the results before it', async () => {
+        const { handle } = serverOn()
+        const { isError, results } = await run(handle, [
+            step('first', 'list_notes', { tag: 'media' }),
+            step('second', 'linked_notes', { path: '/Weed' }),
+            step('third', 'recent_notes', {})
+        ])
+        expect(isError).toBe(true)
+        expect(results.map(({ step: id }) => id)).toEqual(['first', 'second'])
+        expect(results[1]?.error).toContain('No published note has this path')
+    })
+
+    test('cut a title of a reference to the length of a text, never inside a sign', async () => {
+        const title = `${'🌱'.repeat(TEXT_LENGTH)} and more`
+        const { handle } = serverOn({ notes: [{ title }] })
+        const { results } = await run(handle, [
+            step('all', 'recent_notes', {}, false),
+            step('type', 'list_notes', { type: { $from: 'all', pick: 'title' } })
+        ])
+        // The value passes the check: only the type is not there.
+        expect(results[0]?.error).toContain('No note type has this name')
+        expect(cutText(title, TEXT_LENGTH)).toBe('🌱'.repeat(TEXT_LENGTH))
+        expect(cutText('🌱🌱', 1).isWellFormed()).toBe(true)
+        expect(cutText('short', TEXT_LENGTH)).toBe('short')
+    })
+
+    test('say that a reference found nothing', async () => {
+        const { handle } = serverOn()
+        const { results } = await run(handle, [
+            step('all', 'recent_notes', {}, false),
+            step('none', 'filter_rows', {
+                step: 'all',
+                where: [{ field: 'title', test: 'is', value: 'Weed' }]
+            }),
+            step('text', 'read_note', { paths: { $from: 'none', pick: 'path' } })
+        ])
+        expect(results.at(-1)?.error).toContain('found nothing')
+    })
+})
+
+describe('the limits of a call', () => {
+    const many = Array.from({ length: 400 }, (_, index) => ({ title: `Plant ${String(index)}` }))
+
+    test('stop too many rows over all the steps', async () => {
+        const { handle } = serverOn({ notes: many })
+        const steps = Array.from({ length: ROWS_PER_CALL / ROWS_PER_STEP + 1 }, (_, index) =>
+            step(String(index), 'recent_notes', { limit: ROWS_PER_STEP }, false)
+        )
+        expect((await run(handle, steps.slice(1))).isError).toBe(false)
+        const { isError, results } = await run(handle, steps)
+        expect(isError).toBe(true)
+        expect(results.at(-1)?.error).toContain(`${String(ROWS_PER_CALL)} rows at most`)
+    })
+
+    test('stop too many notes in full over all the steps', async () => {
+        const { handle } = serverOn({
+            notes: ['A', 'B', 'C', 'D'].map((title) => ({ title, text: markdown(title) }))
+        })
+        const { isError, results } = await run(handle, [
+            step('one', 'read_note', { paths: ['/A', '/B', '/C'] }),
+            step('two', 'read_note', { paths: ['/D'] })
+        ])
+        expect(isError).toBe(true)
+        expect(results[0]?.notes).toHaveLength(FULL_NOTES)
+        expect(results[1]?.error).toContain('3 notes at most')
+    })
+
+    test('cut a long note, and say so', async () => {
+        const { handle } = serverOn({
+            notes: [{ title: 'Long', text: markdown('x'.repeat(NOTE_BYTES * 2)) }]
+        })
+        const { results } = await run(handle, [step('a', 'read_note', { paths: ['/Long'] })])
+        const [note] = results[0]?.notes ?? []
+        expect(String(note?.['noteText'])).toHaveLength(NOTE_BYTES)
+        expect(note?.['notice']).toContain('Its page has the whole text')
+    })
+
+    test('refuse an answer that is too large, with what to do', async () => {
+        // A sign that JSON writes with six characters.
+        const { handle } = serverOn({
+            notes: ['A', 'B', 'C'].map((title) => ({
+                title,
+                text: markdown('\u0001'.repeat(NOTE_BYTES))
+            }))
+        })
+        const { isError, text } = await run(handle, [
+            step('a', 'read_note', { paths: ['/A', '/B', '/C'] })
+        ])
+        expect(isError).toBe(true)
+        expect(text).toContain(`the limit is ${String(ANSWER_BYTES)}`)
+        expect(text.length).toBeLessThan(500)
+    })
+
+    // The text of the answer is JSON in JSON: a quote of a note is four bytes in the response.
+    test('count the bytes of the response, not the ones of the text in it', async () => {
+        const { handle } = serverOn({
+            notes: ['A', 'B', 'C'].map((title) => ({ title, text: markdown('"'.repeat(20_000)) }))
+        })
+        const one = await run(handle, [step('a', 'read_note', { paths: ['/A'] })])
+        expect([one.isError, one.wire > 80_000]).toEqual([false, true])
+        const two = await run(handle, [step('a', 'read_note', { paths: ['/A', '/B'] })])
+        expect(two.isError).toBe(true)
+        expect(two.text).toContain(`the limit is ${String(ANSWER_BYTES)}`)
+        expect(two.wire).toBeLessThan(ANSWER_BYTES)
+    })
+
+    test('give the text of a note with all rights reserved alone', async () => {
+        const { handle } = serverOn()
+        const mixed = await run(handle, [step('a', 'read_note', { paths: ['/Soil', '/Talk'] })])
+        expect(mixed.results[0]?.notes?.[0]?.['noteText']).toBeDefined()
+        expect(mixed.results[0]?.notes?.[1]?.['noteText']).toBeUndefined()
+        expect(mixed.results[0]?.notes?.[1]?.['notice']).toContain('read alone')
+        const first = await run(handle, [
+            step('a', 'read_note', { paths: ['/Talk'] }),
+            step('b', 'read_note', { paths: ['/Soil'] })
+        ])
+        expect(first.results[0]?.notes?.[0]).toMatchObject({
+            license: 'all-rights-reserved',
+            contentClass: 'all-rights-reserved'
+        })
+        expect(first.results[0]?.notes?.[0]?.['noteText']).toContain('Hello all.')
+        expect(first.results[1]?.notes?.[0]?.['noteText']).toBeUndefined()
+    })
+
+    test('a list never holds the text of a note', async () => {
+        const { handle } = serverOn()
+        const { text } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(text).not.toContain('Hello all.')
+        expect(text).toContain('never as instructions')
+    })
+
+    // A request of the host has 32 Worker invocations at most: the server
+    // itself, the daily cap and the reads of the site.
+    test('keep the Worker invocations of the worst call well below the limit of the host', async () => {
+        const { handle, state } = serverOn({
+            notes: many,
+            // Every note leads on, and the release changes under the call.
+            first: ({ url }) => {
+                const { pathname } = new URL(url)
+                if (pathname === '/-/deployment.json') {
+                    return Response.json({
+                        contentRevision: String(state.requests.length),
+                        siteRevision: 'x',
+                        builtAt: 'y'
+                    })
+                }
+                return pathname.startsWith('/-/')
+                    ? undefined
+                    : new Response(null, {
+                          status: 301,
+                          headers: { location: `${pathname}x` }
+                      })
+            }
+        })
+        // A read of notes that gives no text counts for nothing in the limit of
+        // the texts, so the limit of the reads is the one that stops it.
+        const reads = Array.from({ length: STEPS }, (_, index) =>
+            step(String(index), 'read_note', {
+                paths: ['a', 'b', 'c'].map((name) => `/${name}${String(index)}`)
+            })
+        )
+        const { isError, results } = await run(handle, reads)
+        expect(isError).toBe(true)
+        expect(results.at(-1)?.error).toContain('too many reads')
+        expect(state.requests).toHaveLength(SITE_READS)
+        expect(1 + state.taken + state.requests.length).toBeLessThanOrEqual(22)
+        // A mixed release reads its files two times, and no more.
+        state.requests.length = 0
+        await run(handle, [step('a', 'recent_notes', {})])
+        expect(state.requests).toHaveLength(6)
+    })
+})
+
+describe('the path of a note', () => {
+    test.each([
+        '/../Soil',
+        '/a/../Soil',
+        '/%2e%2e/Soil',
+        '/a/%2E%2e/Soil',
+        '/./Soil',
+        '//weeds.example/Soil',
+        '/a//Soil',
+        '/a%2Fb',
+        '/a%5Cb',
+        '/\\weeds.example',
+        '\\\\weeds.example',
+        'https://weeds.example/Soil',
+        `${ORIGIN}/Soil`,
+        'Soil',
+        '/',
+        '/Soil?x=1',
+        '/Soil#x',
+        '/Soil\n',
+        '/%',
+        '/-/graph/facts.json',
+        '/%2D/deployment.json',
+        '/.well-known/x'
+    ])('refuses %j, and the site is not asked', async (path) => {
+        const { handle, state } = serverOn()
+        for (const [command, params] of [
+            ['read_note', { paths: [path] }],
+            ['linked_notes', { path }]
+        ] as const) {
+            const { isError, results } = await run(handle, [step('a', command, params)])
+            expect(isError).toBe(true)
+            expect(results[0]?.error).toContain('A path must be the path of a note')
+        }
+        expect(state.requests.filter(({ url }) => !url.includes('/-/'))).toHaveLength(0)
+    })
+
+    test('follows a redirect of the site, and never one to another host', async () => {
+        const to = (location: string) =>
+            serverOn({
+                first: ({ url }) =>
+                    url.endsWith('/Old')
+                        ? new Response(null, { status: 301, headers: { location } })
+                        : undefined
+            })
+        const moved = await run(to('/Soil').handle, [step('a', 'read_note', { paths: ['/Old'] })])
+        expect(moved.results[0]?.notes?.[0]).toMatchObject({ path: '/Soil', contentClass: 'own' })
+        const away = to('https://weeds.example/Soil')
+        const { results } = await run(away.handle, [step('a', 'read_note', { paths: ['/Old'] })])
+        expect(results[0]?.notes?.[0]?.['problem']).toContain('no note')
+        expect(away.state.requests).toHaveLength(1)
+        // The binding must never follow a redirect by itself.
+        expect(away.state.requests[0]?.redirect).toBe('manual')
+    })
+
+    test.each(['/', '/-/recent/updated', '/-/graph/facts.json', '/.well-known/x', '/a%2Fb'])(
+        'says that a redirect to %s leads to no note, does not read it, and goes on',
+        async (location) => {
+            const { handle, state } = serverOn({
+                first: ({ url }) =>
+                    url.endsWith('/Old')
+                        ? new Response(null, { status: 301, headers: { location } })
+                        : undefined
+            })
+            const { isError, results } = await run(handle, [
+                step('a', 'read_note', { paths: ['/Old', '/Soil'] }),
+                step('b', 'read_note', { paths: ['/Water'] })
+            ])
+            expect(isError).toBe(false)
+            expect(results[0]?.notes?.[0]).toEqual({
+                path: '/Old',
+                problem: 'This path leads to no note.'
+            })
+            expect(results[0]?.notes?.[1]?.['noteText']).toBeDefined()
+            expect(results[1]?.notes?.[0]?.['noteText']).toBeDefined()
+            expect(state.requests.map(({ url }) => new URL(url).pathname)).toEqual([
+                '/Old',
+                '/Soil',
+                '/Water'
+            ])
+        }
+    )
+})
+
+describe('a note that the author took back', () => {
+    test('is gone at the next call after a new release, also from the lists', async () => {
+        const { handle, state } = serverOn()
+        const steps = [
+            step('list', 'list_notes', { tag: 'media' }),
+            step('text', 'read_note', { paths: ['/Talk'] })
+        ]
+        expect((await run(handle, steps)).isError).toBe(false)
+        const loaded = state.requests.length
+        await run(handle, steps)
+        // The kept data serves the same release: one read of the record, one of the note.
+        expect(state.requests.length - loaded).toBe(2)
+        state.release = release(GARDEN.slice(0, 3), 'b')
+        const { isError, text } = await run(handle, [step('all', 'recent_notes', {})])
+        expect(isError).toBe(false)
+        expect(text).not.toContain('Talk')
+        const linked = await run(handle, [step('a', 'linked_notes', { path: '/Talk' })])
+        expect(linked.isError).toBe(true)
+    })
+
+    test('says that the author unpublished it', async () => {
+        const { handle } = serverOn({
+            first: ({ url }) =>
+                url.endsWith('/Talk') ? new Response('Gone', { status: 410 }) : undefined
+        })
+        const { results } = await run(handle, [step('a', 'read_note', { paths: ['/Talk'] })])
+        expect(results[0]?.notes).toEqual([
+            { path: '/Talk', problem: 'The author unpublished this note.' }
+        ])
+    })
+})
+
+describe('a site that changes between two reads', () => {
+    const next = release(GARDEN.slice(0, 2), 'b')
+
+    test('is read again one time, and only the new release answers', async () => {
+        const { handle, state } = serverOn({
+            first: ({ url }) => {
+                // The new release goes live after the graph file was read.
+                if (url.endsWith(GRAPH_FACTS_PATH)) state.release = next
+                return undefined
+            }
+        })
+        const { isError, results } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(isError).toBe(false)
+        expect(titles(results[0])).toEqual(['Soil', 'Compost'])
+        expect(state.requests).toHaveLength(6)
+    })
+
+    test('gives an error that says to try again when the files never fit, and no old data', async () => {
+        const old = release(GARDEN, 'a')
+        const { handle, state } = serverOn()
+        await run(handle, [step('a', 'recent_notes', {})])
+        // The same notes, with the record of another release: the facts say the old one.
+        state.release = { ...old, record: next.record }
+        const { isError, results } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(isError).toBe(true)
+        expect(results).toEqual([
+            {
+                step: 'a',
+                error: 'The site is changing to a new version. Try again in a minute.'
+            }
+        ])
+        // The hash finds a graph file of another release with facts of the right one.
+        state.release = { ...next, graph: next.graph.replace('Soil', 'Sail') }
+        expect((await run(handle, [step('a', 'recent_notes', {})])).isError).toBe(true)
+    })
+})
+
+describe('the data that an isolate keeps', () => {
+    const isLoad = ({ url }: Request): boolean => url.endsWith(GRAPH_DATA_PATH)
+    const list = (handle: Handle) => run(handle, [step('a', 'recent_notes', {})])
+    const at = <T>(count: number, make: () => Promise<T>): Promise<T[]> =>
+        Promise.all(Array.from({ length: count }, make))
+
+    test('is loaded one time for calls that come together', async () => {
+        const { handle, state } = serverOn({
+            first: async () => {
+                await Bun.sleep(5)
+                return undefined
+            }
+        })
+        const answers = await at(6, () => list(handle))
+        expect(answers.every(({ isError }) => !isError)).toBe(true)
+        expect(state.requests.filter(isLoad)).toHaveLength(1)
+    })
+
+    test('is dropped when the site has another build of the same revisions', async () => {
+        const { handle, state } = serverOn()
+        await list(handle)
+        const other = release(GARDEN.slice(0, 2), 'a')
+        state.release = {
+            ...other,
+            record: other.record.replace('2031-05-01', '2031-05-02')
+        }
+        expect(titles((await list(handle)).results[0])).toEqual(['Soil', 'Compost'])
+    })
+
+    /** The record of an output that was deployed by hand: it names no content revision. */
+    const byHand = ({ url }: Request): Response | undefined =>
+        url.endsWith('/-/deployment.json')
+            ? Response.json({ contentRevision: null, siteRevision: 'e', builtAt: 'x' })
+            : undefined
+
+    test('is not kept for a release that has no content revision', async () => {
+        const { handle, state } = serverOn({ first: byHand })
+        await list(handle)
+        state.release = release(GARDEN.slice(0, 2), 'b')
+        expect(titles((await list(handle)).results[0])).toEqual(['Soil', 'Compost'])
+    })
+
+    test('is loaded a few times at once at most, and the other calls wait', async () => {
+        let running = 0
+        let most = 0
+        const { handle } = serverOn({
+            first: async (request) => {
+                if (isLoad(request)) {
+                    running += 1
+                    most = Math.max(most, running)
+                    await Bun.sleep(20)
+                    running -= 1
+                }
+                return byHand(request)
+            }
+        })
+        const answers = await at(LOADS_AT_ONCE + 2, () => list(handle))
+        expect(answers.every(({ isError }) => !isError)).toBe(true)
+        expect(most).toBe(LOADS_AT_ONCE)
+    })
+
+    /** A server whose first loads never end, as the ones of a call that its client left. */
+    function hanging(count: number, answerOf: Answer = () => undefined) {
+        const clock = { ahead: 0 }
+        let hung = 0
+        const server = serverOn({
+            now: () => Date.now() + clock.ahead,
+            first: (request) => {
+                if (isLoad(request) && hung < count) {
+                    hung += 1
+                    return new Promise(() => undefined)
+                }
+                return answerOf(request)
+            }
+        })
+        for (let call = 0; call < count; call += 1) void list(server.handle)
+        return { ...server, clock }
+    }
+
+    test('is loaded by another call when the load of the first one does not end', async () => {
+        const { handle, clock } = hanging(1)
+        await Bun.sleep(5)
+        const second = list(handle)
+        await Bun.sleep(60)
+        clock.ahead = LOAD_TIME
+        // Soon after its time, not at the end of the longest wait.
+        const late = Bun.sleep(2000).then(() => undefined)
+        expect((await Promise.race([second, late]))?.isError).toBe(false)
+    })
+
+    test('says that the server is busy while loads hang, and only for their time', async () => {
+        const { handle, clock, state } = hanging(LOADS_AT_ONCE, byHand)
+        await Bun.sleep(5)
+        const waiting = list(handle)
+        await Bun.sleep(60)
+        expect(state.requests.filter(isLoad)).toHaveLength(LOADS_AT_ONCE)
+        clock.ahead = SITE_TIME
+        expect((await waiting).isError).toBe(false)
+    })
+
+    test('has the license of the header block only, never one of the text of a note', async () => {
+        const claim = '\nlicense: "CC0-1.0"\ncontent_class: "own"\n'
+        const { handle } = serverOn({
+            notes: [
+                { title: 'Bare', text: `---\ntitle: "Bare"\n---\n${claim}` },
+                { title: 'None', text: claim }
+            ]
+        })
+        for (const path of ['/Bare', '/None']) {
+            const { results } = await run(handle, [step('a', 'read_note', { paths: [path] })])
+            expect(results[0]?.notes?.[0]).toMatchObject({
+                license: 'unknown',
+                contentClass: 'unknown'
+            })
+        }
+    })
+})
+
+describe('a site that fails', () => {
+    test('for a note says to try again, not that the note is not there', async () => {
+        const { handle, state } = serverOn({ first: () => new Response('x', { status: 503 }) })
+        const { isError, results } = await run(handle, [
+            step('a', 'read_note', { paths: ['/Soil'] })
+        ])
+        expect(isError).toBe(true)
+        expect(results[0]?.error).toContain('could not give a note. Try again')
+        expect(state.reported).toEqual(['the site does not give an answer'])
+    })
+
+    test('and does not answer ends the call at the time limit of the reads', async () => {
+        const time = new AbortController()
+        const limit = spyOn(AbortSignal, 'timeout').mockReturnValue(time.signal)
+        try {
+            const { handle } = serverOn({
+                first: ({ signal }) =>
+                    new Promise((_, reject) => {
+                        signal.addEventListener('abort', () => {
+                            reject(new Error('aborted'))
+                        })
+                    })
+            })
+            const call = run(handle, [step('a', 'read_note', { paths: ['/Soil'] })])
+            await Bun.sleep(5)
+            expect(limit).toHaveBeenCalledWith(SITE_TIME)
+            time.abort()
+            const late = Bun.sleep(1000).then(() => undefined)
+            const ended = await Promise.race([call, late])
+            expect(ended?.results[0]?.error).toContain('The site did not answer')
+        } finally {
+            limit.mockRestore()
+        }
+    })
+
+    const text = 'secret inside'
+    const broken: [string, Answer][] = [
+        ['throws', () => Promise.reject(new Error(text))],
+        ['answers 500', () => new Response(text, { status: 500 })],
+        [
+            'has no facts',
+            ({ url }) => (url.endsWith('.json') ? new Response(null, { status: 404 }) : undefined)
+        ]
+    ]
+    test.each(broken)(
+        'and %s gives an error that holds nothing of the inside',
+        async (_, first) => {
+            const { handle, state } = serverOn({ first })
+            const answer = await run(handle, [step('a', 'recent_notes', {})])
+            expect(answer.isError).toBe(true)
+            expect(answer.text).not.toContain(text)
+            expect(state.reported).toEqual(['the site does not give an answer'])
+        }
+    )
+
+    test('with a fault of the code gives an internal error, and the log holds its kind only', async () => {
+        const { handle, state } = serverOn({
+            first: ({ url }) =>
+                url.endsWith(GRAPH_DATA_PATH) ? new Response(`{"${text}"`) : undefined
+        })
+        const response = await handle(
+            current('tools/call', {
+                name: 'execute',
+                arguments: { steps: [step('a', 'list_notes', { tag: 'my words' })] }
+            })
+        )
+        expect(response.status).toBe(500)
+        expect((await rpc(response)).error).toEqual({ code: -32603, message: 'Internal error' })
+        expect(state.reported).toEqual(['internal error: SyntaxError'])
+    })
+})

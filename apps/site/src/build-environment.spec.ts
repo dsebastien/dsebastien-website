@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import {
     buildConcurrency,
     DEFAULT_BUILD_CONCURRENCY,
+    releaseOfBuild,
+    releaseVariable,
     testCacheFolder
 } from './build-environment.ts'
 
@@ -45,5 +47,25 @@ describe('the concurrency of a build', () => {
         expect(() => buildConcurrency({ SITE_BUILD_CONCURRENCY: '99999999999999999999' })).toThrow(
             'SITE_BUILD_CONCURRENCY must be a whole number of 1 or more'
         )
+    })
+})
+
+// The release that a deployment gives to its build (issue 23).
+describe('the release of a build', () => {
+    const release = { content: 'a'.repeat(40), site: 'b'.repeat(40) }
+
+    test('is the one that the deployment names', () => {
+        expect(releaseOfBuild(releaseVariable(release))).toEqual(release)
+    })
+
+    test('is none for a build that no deployment started', () => {
+        expect(releaseOfBuild({})).toBeUndefined()
+        expect(releaseOfBuild({ SITE_RELEASE: '' })).toBeUndefined()
+    })
+
+    test('stops the build when it is no pair of revisions', () => {
+        for (const value of ['main', `${release.content}:`, `${release.content}:HEAD`]) {
+            expect(() => releaseOfBuild({ SITE_RELEASE: value }), value).toThrow('SITE_RELEASE')
+        }
     })
 })

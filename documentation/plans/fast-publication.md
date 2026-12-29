@@ -168,7 +168,7 @@ In every option the device still holds the token of the deployment. Only a later
 
 ## 7. Cost on Cloudflare
 
-Facts: the Worker already runs first for every path but the folders of the bundles, the search, the graph, the folder tree and the link previews (`run_worker_first` of `workerConfiguration()`). So every page request is already a billed Worker request today. Requests to static assets are free. This note assumes the Workers Paid plan.
+Facts: the Worker already runs first for every path but the folders of the bundles, the search, the folder tree and the link previews (`run_worker_first` of `workerConfiguration()`; the graph is a path of the Worker too since issue 228, for the Brotli copy of its data). So every page request is already a billed Worker request today. Requests to static assets are free. This note assumes the Workers Paid plan.
 
 Prices (Workers Paid, current pricing pages): $5 a month; 10 million requests included, then $0.30 per million; 30 million CPU ms included, then $0.02 per million CPU ms. R2 Standard: $0.0185 per GB-month, Class A (writes) $4.50 per million, Class B (reads) $0.36 per million, 10 GB-month, 1 million Class A and 10 million Class B free each month, no egress fee. KV: reads $0.50 per million after 10 million, writes $5.00 per million after 1 million. D1: 25 billion rows read and 50 million rows written included, then $0.001 per million rows read and $1.00 per million rows written; 5 GB included, then $0.75 per GB-month.
 

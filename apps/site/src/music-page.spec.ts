@@ -283,7 +283,7 @@ describe('the music notation of a note page', () => {
                 (code) => (code.parentElement as HTMLElement).dataset['mpRendered'] ?? 'waiting'
             )
         )
-        const tabFiles = traffic.files.filter((path) => /\/tabs\.|Bravura/u.test(path))
+        const tabFiles = traffic.files.filter((path) => /\/tabs\.|MusicNotationGlyphs/u.test(path))
         await waitForBlocks(page)
         await context.close()
         expect(states[0]).toBe('done')
@@ -504,7 +504,8 @@ describe('the music notation of a note page', () => {
             const tab = document.querySelector('.mn-tab') as HTMLElement
             window.scrollTo({ top: tab.getBoundingClientRect().top + window.scrollY })
             return [...document.querySelectorAll('.mn-block .mn-play')].map((bar) => {
-                const style = getComputedStyle(bar)
+                // The bar of a tab sits in an area, which holds its place.
+                const style = getComputedStyle(bar.closest('.mn-tab-bar-area') ?? bar)
                 return { position: style.position, bottom: style.bottom }
             })
         })
@@ -529,6 +530,104 @@ describe('the music notation of a note page', () => {
             expect(tabBar.barTop).toBeGreaterThan(tabBar.screen)
         }
     }, 60_000)
+
+    for (const width of [320, 390, 1280]) {
+        test(`a long tab has its position bar in the flow at ${String(width)} px`, async () => {
+            const traffic = noTraffic()
+            const context = await contextOf(traffic, width < 1280 ? { mobile: width } : {})
+            // The tab of the note has 2 bars; the position bar shows from 8 bars. The block
+            // takes a longer source before it draws, as it draws near the screen only.
+            await context.addInitScript(() => {
+                document.addEventListener('DOMContentLoaded', () => {
+                    const code = document.querySelector('pre > code.language-tab')
+                    if (code === null) return
+                    const bar = ':8 2.5 4.5 2.4 4.4 2.3 4.3 2.4 r'
+                    const part = (name: string): string =>
+                        `\\section "${name}" ${Array.from({ length: 4 }, () => bar).join(' | ')}`
+                    code.textContent = [
+                        '\\title "Bean rows"',
+                        '\\tempo 90',
+                        '.',
+                        ['Verse', 'Chorus', 'Bridge'].map(part).join(' | ')
+                    ].join('\n')
+                })
+            })
+            const page = await open(context, MUSIC_NOTE, traffic)
+            await waitForBlocks(page)
+            const place = await page.evaluate(() => {
+                const tab = document.querySelector('.mn-tab') as HTMLElement
+                window.scrollTo({ top: tab.getBoundingClientRect().top + window.scrollY })
+                const area = tab.querySelector('.mn-tab-bar-area') as HTMLElement
+                const position = tab.querySelector('.mn-tab-position')
+                const surface = tab.querySelector('.mn-tab-surface') as HTMLElement
+                return {
+                    position: position !== null && area.contains(position),
+                    // The area never covers a line of the tab.
+                    below:
+                        area.getBoundingClientRect().top >=
+                        surface.getBoundingClientRect().bottom - 1
+                }
+            })
+            const findings = width < 1280 ? await page.evaluate(MOBILE_RULES, width) : []
+            await context.close()
+            expect(place).toEqual({ position: true, below: true })
+            expect(findings).toEqual([])
+            expect(traffic.errors).toEqual([])
+            expect(traffic.violations).toEqual([])
+            expect(traffic.consoleErrors).toEqual([])
+        }, 60_000)
+    }
+
+    for (const width of [390, 1280]) {
+        test(`the settings of a tab open over the page, in full, at ${String(width)} px`, async () => {
+            const traffic = noTraffic()
+            const context = await contextOf(traffic, width < 1280 ? { mobile: width } : {})
+            const page = await open(context, MUSIC_NOTE, traffic)
+            await waitForBlocks(page)
+            // The bars of the tab and of the score, each high on the screen, so that its panel
+            // opens downward: over the score, and past the end of the note.
+            const seen: unknown[] = []
+            for (const at of [0, 1]) {
+                const bar = page.locator('.mn-tab .mn-tab-bar').nth(at)
+                await bar.evaluate((element) => {
+                    const top = element.getBoundingClientRect().top + window.scrollY - 110
+                    window.scrollTo({ top, behavior: 'instant' })
+                })
+                await bar.locator('.mn-settings-button').click()
+                await page.waitForTimeout(250)
+                seen.push(
+                    await bar.locator('.mn-settings-panel').evaluate((panel, bars) => {
+                        const box = panel.getBoundingClientRect()
+                        // The bar of the newsletter can cover the end of a phone screen.
+                        const last = Math.min(box.bottom - 8, window.innerHeight - bars)
+                        const covered: string[] = []
+                        for (let y = box.top + 8; y < last; y += 16) {
+                            const top = document.elementFromPoint(box.left + box.width / 2, y)
+                            if (!panel.contains(top)) covered.push(String(top?.className))
+                        }
+                        const text = panel.closest('.note-text') as HTMLElement
+                        const end = text.getBoundingClientRect().bottom
+                        return { covered, cut: Math.max(0, Math.round(box.bottom - end)) }
+                    }, 160)
+                )
+                await page.keyboard.press('Escape')
+            }
+            await page.waitForTimeout(250)
+            const room = await page
+                .locator('.note-text')
+                .first()
+                .evaluate((text) => (text as HTMLElement).style.paddingBottom)
+            await context.close()
+            expect(seen).toEqual([
+                { covered: [], cut: 0 },
+                { covered: [], cut: 0 }
+            ])
+            // The room goes with the panel.
+            expect(room).toBe('')
+            expect(traffic.errors).toEqual([])
+            expect(traffic.violations).toEqual([])
+        }, 60_000)
+    }
 
     for (const refused of [false, true]) {
         const how = refused ? 'the window' : 'the screen'

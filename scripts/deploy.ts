@@ -18,6 +18,7 @@ import {
     workerConfiguration,
     type DeployTarget
 } from '../apps/site/worker/deployment.ts'
+import { releaseVariable } from '../apps/site/src/build-environment.ts'
 import {
     checkContentCopy,
     contentStoreHas,
@@ -728,7 +729,7 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
                       }
                   }),
             headers: headersFile(target),
-            build: async () => {
+            build: async (release) => {
                 if (store === undefined) {
                     // A built output keeps the analytics of its build: they
                     // must be the ones of the target (AN-01).
@@ -775,6 +776,9 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
                         [LINK_PREVIEWS_USED]: previews === undefined ? '' : previewsUsed,
                         // The analytics of the target, or none (AN-01).
                         ...analyticsVariable(target),
+                        // The revisions of the deployment record (issue 23): the facts of the
+                        // graph name them, so the MCP server knows which release it read.
+                        ...(release === undefined ? {} : releaseVariable(release)),
                         // A heap limit of Node that a full content store needs (issue 209).
                         ...buildHeapVariable(process.env)
                     }

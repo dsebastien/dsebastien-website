@@ -32,6 +32,8 @@ export interface SearchView {
      * shorter `announcement` when only a part of the line changed.
      */
     say(message: string, announcement?: string): void
+    /** The answer to the query is complete: the number of titles and notes that it found. */
+    answered?(count: number): void
     /** Writes the query into the address of the page. */
     setQuery(query: string): void
 }
@@ -72,7 +74,7 @@ const LONGEST_QUERY = 100
 const MOST_WORDS = 8
 
 /** The query that the session searches for: its first 8 words, cut to 100 characters. */
-function limited(query: string): string {
+export function limited(query: string): string {
     const words = query.trim().split(/\s+/u).slice(0, MOST_WORDS).join(' ')
     return Array.from(words).slice(0, LONGEST_QUERY).join('')
 }
@@ -192,9 +194,11 @@ export function createSession(
         const total = textCount()
         if (titleCount === 0 && total === 0) {
             // With no answer of the titles, nothing says that no note matches.
+            if (titlesAre !== 'failed') view.answered?.(0)
             say(titlesAre === 'failed' ? FAILED : 'No note matches.')
             return
         }
+        view.answered?.(titleCount + total)
         const parts = []
         if (titleCount > 0) parts.push(counted(titleCount, 'title', 'titles'))
         // With no full text, the line counts no note: none was asked for, or the

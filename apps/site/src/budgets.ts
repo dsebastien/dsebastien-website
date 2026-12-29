@@ -365,14 +365,17 @@ export const LIST_PARENT_BUDGET = {
  * after the page shows and only on a page with a music block (REN-07): the
  * diagram part of the library (its code and its style sheet), with Brotli;
  * the tab part on top of it (alphaTab and the tab code of the library), with
- * Brotli; and the music font of alphaTab, a WOFF2 file that only a tab or a
- * score loads (R105: the budget of 2026-11-20 counted the scripts only). The
- * sounds come at the first Play, apart from these.
+ * Brotli; and the music font, a WOFF2 file that only a tab or a score loads
+ * (R105: the budget of 2026-11-20 counted the scripts only). The font is the
+ * subset of the library since R208, 37,772 bytes in place of 313,348: the tab
+ * part and the font together are 361 KB, and were 607 KB. The sounds come at
+ * the first Play, apart from these.
  */
 export const MUSIC_BUDGET = {
     diagramsBrotli: 160_000,
-    tabsBrotli: 300_000,
-    musicFontBytes: 320_000
+    /** About 323,100 bytes measured with version 0.31.1 of the library (R208). */
+    tabsBrotli: 340_000,
+    musicFontBytes: 40_000
 } as const
 
 /**

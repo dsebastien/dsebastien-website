@@ -82,16 +82,23 @@ export function filterFoldersOf(data: GraphData): FilterFolder[] {
     return out
 }
 
+/** The notes in the order of the nodes of a graph data file. */
+export function inGraphOrder<T extends Pick<GraphNote, 'path' | 'vaultPath'>>(
+    notes: readonly T[]
+): T[] {
+    return [...notes].sort(
+        (one, two) =>
+            compareCodePoints(one.path, two.path) || compareCodePoints(one.vaultPath, two.vaultPath)
+    )
+}
+
 /** The graph data of these published notes and links. */
 export function graphDataOf(
     notes: readonly GraphNote[],
     links: readonly GraphLink[],
     options: { seed?: number } = {}
 ): GraphData {
-    const ordered = [...notes].sort(
-        (one, two) =>
-            compareCodePoints(one.path, two.path) || compareCodePoints(one.vaultPath, two.vaultPath)
-    )
+    const ordered = inGraphOrder(notes)
     const indexOf = new Map(ordered.map((note, index) => [note.vaultPath, index]))
     const types = [
         ...new Map(

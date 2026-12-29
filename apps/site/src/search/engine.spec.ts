@@ -7,6 +7,7 @@ import {
     type FullTextEngine,
     type SearchSources
 } from './engine.ts'
+import { pagefindEngine } from './full-text.ts'
 import { titleIndexOf, type TitleEntry } from './titles.ts'
 
 // The search behind its interface (SRCH-02, SRCH-04): the page asks it for
@@ -263,5 +264,80 @@ describe('the excerpt of a full-text result', () => {
             { text: '<i>x', marked: true },
             { text: ' & <b>c</b>', marked: false }
         ])
+    })
+
+    /** The excerpt of a note with this text, for a query that finds these words of it. */
+    async function excerptOf(title: string, text: string, found: string[]): Promise<string> {
+        const words = text.split(/\s+/u)
+        const data = {
+            url: '/note',
+            meta: { title },
+            excerpt: 'the excerpt of the library',
+            raw_content: text,
+            locations: words.flatMap((word, place) =>
+                found.includes(word.toLowerCase().replace(/[.,]$/u, '')) ? [place] : []
+            )
+        }
+        const library = `data:text/javascript,${encodeURIComponent(
+            `export const options = async () => {}
+            export const search = async () => ({ results: [{ data: async () => (${JSON.stringify(data)}) }] })
+            //`
+        )}`
+        const results = await (await pagefindEngine(library)()).search('any')
+        const [hit] = await results.hits(0, 1)
+        if (hit === undefined) throw new Error('no hit')
+        return hit.excerpt.map((part) => (part.marked ? `[${part.text}]` : part.text)).join('')
+    }
+
+    test('does not say the title again, in any case, and keeps its marks (issue 277)', async () => {
+        const text =
+            'Better compost tea. BETTER COMPOST TEA. better compost tea. Steep the compost for two days.'
+        expect(await excerptOf('Better compost tea', text, ['compost'])).toBe(
+            'Steep the [compost] for two days.'
+        )
+        // A value of a property stands between the title and the heading that repeats it.
+        expect(
+            await excerptOf('Compost tea', 'Compost tea. Published. COMPOST TEA. Steep it.', [
+                'tea'
+            ])
+        ).toBe('Published. Steep it.')
+        // The title has its own mark at its end, or characters that the library escapes.
+        expect(await excerptOf('Why compost?', 'Why compost? WHY COMPOST? It feeds.', [])).toBe(
+            'It feeds.'
+        )
+        expect(await excerptOf('A <b> bed', 'A &lt;b&gt; bed. A &lt;B&gt; BED. Dig.', [])).toBe(
+            'Dig.'
+        )
+    })
+
+    test('leaves out a title that ends with an emoji, and keeps a title of one word in a list', async () => {
+        expect(await excerptOf('Party 🎉', 'Party 🎉 PARTY 🎉 Dig the bed.', [])).toBe(
+            'Dig the bed.'
+        )
+        expect(await excerptOf('Mint', 'Mint. MINT. Basil. Mint. Sage.', ['mint'])).toBe(
+            'Basil. [Mint.] Sage.'
+        )
+    })
+
+    test('keeps the title in a sentence (issue 277)', async () => {
+        const text = 'Steep it. Compost tea feeds the roots, and we like compost tea.'
+        expect(await excerptOf('Compost tea', text, ['tea'])).toBe(
+            'Steep it. Compost [tea] feeds the roots, and we like compost [tea.]'
+        )
+    })
+
+    test('is empty for a note that says its title only', async () => {
+        expect(await excerptOf('Compost', 'Compost. COMPOST.', ['compost'])).toBe('')
+    })
+
+    test('shows the place with the most words found', async () => {
+        const filler = Array.from({ length: 60 }, (_, at) => `word${String(at)}`).join(' ')
+        const shown = await excerptOf(
+            'Garden',
+            `Garden. One compost here. ${filler} Hot compost tea wins. ${filler}`,
+            ['compost', 'tea']
+        )
+        expect(shown).toContain('Hot [compost] [tea] wins.')
+        expect(shown.split(' ')).toHaveLength(30)
     })
 })

@@ -438,6 +438,27 @@ describe('a deployment', () => {
         expect(record).toMatchObject({ builtAt: '2031-04-01T08:04:30Z' })
     })
 
+    test('gives the build the revisions of its deployment record', async () => {
+        const site = fixture({ stored: [OLD.key], folder: [PHOTO, PLAN] })
+        const { build } = site.run
+        const given: unknown[] = []
+        const deploy = (contentRevision: string | null): Promise<DeployResult> =>
+            deployRelease({
+                ...site.run,
+                contentRevision,
+                build: (release) => {
+                    given.push(release)
+                    return build(release)
+                }
+            })
+        await deploy(site.run.contentRevision)
+        const record = JSON.parse(
+            await readFile(join(site.dist(), '-', 'deployment.json'), 'utf8')
+        ) as { contentRevision: string; siteRevision: string }
+        expect(record.contentRevision).not.toBe(record.siteRevision)
+        expect(given).toEqual([{ content: record.contentRevision, site: record.siteRevision }])
+    })
+
     test('stops before the build when a used file is in neither place, and names its key', async () => {
         const site = fixture({ stored: [OLD.key], folder: [PHOTO] })
         const result = await deployRelease(site.run)

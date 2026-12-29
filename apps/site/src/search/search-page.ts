@@ -79,7 +79,13 @@ function textRow(document: Document, hit: FullTextHit): HTMLLIElement {
             line.append(document.createTextNode(piece.text))
         }
     }
-    return resultRow(document, hit.path, hit.title, hit.type, line)
+    return resultRow(
+        document,
+        hit.path,
+        hit.title,
+        hit.type,
+        hit.excerpt.length > 0 ? line : undefined
+    )
 }
 
 /** Starts the search of the search page. */

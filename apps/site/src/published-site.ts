@@ -1,4 +1,5 @@
 import { SEARCH_PATH, type ResolverMap } from '@dsebastien-website/resolver'
+import { createHash } from 'node:crypto'
 import { appendFile } from 'node:fs/promises'
 import { getCollection } from 'astro:content'
 import { storeCatalog } from './ads/build-catalog.ts'
@@ -17,7 +18,7 @@ import {
     type RemovedCanvas,
     type RemovedNote
 } from './content-store.ts'
-import { isCloudBuild } from './build-environment.ts'
+import { isCloudBuild, releaseOfBuild } from './build-environment.ts'
 import { contentClassOf, type ContentClass } from './content-class.ts'
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
 import {
@@ -88,7 +89,8 @@ import { folderNoteCanvasesOf, resolverMapFor } from './site-files.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
 import { folderFilesOf, folderTreeOf, type FolderFiles } from './folders/folder-tree.ts'
 import { graphDataOf, graphDataText } from './graph/graph-data.ts'
-import type { GraphData } from './graph/graph-format.ts'
+import { graphFactsOf } from './graph/graph-facts.ts'
+import { graphHashOf, type GraphData } from './graph/graph-format.ts'
 import { graphLinksOf, type NeighborWay } from './graph/neighbors.ts'
 import { typeFamilyOf, type TypeFamily } from './type-labels.ts'
 
@@ -223,6 +225,8 @@ export interface PublishedSite {
     neighborsOf(vaultPath: string): readonly GraphNeighbor[]
     /** The data of the global graph (GRAPH-01, issue 52), made at its first question. */
     graph(): { readonly data: GraphData; readonly text: string }
+    /** The text of the facts of the graph (issue 23), for the MCP server of the site. */
+    graphFacts(): string
     /** The data of the folder tree (NAV-15, issue 205), made at its first question. */
     folderTree(): FolderFiles
 }
@@ -632,6 +636,31 @@ async function read(): Promise<PublishedSite> {
         graph = { data, text: graphDataText(data) }
         return graph
     }
+    // The tags come from the tag pages and the days from the indexes for
+    // agents: the facts hold nothing that a page does not show (issue 23).
+    const graphFacts = (): string => {
+        const { data, text } = graphOf()
+        const tagsOf = new Map<string, string[]>(notes.map((note) => [note.vaultPath, []]))
+        for (const list of lists.tagLists) {
+            for (const { vaultPath } of list.pages.flatMap((page) => page.notes)) {
+                tagsOf.get(vaultPath)?.push(list.key)
+            }
+        }
+        return JSON.stringify(
+            graphFactsOf({
+                data,
+                hash: graphHashOf(createHash('sha256').update(text).digest('hex')),
+                release: releaseOfBuild(),
+                notes: notes.map((note) => ({
+                    vaultPath: note.vaultPath,
+                    path: note.path,
+                    tags: tagsOf.get(note.vaultPath) ?? [],
+                    updated: lastmodOf(note)
+                })),
+                links: graphLinks.links
+            })
+        )
+    }
     let folderTree: FolderFiles | undefined
     const folderTreeOfSite = (): FolderFiles => {
         if (folderTree !== undefined) return folderTree
@@ -872,6 +901,7 @@ async function read(): Promise<PublishedSite> {
             return neighborsOf(vaultPath)
         },
         graph: graphOf,
+        graphFacts,
         folderTree: folderTreeOfSite
     }
 }

@@ -1029,3 +1029,338 @@ describe('the commands of the theme', () => {
         expect(clicked).toEqual(['palette closed'])
     })
 })
+
+// The events of the analytics (issue 276): how often readers open the palette,
+// what share of the searches finds nothing, and which group they pick.
+describe('the analytics (AN-07)', () => {
+    let events: [name: string, options: Record<string, unknown>][]
+
+    /** The searches and the choices so far, with their properties. */
+    const sent = (): [string, unknown][] =>
+        events
+            .filter(([name]) => name !== 'palette_opened')
+            .map(([name, options]) => [name, options['props']])
+
+    beforeEach(() => {
+        events = []
+        Object.assign(window, {
+            plausible: (name: string, options: Record<string, unknown>) => {
+                events.push([name, options])
+            }
+        })
+        window.happyDOM.setURL('https://notes.dsebastien.net/-/search?q=secret#part')
+    })
+
+    /** The pause after the last key, then the time before the event of the search. */
+    const wait = async (): Promise<void> => {
+        for (let turn = 0; turn < 3; turn += 1) {
+            timer.run()
+            await settle()
+        }
+    }
+
+    test('an opening sends its trigger, one time', () => {
+        document
+            .querySelector('main')
+            ?.insertAdjacentHTML('beforeend', '<form data-palette-form><input id="home"></form>')
+        const control = document.querySelector<HTMLElement>('[data-palette]')
+        const openings: [HTMLElement | null, string | undefined][] = [
+            [null, '/'],
+            [control, 'k'],
+            [control, undefined],
+            [document.getElementById('home'), undefined]
+        ]
+        for (const [opener, key] of openings) {
+            palette.open(opener, '', key)
+            // An opening of the open palette is none.
+            palette.open(opener, '', key)
+            palette.close()
+        }
+        expect(events.map(([name, options]) => [name, options['props']])).toEqual(
+            ['slash', 'shortcut', 'header', 'home'].map((trigger) => [
+                'palette_opened',
+                { trigger }
+            ])
+        )
+    })
+
+    test('a search sends its length and its count after a pause, not at each key', async () => {
+        palette.open(null, '')
+        await type('co')
+        await type('com')
+        await type('comp ')
+        expect(sent()).toEqual([])
+        await wait()
+        const search = ['palette_search', { query_length: 4, result_count: 2, zero_results: false }]
+        expect(sent()).toEqual([search] as [string, unknown][])
+        // A space more is the same query, and so is the full text of it.
+        await type('comp')
+        await ask()
+        await wait()
+        palette.close()
+        expect(sent()).toHaveLength(1)
+    })
+
+    test('a search with no title counts the notes of the full text, and says when nothing matches', async () => {
+        palette.open(null, '')
+        await type('rain')
+        await wait()
+        expect(asked).toEqual(['rain'])
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 4, result_count: 0, zero_results: true }]
+        ])
+    })
+
+    test('Escape, which empties the field, sends the search before the time is up', async () => {
+        palette.open(null, '')
+        await type('rain')
+        key({ key: 'Enter' })
+        await settle()
+        expect(status()).toBe('No note matches.')
+        key({ key: 'Escape' })
+        key({ key: 'Escape' })
+        expect(dialog().open).toBe(false)
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 4, result_count: 0, zero_results: true }]
+        ])
+    })
+
+    test('a query of more than 8 words and one with two spaces are the query that is searched', async () => {
+        palette.open(null, '')
+        await type('co a b c d e f g')
+        timer.run()
+        await type('co a b  c d e f g h')
+        await wait()
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 16, result_count: 2, zero_results: false }]
+        ])
+    })
+
+    test('a query that finds a command and no note is no search', async () => {
+        palette.open(null, '')
+        await type('random')
+        await wait()
+        palette.close()
+        expect(sent()).toEqual([])
+    })
+
+    test('a search that failed, a short query and the commands alone send no search', async () => {
+        gate = Promise.reject(new Error('offline'))
+        gate.catch(() => undefined)
+        palette.open(null, '')
+        for (const text of ['rain', 'r', '>graph', '']) {
+            await type(text)
+            await wait()
+        }
+        palette.close()
+        expect(sent()).toEqual([])
+    })
+
+    test('a fast choice sends the search first, then the group and the place in it', async () => {
+        palette.open(null, '')
+        await type('com')
+        key({ key: 'ArrowDown' })
+        key({ key: 'Enter' })
+        await settle()
+        expect(done).toEqual(['go /10+Garden/Compost+tea'])
+        expect(sent()).toEqual([
+            ['palette_search', { query_length: 3, result_count: 2, zero_results: false }],
+            ['palette_selected', { group: 'titles', position: 2 }]
+        ])
+    })
+
+    test('a choice of the text, of all results and of a command; the row that searches the text is none', async () => {
+        palette.open(null, '')
+        await type('com')
+        await ask()
+        expect(sent()).toEqual([])
+        option('Rain barrel')?.click()
+        await settle()
+        palette.open(null, '')
+        await type('com')
+        option('All results for “com”')?.click()
+        await settle()
+        palette.open(null, '')
+        option('Go to the search page')?.click()
+        await settle()
+        expect(sent().filter(([name]) => name === 'palette_selected')).toEqual([
+            ['palette_selected', { group: 'text', position: 1 }],
+            ['palette_selected', { group: 'all', position: 1 }],
+            ['palette_selected', { group: 'commands', position: 2 }]
+        ])
+    })
+
+    test('no event holds the query, a title, a path or the address of the page', async () => {
+        palette.open(null, '')
+        await type('compost')
+        await ask()
+        option('Rain barrel')?.click()
+        await settle()
+        expect(events.map(([name]) => name)).toEqual([
+            'palette_opened',
+            'palette_search',
+            'palette_selected'
+        ])
+        for (const [, options] of events) {
+            expect(options['u']).toBe('https://notes.dsebastien.net/')
+            expect(options['interactive']).toBe(false)
+            expect(JSON.stringify(options)).not.toMatch(/compost|rain|garden|secret|search\?/iu)
+        }
+    })
+
+    test('an analytics call that fails, or a page with none, breaks nothing', async () => {
+        for (const plausible of [
+            undefined,
+            () => {
+                throw new Error('blocked')
+            }
+        ]) {
+            Object.assign(window, { plausible })
+            palette.open(null, '', '/')
+            await type('com')
+            key({ key: 'Enter' })
+            await settle()
+        }
+        expect(done).toHaveLength(2)
+    })
+})
+
+// The notes that the reader opened from the palette (issue 279): the last 5,
+// kept in the browser, above the commands when the field is empty.
+describe('the recent notes', () => {
+    /** The answer of the site for each note: true for one that left it. */
+    let gone: Set<string>
+    let checked: string[]
+
+    const own = (): Palette =>
+        createPalette(document, {
+            search,
+            actions,
+            timer,
+            gone: (path) => {
+                checked.push(path)
+                return Promise.resolve(gone.has(path))
+            }
+        })
+
+    beforeEach(() => {
+        gone = new Set()
+        checked = []
+        palette = own()
+    })
+
+    /** The rows of the group of the recent notes. */
+    const recent = (): string[] => {
+        const lines = shown()
+        if (lines[0] !== '# Recent notes') return []
+        return lines.slice(1, lines.indexOf('# Commands'))
+    }
+
+    const openNote = async (query: string, title: string): Promise<void> => {
+        palette.open(null, '')
+        await type(query)
+        if (option(title) === undefined) await ask()
+        option(title)?.click()
+        await settle()
+    }
+
+    test('a note opened from the palette is the first row at the next opening, with no double', async () => {
+        await openNote('co', 'Compost basics')
+        await openNote('com', 'Rain barrel')
+        palette.open(null, '')
+        expect(recent()).toEqual(['Rain barrel', 'Compost basics'])
+        expect(active()).toBe('Rain barrel')
+        expect(checked).toEqual([])
+        palette.close()
+        await openNote('co', 'Compost basics')
+        // Another page reads them from the storage of the browser.
+        document.querySelector('dialog')?.remove()
+        palette = own()
+        palette.open(null, '')
+        expect(recent()).toEqual(['Compost basics', 'Rain barrel'])
+        expect(option('Compost basics')?.querySelector('.badge')?.textContent).toBe(
+            'Permanent note'
+        )
+    })
+
+    test('an alias is kept with the title of its note', async () => {
+        await openNote('co', 'Compost tea')
+        palette.open(null, '')
+        expect(recent()).toEqual(['Liquid fertiliser'])
+    })
+
+    test('holds 5 rows at most, and only for an empty field', async () => {
+        window.localStorage.setItem(
+            'palette-recent',
+            JSON.stringify([1, 2, 3, 4, 5].map((at) => [`/n${String(at)}`, `Note ${String(at)}`]))
+        )
+        await openNote('co', 'Compost basics')
+        palette.open(null, '')
+        expect(recent()).toEqual(['Compost basics', 'Note 1', 'Note 2', 'Note 3', 'Note 4'])
+        await type('>')
+        expect(shown()[0]).toBe('# Commands')
+        await type('co')
+        expect(shown()[0]).toBe('# Titles')
+    })
+
+    test('a row opens its note with the keyboard, as the other rows, in a named group', async () => {
+        await openNote('co', 'Compost basics')
+        done = []
+        palette.open(null, '')
+        key({ key: 'Enter' })
+        await settle()
+        expect(checked).toEqual(['/10+Garden/Compost+basics'])
+        expect(done).toEqual(['go /10+Garden/Compost+basics'])
+        expect(dialog().open).toBe(false)
+    })
+
+    test('a note that left the site leads to no dead page: the row goes, and the line says it', async () => {
+        await openNote('co', 'Compost basics')
+        done = []
+        gone.add('/10+Garden/Compost+basics')
+        palette.open(null, '')
+        key({ key: 'Enter' })
+        await settle()
+        expect(done).toEqual([])
+        expect(dialog().open).toBe(true)
+        expect(recent()).toEqual([])
+        expect(status()).toBe('This note is no longer on the site.')
+        expect(window.localStorage.getItem('palette-recent')).toBe('[]')
+    })
+
+    test('a palette that closes during the check opens nothing', async () => {
+        await openNote('co', 'Compost basics')
+        done = []
+        palette.open(null, '')
+        key({ key: 'Enter' })
+        palette.close()
+        await settle()
+        expect(done).toEqual([])
+    })
+
+    test('a broken storage, or an address of another site in it, shows no row and breaks nothing', async () => {
+        for (const stored of [
+            '{',
+            '7',
+            JSON.stringify([
+                null,
+                ['/n'],
+                ['//evil.example/', 'Evil'],
+                ['https://evil.example', 'E'],
+                ['/a', 3]
+            ])
+        ]) {
+            window.localStorage.setItem('palette-recent', stored)
+            palette.open(null, '')
+            expect(recent()).toEqual([])
+            palette.close()
+        }
+        Object.defineProperty(window, 'localStorage', {
+            get: () => {
+                throw new Error('blocked')
+            }
+        })
+        await openNote('co', 'Compost basics')
+        expect(done).toEqual(['go /10+Garden/Compost+basics'])
+    })
+})

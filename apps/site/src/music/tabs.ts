@@ -1,5 +1,4 @@
 import * as alphaTab from '@coderline/alphatab'
-import font from '@coderline/alphatab/font/Bravura.woff2?url'
 import soundFont from '@coderline/alphatab/soundfont/sonivox.sf3?url'
 import workerFile from '@coderline/alphatab/worker?worker&url'
 import workletFile from '@coderline/alphatab/worklet?worker&url'
@@ -10,14 +9,16 @@ import {
     type TabAssets,
     type TabResult
 } from '@dsebastien/music-notation/tab'
+import font from '@dsebastien/music-notation/font/MusicNotationGlyphs.woff2?url'
 import { sharedPlayers } from './players.ts'
 import { SOUNDS_PATH } from './sounds.ts'
 
 // The tab part of the music of a page (REN-07): the tab and score blocks,
 // drawn and played by alphaTab through the pinned library, as
 // `music-notation.tab.min.js` does on the current site, with every file from
-// the site itself: alphaTab (a module of the build), its music font, its
-// soundfont and the instrument files (no other host, no CDN). Three changes
+// the site itself: alphaTab (a module of the build), the music font of the
+// library (Bravura cut to the glyphs that alphaTab draws, 12% of its bytes),
+// its soundfont and the instrument files (no other host, no CDN). Three changes
 // for the Content Security Policy of the pages (SEC-01, issue 79), which
 // allows no inline style:
 // - alphaTab draws on a canvas, not in SVG: its SVG holds `style`
