@@ -255,8 +255,12 @@ function linkLine(item: LlmsLink, origin: string): string {
     return `- ${link(item.title, new URL(item.path, origin).href)}: ${plainText(item.description)}`
 }
 
-/** The text of `/llms.txt`. */
-export function llmsText(site: LlmsSite, origin: string): string {
+/**
+ * The text of `/llms.txt`.
+ *
+ * @param mcpServer the text on the MCP server of the site (issue 23), as Markdown
+ */
+export function llmsText(site: LlmsSite, origin: string, mcpServer?: string): string {
     const indexes = site.indexes.map((index) => {
         const what =
             index.parts === 1
@@ -285,6 +289,7 @@ export function llmsText(site: LlmsSite, origin: string): string {
         '',
         `Search the titles and the aliases of the notes: \`${origin}${AGENT_SEARCH_PATH}?q=<query>\` answers Markdown, with at most ${String(AGENT_SEARCH_RESULTS)} notes as links.`,
         '',
+        ...section('MCP server', mcpServer === undefined ? [] : [mcpServer]),
         ...section(
             'Entry points',
             site.entryPoints.map((item) => linkLine(item, origin))

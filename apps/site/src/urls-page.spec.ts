@@ -409,6 +409,29 @@ describe.each(HOSTS)('the files for agents on %s', (host: Host) => {
     })
 })
 
+// Issue 23: an agent goes from the AI Catalog to the server card, and from
+// the card to the server, each at the address that the file before it names.
+describe.each(HOSTS)('the discovery files of the MCP server on %s', (host: Host) => {
+    test('lead from the AI Catalog to the server card and to the server', async () => {
+        const catalog = await get('/.well-known/ai-catalog.json', {}, host)
+        expect(catalog.status).toBe(200)
+        expect(catalog.headers.get('content-type')).toBe('application/json')
+        expect(catalog.headers.get('access-control-allow-origin')).toBe('*')
+        const { entries } = (await catalog.json()) as { entries: { url: string; type: string }[] }
+        const [entry] = entries
+        const address = new URL(entry?.url ?? '')
+        expect(address.origin).toBe(ORIGIN)
+        const card = await get(address.pathname, {}, host)
+        expect(card.status).toBe(200)
+        expect(card.headers.get('content-type')).toBe(entry?.type ?? '')
+        expect(card.headers.get('access-control-allow-origin')).toBe('*')
+        const { remotes } = (await card.json()) as { remotes: { url: string }[] }
+        expect(remotes.map((remote) => remote.url)).toEqual([`${ORIGIN}/-/mcp`])
+        const text = await (await get('/llms.txt', {}, host)).text()
+        expect(text).toContain(`\n## MCP server\n\n\`${ORIGIN}/-/mcp\``)
+    })
+})
+
 // HOST-02: the command that checks a host by its address runs the same
 // table. Here the host is the plain local server.
 describe('the command that checks a host', () => {
