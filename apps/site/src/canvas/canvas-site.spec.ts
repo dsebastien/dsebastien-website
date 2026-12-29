@@ -457,6 +457,8 @@ describe('the lists (D20)', () => {
                 '-/canvas/<id>.html',
                 pageFile(folderPath('50 Field guide')),
                 pageFile(folderPath(NOINDEX_FOLDER)),
+                // The list of the canvases for the MCP server (issue 23).
+                '-/graph/facts.json',
                 '-/md/<id>.md',
                 pageFile(recentPath('added', 1)),
                 // The recent page and the hub of the canvases (issue 236).

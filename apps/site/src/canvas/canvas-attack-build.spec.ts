@@ -40,6 +40,8 @@ const RECENT_ROW =
 /** The row of the canvas on the recent page (issue 236). */
 const RECENT_PAGE_ROW =
     '<li class="relative any-pointer-coarse:min-h-11"><a class="row-link link wrap-anywhere" href="/50+Field+guide/Bed+layout.canvas">Bed layout</a><span class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></li>'
+/** The row of the canvas in the facts of the graph (issue 23): its title, its path and the day 2031-04-01. */
+const FACTS_ROW = '["Bed layout","/50+Field+guide/Bed+layout.canvas",22370]'
 /** The row of the canvas in the hub of the canvases (issue 236). */
 const CANVAS_HUB_ROW =
     '<li class="min-w-0"><a class="card-link flex h-full flex-col justify-between gap-2" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span></a></li>'
@@ -157,7 +159,9 @@ describe('a built site with one published canvas', () => {
     // again: the search, the sitemap and the recent list name it too (D18,
     // D20); its folder has no published note, so no list. Issue 236 changed
     // it again: the recent page and the hub of the canvases name it too.
-    test('the canvas is named only by its page, its Markdown form, llms.txt, the search, the sitemap, the recent lists, its hub and the resolver map', async () => {
+    // Issue 23 changed it again: the facts of the graph, which the MCP server
+    // reads, name it.
+    test('the canvas is named only by its page, its Markdown form, llms.txt, the search, the sitemap, the recent lists, its hub, the facts of the graph and the resolver map', async () => {
         const naming = (await outputFiles())
             .filter((file) =>
                 ['Bed layout', 'Bed+layout', 'Bed%20layout', CANVAS_ID, 'bed layout'].some((mark) =>
@@ -174,6 +178,8 @@ describe('a built site with one published canvas', () => {
             )
         expect(naming.filter((name) => !name.startsWith('-/resolver-map')).sort()).toEqual([
             `-/canvas/${CANVAS_ID}.html`,
+            // The list of the canvases for the MCP server (issue 23).
+            '-/graph/facts.json',
             `-/md/${CANVAS_ID}.md`,
             // The recent page and the hub of the canvases (issue 236).
             '-/recent.html',
@@ -270,7 +276,8 @@ describe('a built site with one published canvas', () => {
     // the recent list and the search name the published canvas, each in its
     // one expected line, row or record (D18, D20); every other output, and
     // every other line of those, still names no canvas. Issue 236: the row of
-    // the recent page and of the hub of the canvases too.
+    // the recent page and of the hub of the canvases too. Issue 23: the row
+    // of the facts of the graph too.
     test('every other output, and every other line, names no canvas', async () => {
         let fragments = 0
         for (const file of await outputFiles()) {
@@ -291,6 +298,7 @@ describe('a built site with one published canvas', () => {
             if (file.name === 'sitemap-notes.xml') takeOut([SITEMAP_LINE])
             if (file.name === '-/recent/added.html') takeOut([RECENT_ROW])
             if (file.name === '-/recent.html') takeOut([RECENT_PAGE_ROW])
+            if (file.name === '-/graph/facts.json') takeOut([FACTS_ROW])
             if (file.name === '-/types/canvas.html') takeOut([CANVAS_HUB_ROW])
             if (/^-\/search\/titles\/(?:6265|6c61)\./u.test(file.name)) takeOut([TITLE_ROW])
             if (/\.pf_fragment \(gunzip\)$/u.test(file.name) && text.includes('Bed+layout')) {
