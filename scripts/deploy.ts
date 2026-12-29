@@ -613,7 +613,6 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
             }
         }
         const contentRevision = copy?.head ?? null
-        const siteRevision = await git(ROOT, 'rev-parse', 'HEAD')
         // The files that the guards withdrew are read first: when a later
         // read of the copy fails, the run still deletes them before it stops
         // (issue 120, decision of the author R78, after R45). The keys of the
@@ -653,7 +652,7 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
             ...(previews === undefined ? {} : { previews }),
             url,
             contentRevision,
-            siteRevision,
+            siteRevision: await git(ROOT, 'rev-parse', 'HEAD'),
             now: () => new Date(),
             usedKeys: () =>
                 unbuilt !== undefined
@@ -730,7 +729,7 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
                       }
                   }),
             headers: headersFile(target),
-            build: async () => {
+            build: async (release) => {
                 if (store === undefined) {
                     // A built output keeps the analytics of its build: they
                     // must be the ones of the target (AN-01).
@@ -779,9 +778,7 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
                         ...analyticsVariable(target),
                         // The revisions of the deployment record (issue 23): the facts of the
                         // graph name them, so the MCP server knows which release it read.
-                        ...(contentRevision === null
-                            ? {}
-                            : releaseVariable({ content: contentRevision, site: siteRevision })),
+                        ...(release === undefined ? {} : releaseVariable(release)),
                         // A heap limit of Node that a full content store needs (issue 209).
                         ...buildHeapVariable(process.env)
                     }

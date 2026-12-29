@@ -38,6 +38,7 @@ import {
     sitemapDates,
     type IndexNowBatch
 } from '../src/indexnow.ts'
+import type { ReleaseRevisions } from '../src/build-environment.ts'
 import { locsOf, SITEMAP_INDEX_PATH } from '../src/sitemaps.ts'
 
 // The run of a deployment (issue 32, BUILD-07, BUILD-08, STORE-08, PUB-42):
@@ -246,8 +247,13 @@ export interface DeployRun {
     readonly beforeDeploy?: () => Promise<void>
     /** The whole `_headers` file of the output. */
     readonly headers: string
-    /** Builds the site and gives the folder of its output. It throws when the build fails. */
-    readonly build: () => Promise<string>
+    /**
+     * Builds the site and gives the folder of its output. It throws when the
+     * build fails. It gets the revisions of the deployment record, which the
+     * build writes into its facts (issue 23), or nothing when the record names
+     * no content revision.
+     */
+    readonly build: (release: ReleaseRevisions | undefined) => Promise<string>
     /** What the build warns about after it succeeded (the store catalog it could not use, issue 56), for the result. */
     readonly buildWarnings?: () => Promise<readonly string[]>
     /** The limits of the host. By default `HOST_LIMITS`. */
@@ -1246,7 +1252,11 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         try {
             progress?.start('build')
             warnings.push(...(await previewStep(run, 'join')))
-            dist = await run.build()
+            dist = await run.build(
+                run.contentRevision === null
+                    ? undefined
+                    : { content: run.contentRevision, site: run.siteRevision }
+            )
             warnings.push(...((await run.buildWarnings?.()) ?? []))
             progress?.end('build')
             // A wrong folder gets no file: the check comes before the writes.
