@@ -41,38 +41,36 @@ export interface NoText {
 const BUSY = 'Try again in some seconds.'
 
 /**
- * The path of a page of a note, from the text of a caller. It refuses every
- * text that is not a plain path of the site: a full address, a path that a
- * reader of URLs changes (`..`, a backslash, `//host`), a query, and the pages
- * that are no note (`/`, `/-/`, `/.well-known/`).
+ * Whether a text can be the path of a page of a note. It refuses every text
+ * that is not a plain path of the site: a full address, a path that a reader of
+ * URLs changes (`..`, a backslash, `//host`), a query, and the pages that are
+ * no note (`/`, `/-/`, `/.well-known/`).
  */
-export function notePath(text: string): string {
-    const refuse = (): never => {
-        throw new FaultOfCaller(
-            'A path must be the path of a note, as the other commands give it: it starts with one "/", and it has no host, no query and no "..".'
-        )
-    }
+function isNotePath(text: string): boolean {
     // The control characters are refused on purpose.
     // eslint-disable-next-line no-control-regex
     if (!text.startsWith('/') || text.length > PATH_LENGTH || /[\u0000-\u0020\\?#]/u.test(text)) {
-        return refuse()
+        return false
     }
-    const segments = text
-        .slice(1)
-        .split('/')
-        .map((segment) => {
-            try {
-                return decodeURIComponent(segment)
-            } catch {
-                return refuse()
-            }
-        })
-    if (
+    let segments: string[]
+    try {
+        segments = text.slice(1).split('/').map(decodeURIComponent)
+    } catch {
+        return false
+    }
+    return !(
         segments.some((segment) => /^\.{0,2}$|[/\\]/u.test(segment)) ||
         segments[0] === '-' ||
         segments[0]?.startsWith('.') === true
-    ) {
-        return refuse()
+    )
+}
+
+/** The path of a note, from the text of a caller. */
+export function notePath(text: string): string {
+    if (!isNotePath(text)) {
+        throw new FaultOfCaller(
+            'A path must be the path of a note, as the other commands give it: it starts with one "/", and it has no host, no query and no "..".'
+        )
     }
     return text
 }
@@ -190,8 +188,12 @@ export class Site {
             const location = answer.headers.get('location')
             if ([301, 302, 307, 308].includes(answer.status) && location !== null) {
                 const target = URL.parse(location, new URL(at, this.#origin))
-                if (redirects < REDIRECTS && target?.origin === this.#origin) {
-                    at = notePath(target.pathname)
+                if (
+                    redirects < REDIRECTS &&
+                    target?.origin === this.#origin &&
+                    isNotePath(target.pathname)
+                ) {
+                    at = target.pathname
                     continue
                 }
                 return { path: at, problem: 'This path leads to no note.' }

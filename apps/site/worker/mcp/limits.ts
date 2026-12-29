@@ -25,7 +25,10 @@ export const NOTE_BYTES = 24 * 1024
 /** Bytes of the body of a request: ten steps with a full filter each take about half. */
 export const REQUEST_BYTES = 32 * 1024
 
-/** Bytes of the answer of a call: three notes of the largest size, and rows. An agent reads no more at once. */
+/**
+ * Bytes of the response of a call, as they go out: three notes of the largest
+ * size, and rows. An agent reads no more at once.
+ */
 export const ANSWER_BYTES = 120_000
 
 /** Characters of a query, a tag, a type or a value to compare with. */
@@ -56,6 +59,16 @@ export const SITE_TIME = 15_000
 export const LOADS_AT_ONCE = 3
 
 /**
+ * Time in which the load of another call can end, in milliseconds. A load takes
+ * well below a second. After it, a call that waits for the same data loads it
+ * itself: the host can stop the first call when its client leaves.
+ */
+export const LOAD_TIME = 5000
+
+/** Time between two looks of a call at a load that it waits for, in milliseconds. */
+export const LOAD_LOOK = 25
+
+/**
  * CPU time of one request, in milliseconds. A call that loads the graph of the
  * site takes about 40, and one that has it a few: this stops a call that runs wild.
  */
@@ -66,3 +79,18 @@ export const CLIENT_RATE = { limit: 20, period: 60 } as const
 
 /** Calls of `execute` of all the callers in a UTC day: the most that the server can cost. */
 export const CALLS_PER_DAY = 5000
+
+/**
+ * Calls of `execute` of one client address in a UTC day: a tenth of the day, so
+ * a few busy clients leave the server open for the others.
+ */
+export const CALLS_PER_CLIENT = 500
+
+/**
+ * Buckets that the clients of a day are counted in. The count of a bucket
+ * names no client: many addresses have the same one.
+ */
+export const CLIENT_BUCKETS = 4096
+
+/** Time in which the rate limit or the daily cap must answer, in milliseconds: it takes some tens. */
+export const COUNT_TIME = 3000

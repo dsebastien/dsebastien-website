@@ -1,6 +1,6 @@
 import type { RateLimiter } from '../agent-search.ts'
-import { DailyCap, dailyLimit, type CapNamespace, type CapState } from '../daily-cap.ts'
-import { CALLS_PER_DAY } from './limits.ts'
+import type { CapNamespace } from '../daily-cap.ts'
+import { callCap } from './call-cap.ts'
 import { createMcpServer } from './server.ts'
 import type { SiteBinding } from './site.ts'
 
@@ -9,21 +9,14 @@ import type { SiteBinding } from './site.ts'
 // binding to the Worker of the site, the rate limit and the daily cap, and
 // nothing else: no secret, no storage of the site, nothing that it can write.
 
+// The class of the Durable Object of the daily cap: the host finds it in the exports.
+export { McpCallCap } from './call-cap.ts'
+
 /** The bindings of the Worker (`mcpConfiguration()`). */
 export interface McpEnvironment {
     readonly SITE: SiteBinding
     readonly CLIENT_LIMITER: RateLimiter
     readonly CALL_CAP: CapNamespace
-}
-
-/** The name of the one instance of the daily cap. */
-const CAP_INSTANCE = 'mcp-call-cap'
-
-/** The class of the Durable Object of the daily cap: the host finds it in the exports. */
-export class McpCallCap extends DailyCap {
-    constructor(state: CapState) {
-        super(state, CALLS_PER_DAY)
-    }
 }
 
 let server: ReturnType<typeof createMcpServer> | undefined
@@ -33,7 +26,7 @@ export default {
         server ??= createMcpServer({
             site: env.SITE,
             limiter: env.CLIENT_LIMITER,
-            cap: dailyLimit(env.CALL_CAP, CAP_INSTANCE, Date.now),
+            cap: callCap(env.CALL_CAP, Date.now),
             report: (kind) => {
                 console.error(`mcp: ${kind}`)
             }

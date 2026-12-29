@@ -1,9 +1,16 @@
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
-import type { DailyLimit } from '../daily-cap.ts'
+import type { Verdict } from './call-cap.ts'
 import type { Catalog, Row } from './catalog.ts'
 import { COMMAND_OF, type CallState, type Command, type StepResult } from './commands.ts'
 import { Fault, FaultOfCaller, FaultOfSite } from './faults.ts'
-import { ANSWER_BYTES, FULL_NOTES, ROWS_PER_CALL, STEPS, TEXT_LENGTH } from './limits.ts'
+import {
+    ANSWER_BYTES,
+    CALLS_PER_CLIENT,
+    FULL_NOTES,
+    ROWS_PER_CALL,
+    STEPS,
+    TEXT_LENGTH
+} from './limits.ts'
 import { check, fieldsOf, type ObjectSchema } from './schema.ts'
 import type { Site } from './site.ts'
 
@@ -218,8 +225,8 @@ export interface ExecuteOptions {
     readonly site: Site
     /** The catalog of the live release. */
     readonly catalog: (site: Site) => Promise<Catalog>
-    /** The daily limit of all the callers. */
-    readonly cap: DailyLimit
+    /** Counts this call in the daily limits. */
+    readonly take: () => Promise<Verdict>
     /** Takes the kind of a failure, never a text of the caller. */
     readonly report: (kind: string) => void
 }
@@ -227,21 +234,26 @@ export interface ExecuteOptions {
 /**
  * The tool `execute`. A call that is not right costs nothing: the daily limit
  * counts it after the check and before the first read of the site. It is
- * closed when its count cannot be read. A step that fails stops the call, and
+ * closed when its count cannot be read, or not in time. A step that fails stops the call, and
  * the answer still gives the steps before it.
  */
 export async function execute(input: unknown, options: ExecuteOptions): Promise<ToolAnswer> {
     const steps = stepsOf(input)
-    let allowed: boolean
+    let verdict: Verdict
     try {
-        allowed = await options.cap.take()
+        verdict = await options.take()
     } catch {
         options.report('the daily limit does not answer')
         throw new FaultOfSite(
-            'The server cannot count its calls now, so it is closed. Try again later.'
+            'The server is not available now: it cannot count its calls. Try again in some minutes.'
         )
     }
-    if (!allowed) {
+    if (verdict === 'share') {
+        throw new FaultOfSite(
+            `You used your share of the day: ${String(CALLS_PER_CLIENT)} calls of execute for each client address. It opens again at 00:00 UTC. The pages of the site stay open: ${SITE_ORIGIN}/llms.txt lists them. Put more steps into one call to use less of it.`
+        )
+    }
+    if (verdict === 'day') {
         throw new FaultOfSite(
             `The daily limit of this server for all its callers is used up. It opens again at 00:00 UTC. The pages of the site stay open: ${SITE_ORIGIN}/llms.txt lists them.`
         )
@@ -283,21 +295,31 @@ export async function execute(input: unknown, options: ExecuteOptions): Promise<
             break
         }
     }
-    const answer = answerOf({ notice: NOTICE, results: shown }, failed !== undefined)
-    const size = new TextEncoder().encode(answer.content[0]?.text).byteLength
-    if (size > ANSWER_BYTES) {
-        throw new FaultOfCaller(
-            `The answer has ${String(size)} bytes, and the limit is ${String(ANSWER_BYTES)}. Use a smaller limit, name the fields with filter_rows, or set "show" to false for a step that you do not need.`
-        )
-    }
-    return answer
+    return answerOf({ notice: NOTICE, results: shown }, failed !== undefined)
+}
+
+/** The fault of an answer of more bytes than the limit, as they go to the caller. */
+export function tooLarge(size: number): FaultOfCaller {
+    return new FaultOfCaller(
+        `The answer has ${String(size)} bytes, and the limit is ${String(ANSWER_BYTES)}. Use a smaller limit, name the fields with filter_rows, or set "show" to false for a step that you do not need.`
+    )
+}
+
+/** The first characters of a text. A character of two code units is never cut in the middle. */
+export function cutText(text: string, length: number): string {
+    return text.length <= length ? text : Array.from(text).slice(0, length).join('')
 }
 
 /** The parameters with the values of their references, checked again as any other value. */
 function resolved(command: Command, params: Step['params'], call: CallState): Step['params'] {
     const values = Object.entries(params).map(([key, value]): [string, unknown] => {
         if (!command.references.includes(key) || !isReference(value)) return [key, value]
-        const found = call.rowsOf(value.$from).flatMap((row: Partial<Row>) => row[value.pick] ?? [])
+        // A title can be longer than a parameter takes. A path is never cut: it would be another one.
+        const found = call.rowsOf(value.$from).flatMap((row: Partial<Row>) => {
+            const own = row[value.pick]
+            if (own === undefined) return []
+            return value.pick === 'path' ? own : cutText(own, TEXT_LENGTH)
+        })
         if (found.length === 0) {
             throw new FaultOfCaller(
                 `The step that "${key}" refers to gives no ${value.pick}: it found nothing to use.`

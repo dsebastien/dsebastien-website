@@ -1,13 +1,13 @@
 import { FILE_POLICY, SECURITY_HEADERS } from '@dsebastien-website/resolver'
 import { clientKey, type RateLimiter } from '../agent-search.ts'
 import { boundedText } from '../bounded-text.ts'
-import type { DailyLimit } from '../daily-cap.ts'
+import type { CallCap } from './call-cap.ts'
 import { keptCatalog } from './catalog.ts'
 import { Fault } from './faults.ts'
-import { CLIENT_RATE, REQUEST_BYTES } from './limits.ts'
+import { ANSWER_BYTES, CLIENT_RATE, COUNT_TIME, REQUEST_BYTES } from './limits.ts'
 import { fieldsOf } from './schema.ts'
 import { Site, type SiteBinding } from './site.ts'
-import { execute, search, TOOLS, type ToolAnswer } from './tools.ts'
+import { execute, search, tooLarge, TOOLS, type ToolAnswer } from './tools.ts'
 
 // The MCP server of the site over HTTP (issue 23): the Streamable HTTP
 // transport of the Model Context Protocol, revision 2026-07-28, which has no
@@ -49,12 +49,18 @@ const CAPABILITIES_KEY = 'io.modelcontextprotocol/clientCapabilities'
 export interface McpServerOptions {
     readonly site: SiteBinding
     readonly limiter: RateLimiter
-    readonly cap: DailyLimit
+    readonly cap: CallCap
     /** Takes the kind of a failure: never a text, a parameter or the address of a caller. */
     readonly report: (kind: string) => void
 }
 
 type Id = string | number
+
+/** Who asks: the origin of the request, which is the one of the site, and the key of the client. */
+interface Caller {
+    readonly origin: string
+    readonly client: string
+}
 
 /** An error of the protocol: its HTTP status, its code and its message. */
 class ProtocolError extends Error {
@@ -70,10 +76,10 @@ class ProtocolError extends Error {
 
 function answer(
     status: number,
-    body: object | undefined,
+    body: string | undefined,
     extra: Readonly<Record<string, string>> = {}
 ): Response {
-    return new Response(body === undefined ? null : JSON.stringify(body), {
+    return new Response(body ?? null, {
         status,
         headers: {
             ...(body === undefined ? {} : { 'content-type': 'application/json; charset=utf-8' }),
@@ -94,11 +100,11 @@ function errorAnswer(
 ): Response {
     return answer(
         status,
-        {
+        JSON.stringify({
             jsonrpc: '2.0',
             ...(id === undefined ? {} : { id }),
             error: { code, message, ...(data === undefined ? {} : { data }) }
-        },
+        }),
         extra
     )
 }
@@ -112,6 +118,19 @@ function takesJson(accept: string | null): boolean {
                 (entry.split(';')[0] ?? '').trim().toLowerCase()
             )
         )
+}
+
+/** The key of the client that the limits count (`clientKey()`). */
+function clientOf(request: Request): string {
+    const client = clientKey(request.headers.get('cf-connecting-ip') ?? '')
+    if (client === undefined) {
+        throw new ProtocolError(
+            400,
+            INVALID_REQUEST,
+            'The request has no usable client address, so the rate limit cannot count it.'
+        )
+    }
+    return client
 }
 
 /** The value of `Mcp-Name`, which a client can write in Base64. */
@@ -216,6 +235,27 @@ function isCurrent(headers: Headers, { method, params }: Message): boolean {
     return true
 }
 
+/** The answer of a tool that failed, with what the caller can do. */
+const faultAnswer = ({ message }: Fault): ToolAnswer => ({
+    content: [{ type: 'text', text: message }],
+    isError: true
+})
+
+/** The answer of a count, or a failure when it does not come in time: a call never hangs on it. */
+async function inTime<T>(count: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error('the count took too long'))
+        }, COUNT_TIME)
+    })
+    try {
+        return await Promise.race([count, late])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
 /** The MCP server of an isolate. */
 export function createMcpServer(options: McpServerOptions, now: () => number = Date.now) {
     const { limiter, cap, report } = options
@@ -224,7 +264,7 @@ export function createMcpServer(options: McpServerOptions, now: () => number = D
     /** The answer of a tool. A fault that the caller can correct is an answer that says so. */
     async function call(
         params: Message['params'],
-        origin: string,
+        { origin, client }: Caller,
         status: number
     ): Promise<ToolAnswer> {
         const { name, arguments: input = {} } = params
@@ -232,11 +272,16 @@ export function createMcpServer(options: McpServerOptions, now: () => number = D
             if (name === 'search') return search(input)
             if (name === 'execute') {
                 const site = new Site(options.site, origin)
-                return await execute(input, { site, catalog, cap, report })
+                return await execute(input, {
+                    site,
+                    catalog,
+                    take: () => inTime(cap.take(client)),
+                    report
+                })
             }
         } catch (error) {
             if (!(error instanceof Fault)) throw error
-            return { content: [{ type: 'text', text: error.message }], isError: true }
+            return faultAnswer(error)
         }
         throw new ProtocolError(
             status,
@@ -248,13 +293,13 @@ export function createMcpServer(options: McpServerOptions, now: () => number = D
     async function resultOf(
         { method, params }: Message,
         current: boolean,
-        origin: string
+        caller: Caller
     ): Promise<object> {
         const kept = { ttlMs: LIST_KEPT_MS, cacheScope: 'public' }
         // An older client reads the error in the body: the status is the one of an answer.
         const status = (code: number): number => (current ? code : 200)
         if (method === 'tools/list') return { tools: TOOLS, ...kept }
-        if (method === 'tools/call') return call(params, origin, status(400))
+        if (method === 'tools/call') return call(params, caller, status(400))
         if (current && method === 'server/discover') {
             return {
                 supportedVersions: VERSIONS,
@@ -301,7 +346,8 @@ export function createMcpServer(options: McpServerOptions, now: () => number = D
                     'The Accept header must take application/json.'
                 )
             }
-            const refused = await refusedByRate(request)
+            const client = clientOf(request)
+            const refused = await refusedByRate(client)
             if (refused !== undefined) return refused
             const body = await boundedText(request, REQUEST_BYTES)
             if (body === undefined) {
@@ -316,16 +362,23 @@ export function createMcpServer(options: McpServerOptions, now: () => number = D
             const current = isCurrent(request.headers, message)
             // A notification has no answer, and the server has nothing to do for one.
             if (id === undefined) return answer(202, undefined)
-            const result = await resultOf(message, current, origin)
-            return answer(200, {
-                jsonrpc: '2.0',
-                id,
-                result: {
-                    ...(current ? { resultType: 'complete' } : {}),
-                    ...result,
-                    ...(current ? { _meta: { 'io.modelcontextprotocol/serverInfo': SERVER } } : {})
-                }
-            })
+            const result = await resultOf(message, current, { origin, client })
+            const bodyOf = (own: object): string =>
+                JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: message.id,
+                    result: {
+                        ...(current ? { resultType: 'complete' } : {}),
+                        ...own,
+                        ...(current
+                            ? { _meta: { 'io.modelcontextprotocol/serverInfo': SERVER } }
+                            : {})
+                    }
+                })
+            // The text of a tool is JSON in JSON: only the whole body has the size that goes out.
+            const whole = bodyOf(result)
+            const size = new TextEncoder().encode(whole).byteLength
+            return answer(200, size > ANSWER_BYTES ? bodyOf(faultAnswer(tooLarge(size))) : whole)
         } catch (error) {
             if (error instanceof ProtocolError) return errorAnswer(error, id)
             // The detail could hold a text of the caller: only the kind goes to the log.
@@ -334,19 +387,11 @@ export function createMcpServer(options: McpServerOptions, now: () => number = D
         }
     }
 
-    /** The answer over the rate limit of a client address, before anything of the body is read. */
-    async function refusedByRate(request: Request): Promise<Response | undefined> {
-        const client = clientKey(request.headers.get('cf-connecting-ip') ?? '')
-        if (client === undefined) {
-            throw new ProtocolError(
-                400,
-                INVALID_REQUEST,
-                'The request has no usable client address, so the rate limit cannot count it.'
-            )
-        }
+    /** The answer over the rate limit of a client, before anything of the body is read. */
+    async function refusedByRate(client: string): Promise<Response | undefined> {
         let allowed: boolean
         try {
-            allowed = (await limiter.limit({ key: client })).success
+            allowed = (await inTime(limiter.limit({ key: client }))).success
         } catch {
             report('the rate limit does not answer')
             return errorAnswer(

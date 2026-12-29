@@ -11,7 +11,7 @@ import {
     type GraphFacts
 } from '../../src/graph/graph-format.ts'
 import { FaultOfCaller, FaultOfSite } from './faults.ts'
-import { LOADS_AT_ONCE, SITE_TIME } from './limits.ts'
+import { LOAD_LOOK, LOAD_TIME, LOADS_AT_ONCE, SITE_TIME } from './limits.ts'
 import { fieldsOf } from './schema.ts'
 import type { Site } from './site.ts'
 
@@ -296,23 +296,41 @@ async function load(site: Site, live: Live): Promise<Catalog | undefined> {
  * reads everything again one time, then says so. A release with no content
  * revision (a build that was deployed by hand) cannot be told from another one,
  * so it is not kept.
+ *
+ * Calls of one release that come together use one load: the others look at the
+ * kept data until it is there. They never wait for the promise of the first
+ * call, which the host can stop with its request.
  */
 export function keptCatalog(now: () => number): (site: Site) => Promise<Catalog> {
     let kept: { readonly key: string; readonly catalog: Catalog } | undefined
-    // The starts of the loads that run. A call that the host stops never says
-    // so, so a start counts for the time that a load can take, and no longer.
-    let loads: number[] = []
+    // The loads that run. A call that the host stops never says so, so a load
+    // counts for the time that it can take, and no longer.
+    let loads: { readonly key: string; readonly start: number }[] = []
+
+    /** Whether a call must wait: for the load of its release, or for a free place. */
+    function mustWait(live: Live): boolean {
+        loads = loads.filter(({ start }) => now() - start < SITE_TIME)
+        return (
+            loads.length >= LOADS_AT_ONCE ||
+            (live.content !== null &&
+                loads.some(({ key, start }) => key === live.key && now() - start < LOAD_TIME))
+        )
+    }
+
     return async (site) => {
         for (let round = 0; round < 2; round += 1) {
             const live = await liveRelease(site)
-            if (kept?.key === live.key) return kept.catalog
-            kept = undefined
-            loads = loads.filter((start) => now() - start < SITE_TIME)
-            if (loads.length >= LOADS_AT_ONCE) {
-                throw new FaultOfSite('The server is busy. Try again in some seconds.')
+            if (kept?.key !== live.key) kept = undefined
+            const arrival = now()
+            while (kept?.key !== live.key && mustWait(live)) {
+                if (now() - arrival >= SITE_TIME) {
+                    throw new FaultOfSite('The server is busy. Try again in some seconds.')
+                }
+                await new Promise((resolve) => setTimeout(resolve, LOAD_LOOK))
             }
-            const start = now()
-            loads.push(start)
+            if (kept?.key === live.key) return kept.catalog
+            const own = { key: live.key, start: now() }
+            loads.push(own)
             try {
                 const catalog = await load(site, live)
                 if (catalog !== undefined) {
@@ -320,8 +338,7 @@ export function keptCatalog(now: () => number): (site: Site) => Promise<Catalog>
                     return catalog
                 }
             } finally {
-                const index = loads.indexOf(start)
-                if (index !== -1) loads.splice(index, 1)
+                loads = loads.filter((other) => other !== own)
             }
         }
         throw new FaultOfSite('The site is changing to a new version. Try again in a minute.')

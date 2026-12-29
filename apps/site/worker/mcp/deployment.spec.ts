@@ -1,8 +1,7 @@
-import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import { workerConfiguration, type DeployTarget } from '../deployment.ts'
 import { mcpConfiguration } from './deployment.ts'
-import { CALLS_PER_DAY, CLIENT_RATE } from './limits.ts'
+import { CLIENT_RATE } from './limits.ts'
 import * as entry from './worker.ts'
 
 // The Worker of the MCP server (issue 23): its configuration and its entry,
@@ -58,29 +57,5 @@ describe('the configuration of the MCP server', () => {
             '--production is required'
         )
         expect(mcpConfiguration(PUBLIC, 'worker.ts', { production: true }).name).toBe('garden-mcp')
-    })
-})
-
-describe('the entry of the Worker', () => {
-    test('counts the calls of a day with its Durable Object, under the daily limit', () => {
-        const database = new Database(':memory:')
-        const cap = new entry.McpCallCap({
-            storage: {
-                sql: {
-                    exec: (query, ...bindings) => {
-                        const rows = database.query(query).all(...bindings) as Record<
-                            string,
-                            unknown
-                        >[]
-                        return { toArray: () => rows }
-                    }
-                }
-            }
-        })
-        const take = (): number =>
-            cap.fetch(new Request('https://cap.invalid/take?day=2031-05-01', { method: 'POST' }))
-                .status
-        for (let count = 1; count < CALLS_PER_DAY; count += 1) take()
-        expect([take(), take()]).toEqual([204, 429])
     })
 })

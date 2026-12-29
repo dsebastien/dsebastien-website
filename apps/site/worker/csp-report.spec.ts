@@ -543,7 +543,22 @@ describe('the cap of the events (a Durable Object)', () => {
             idFromName: (name) => name,
             get: () => ({ fetch: () => Promise.resolve(new Response(null, { status: 500 })) })
         }
-        expect(await dailyCap(odd, () => 0).take()).toBe(false)
+        // No count was made, so it is no refusal of a day that is used up.
+        const refusal = await dailyCap(odd, () => 0)
+            .take()
+            .catch((error: unknown) => error)
+        expect(String(refusal)).toContain('500')
+    })
+
+    test('that answers something else sends no event, and the answer of the endpoint stays', async () => {
+        const odd: CapNamespace = {
+            idFromName: (name) => name,
+            get: () => ({ fetch: () => Promise.resolve(new Response(null, { status: 500 })) })
+        }
+        const { response, events, reported } = await post(reports({}), undefined, {
+            cap: dailyCap(odd, () => 0)
+        })
+        expect([response.status, events.length, reported.length]).toEqual([204, 0, 1])
     })
 
     test('refuses a request of the instance without a valid day', () => {

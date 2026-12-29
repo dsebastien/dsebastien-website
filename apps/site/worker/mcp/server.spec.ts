@@ -1,22 +1,29 @@
 import { createHash } from 'node:crypto'
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, spyOn, test } from 'bun:test'
 import { canonicalPath, GRAPH_DATA_PATH, GRAPH_FACTS_PATH } from '@dsebastien-website/resolver'
 import { graphDataOf, graphDataText } from '../../src/graph/graph-data.ts'
 import { graphFactsOf } from '../../src/graph/graph-facts.ts'
 import { graphHashOf } from '../../src/graph/graph-format.ts'
 import {
     ANSWER_BYTES,
+    CALLS_PER_CLIENT,
     CALLS_PER_DAY,
     CLIENT_RATE,
+    COUNT_TIME,
     FULL_NOTES,
     NOTE_BYTES,
     REQUEST_BYTES,
     ROWS_PER_CALL,
+    LOAD_TIME,
+    LOADS_AT_ONCE,
     ROWS_PER_STEP,
     SITE_READS,
-    STEPS
+    SITE_TIME,
+    STEPS,
+    TEXT_LENGTH
 } from './limits.ts'
 import { createMcpServer, MCP_PATH, type McpServerOptions } from './server.ts'
+import { cutText } from './tools.ts'
 
 // The MCP server of the site (issue 23) on a site in memory with invented
 // notes: the protocol, the two tools, the limits and the hostile requests.
@@ -155,7 +162,7 @@ function serverOn(
             cap: {
                 take: () => {
                     state.taken += 1
-                    return Promise.resolve(true)
+                    return Promise.resolve('open')
                 }
             },
             report: (kind) => state.reported.push(kind),
@@ -234,14 +241,16 @@ interface Result {
 async function run(
     handle: Handle,
     steps: unknown
-): Promise<{ isError: boolean; text: string; results: Result[] }> {
+): Promise<{ isError: boolean; text: string; results: Result[]; wire: number }> {
     const response = await handle(current('tools/call', { name: 'execute', arguments: { steps } }))
     expect(response.status).toBe(200)
+    const wire = (await response.clone().arrayBuffer()).byteLength
     const { result } = await rpc(response)
     const text = result?.content?.[0]?.text ?? ''
     return {
         isError: result?.isError === true,
         text,
+        wire,
         results: text.startsWith('{') ? (JSON.parse(text) as { results: Result[] }).results : []
     }
 }
@@ -422,6 +431,9 @@ describe('the HTTP of the server', () => {
             (await handle(current('tools/list', {}, headers))).status
         expect(await statusOf({ origin: 'https://weeds.example' })).toBe(403)
         expect(await statusOf({ origin: 'null' })).toBe(403)
+        // The same host with another scheme or port is another origin.
+        expect(await statusOf({ origin: 'http://garden.example' })).toBe(403)
+        expect(await statusOf({ origin: 'https://garden.example:8443' })).toBe(403)
         expect(await statusOf({ origin: ORIGIN })).toBe(200)
         expect(await statusOf({ 'content-type': 'text/plain' })).toBe(415)
         expect(await statusOf({ accept: 'text/event-stream' })).toBe(406)
@@ -502,7 +514,7 @@ describe('the limits of the callers', () => {
     })
 
     test('a used-up day answers with an error that an agent can read, and reads nothing', async () => {
-        const { handle, state } = serverOn({ cap: { take: () => Promise.resolve(false) } })
+        const { handle, state } = serverOn({ cap: { take: () => Promise.resolve('day') } })
         const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
         expect(isError).toBe(true)
         expect(text).toContain('00:00 UTC')
@@ -515,10 +527,84 @@ describe('the limits of the callers', () => {
         })
         const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
         expect(isError).toBe(true)
-        expect(text).toContain('closed')
+        expect(text).toContain('not available now')
         expect(text).not.toContain('object')
         expect(state.requests).toHaveLength(0)
         expect(state.reported).toEqual(['the daily limit does not answer'])
+    })
+
+    test('a used-up share of one client says so, in another text than the day', async () => {
+        const { handle, state } = serverOn({ cap: { take: () => Promise.resolve('share') } })
+        const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
+        expect(isError).toBe(true)
+        expect(text).toContain('your share')
+        expect(text).toContain(String(CALLS_PER_CLIENT))
+        expect(text).toContain('00:00 UTC')
+        expect(text).not.toContain('all its callers')
+        expect(state.requests).toHaveLength(0)
+    })
+
+    test('each client has its own count, and an IPv6 client is its /64', async () => {
+        const rate: string[] = []
+        const day: string[] = []
+        const { handle } = serverOn({
+            limiter: {
+                limit: ({ key }) => {
+                    rate.push(key)
+                    return Promise.resolve({ success: true })
+                }
+            },
+            cap: {
+                take: (client) => {
+                    day.push(client)
+                    return Promise.resolve('open')
+                }
+            }
+        })
+        const steps = [step('a', 'recent_notes', {})]
+        for (const address of ['192.0.2.7', '192.0.2.8', '2001:db8:1:2:3:4:5:6']) {
+            const params = { name: 'execute', arguments: { steps } }
+            await handle(current('tools/call', params, { 'cf-connecting-ip': address }))
+        }
+        const clients = ['192.0.2.7', '192.0.2.8', '2001:db8:1:2::/64']
+        expect([rate, day]).toEqual([clients, clients])
+    })
+
+    /** Answers a request with the time of the counts passed. */
+    async function afterCountTime<T>(ask: () => Promise<T>): Promise<T | 'no answer'> {
+        jest.useFakeTimers()
+        try {
+            const answer = ask()
+            for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
+            jest.advanceTimersByTime(COUNT_TIME)
+            let result: T | 'no answer' = 'no answer'
+            void answer.then((value) => {
+                result = value
+            })
+            for (let turn = 0; turn < 200; turn += 1) await Promise.resolve()
+            return result
+        } finally {
+            jest.useRealTimers()
+        }
+    }
+
+    test('a rate limit or a daily cap that hangs closes the server in some seconds', async () => {
+        const never = new Promise<never>(() => undefined)
+        expect(COUNT_TIME).toBeLessThanOrEqual(5000)
+        const rate = serverOn({ limiter: { limit: () => never } })
+        const limited = await afterCountTime(() => rate.handle(current('tools/list')))
+        expect(limited).not.toBe('no answer')
+        expect(limited).toMatchObject({ status: 503 })
+        expect(rate.state.reported).toEqual(['the rate limit does not answer'])
+        const day = serverOn({ cap: { take: () => never } })
+        const params = {
+            name: 'execute',
+            arguments: { steps: [step('a', 'recent_notes', {})] }
+        }
+        const closed = await afterCountTime(() => day.handle(current('tools/call', params)))
+        expect(closed).not.toBe('no answer')
+        expect(day.state.reported).toEqual(['the daily limit does not answer'])
+        expect(day.state.requests).toHaveLength(0)
     })
 
     test('the day counts the calls of execute that are right, and no other request', async () => {
@@ -772,6 +858,20 @@ describe('the steps of a call', () => {
         expect(results[1]?.error).toContain('No published note has this path')
     })
 
+    test('cut a title of a reference to the length of a text, never inside a sign', async () => {
+        const title = `${'🌱'.repeat(TEXT_LENGTH)} and more`
+        const { handle } = serverOn({ notes: [{ title }] })
+        const { results } = await run(handle, [
+            step('all', 'recent_notes', {}, false),
+            step('type', 'list_notes', { type: { $from: 'all', pick: 'title' } })
+        ])
+        // The value passes the check: only the type is not there.
+        expect(results[0]?.error).toContain('No note type has this name')
+        expect(cutText(title, TEXT_LENGTH)).toBe('🌱'.repeat(TEXT_LENGTH))
+        expect(cutText('🌱🌱', 1).isWellFormed()).toBe(true)
+        expect(cutText('short', TEXT_LENGTH)).toBe('short')
+    })
+
     test('say that a reference found nothing', async () => {
         const { handle } = serverOn()
         const { results } = await run(handle, [
@@ -837,6 +937,19 @@ describe('the limits of a call', () => {
         expect(isError).toBe(true)
         expect(text).toContain(`the limit is ${String(ANSWER_BYTES)}`)
         expect(text.length).toBeLessThan(500)
+    })
+
+    // The text of the answer is JSON in JSON: a quote of a note is four bytes in the response.
+    test('count the bytes of the response, not the ones of the text in it', async () => {
+        const { handle } = serverOn({
+            notes: ['A', 'B', 'C'].map((title) => ({ title, text: markdown('"'.repeat(20_000)) }))
+        })
+        const one = await run(handle, [step('a', 'read_note', { paths: ['/A'] })])
+        expect([one.isError, one.wire > 80_000]).toEqual([false, true])
+        const two = await run(handle, [step('a', 'read_note', { paths: ['/A', '/B'] })])
+        expect(two.isError).toBe(true)
+        expect(two.text).toContain(`the limit is ${String(ANSWER_BYTES)}`)
+        expect(two.wire).toBeLessThan(ANSWER_BYTES)
     })
 
     test('give the text of a note with all rights reserved alone', async () => {
@@ -957,7 +1070,37 @@ describe('the path of a note', () => {
         const { results } = await run(away.handle, [step('a', 'read_note', { paths: ['/Old'] })])
         expect(results[0]?.notes?.[0]?.['problem']).toContain('no note')
         expect(away.state.requests).toHaveLength(1)
+        // The binding must never follow a redirect by itself.
+        expect(away.state.requests[0]?.redirect).toBe('manual')
     })
+
+    test.each(['/', '/-/recent/updated', '/-/graph/facts.json', '/.well-known/x', '/a%2Fb'])(
+        'says that a redirect to %s leads to no note, does not read it, and goes on',
+        async (location) => {
+            const { handle, state } = serverOn({
+                first: ({ url }) =>
+                    url.endsWith('/Old')
+                        ? new Response(null, { status: 301, headers: { location } })
+                        : undefined
+            })
+            const { isError, results } = await run(handle, [
+                step('a', 'read_note', { paths: ['/Old', '/Soil'] }),
+                step('b', 'read_note', { paths: ['/Water'] })
+            ])
+            expect(isError).toBe(false)
+            expect(results[0]?.notes?.[0]).toEqual({
+                path: '/Old',
+                problem: 'This path leads to no note.'
+            })
+            expect(results[0]?.notes?.[1]?.['noteText']).toBeDefined()
+            expect(results[1]?.notes?.[0]?.['noteText']).toBeDefined()
+            expect(state.requests.map(({ url }) => new URL(url).pathname)).toEqual([
+                '/Old',
+                '/Soil',
+                '/Water'
+            ])
+        }
+    )
 })
 
 describe('a note that the author took back', () => {
@@ -1029,7 +1172,159 @@ describe('a site that changes between two reads', () => {
     })
 })
 
+describe('the data that an isolate keeps', () => {
+    const isLoad = ({ url }: Request): boolean => url.endsWith(GRAPH_DATA_PATH)
+    const list = (handle: Handle) => run(handle, [step('a', 'recent_notes', {})])
+    const at = <T>(count: number, make: () => Promise<T>): Promise<T[]> =>
+        Promise.all(Array.from({ length: count }, make))
+
+    test('is loaded one time for calls that come together', async () => {
+        const { handle, state } = serverOn({
+            first: async () => {
+                await Bun.sleep(5)
+                return undefined
+            }
+        })
+        const answers = await at(6, () => list(handle))
+        expect(answers.every(({ isError }) => !isError)).toBe(true)
+        expect(state.requests.filter(isLoad)).toHaveLength(1)
+    })
+
+    test('is dropped when the site has another build of the same revisions', async () => {
+        const { handle, state } = serverOn()
+        await list(handle)
+        const other = release(GARDEN.slice(0, 2), 'a')
+        state.release = {
+            ...other,
+            record: other.record.replace('2031-05-01', '2031-05-02')
+        }
+        expect(titles((await list(handle)).results[0])).toEqual(['Soil', 'Compost'])
+    })
+
+    /** The record of an output that was deployed by hand: it names no content revision. */
+    const byHand = ({ url }: Request): Response | undefined =>
+        url.endsWith('/-/deployment.json')
+            ? Response.json({ contentRevision: null, siteRevision: 'e', builtAt: 'x' })
+            : undefined
+
+    test('is not kept for a release that has no content revision', async () => {
+        const { handle, state } = serverOn({ first: byHand })
+        await list(handle)
+        state.release = release(GARDEN.slice(0, 2), 'b')
+        expect(titles((await list(handle)).results[0])).toEqual(['Soil', 'Compost'])
+    })
+
+    test('is loaded a few times at once at most, and the other calls wait', async () => {
+        let running = 0
+        let most = 0
+        const { handle } = serverOn({
+            first: async (request) => {
+                if (isLoad(request)) {
+                    running += 1
+                    most = Math.max(most, running)
+                    await Bun.sleep(20)
+                    running -= 1
+                }
+                return byHand(request)
+            }
+        })
+        const answers = await at(LOADS_AT_ONCE + 2, () => list(handle))
+        expect(answers.every(({ isError }) => !isError)).toBe(true)
+        expect(most).toBe(LOADS_AT_ONCE)
+    })
+
+    /** A server whose first loads never end, as the ones of a call that its client left. */
+    function hanging(count: number, answerOf: Answer = () => undefined) {
+        const clock = { ahead: 0 }
+        let hung = 0
+        const server = serverOn({
+            now: () => Date.now() + clock.ahead,
+            first: (request) => {
+                if (isLoad(request) && hung < count) {
+                    hung += 1
+                    return new Promise(() => undefined)
+                }
+                return answerOf(request)
+            }
+        })
+        for (let call = 0; call < count; call += 1) void list(server.handle)
+        return { ...server, clock }
+    }
+
+    test('is loaded by another call when the load of the first one does not end', async () => {
+        const { handle, clock } = hanging(1)
+        await Bun.sleep(5)
+        const second = list(handle)
+        await Bun.sleep(60)
+        clock.ahead = LOAD_TIME
+        // Soon after its time, not at the end of the longest wait.
+        const late = Bun.sleep(2000).then(() => undefined)
+        expect((await Promise.race([second, late]))?.isError).toBe(false)
+    })
+
+    test('says that the server is busy while loads hang, and only for their time', async () => {
+        const { handle, clock, state } = hanging(LOADS_AT_ONCE, byHand)
+        await Bun.sleep(5)
+        const waiting = list(handle)
+        await Bun.sleep(60)
+        expect(state.requests.filter(isLoad)).toHaveLength(LOADS_AT_ONCE)
+        clock.ahead = SITE_TIME
+        expect((await waiting).isError).toBe(false)
+    })
+
+    test('has the license of the header block only, never one of the text of a note', async () => {
+        const claim = '\nlicense: "CC0-1.0"\ncontent_class: "own"\n'
+        const { handle } = serverOn({
+            notes: [
+                { title: 'Bare', text: `---\ntitle: "Bare"\n---\n${claim}` },
+                { title: 'None', text: claim }
+            ]
+        })
+        for (const path of ['/Bare', '/None']) {
+            const { results } = await run(handle, [step('a', 'read_note', { paths: [path] })])
+            expect(results[0]?.notes?.[0]).toMatchObject({
+                license: 'unknown',
+                contentClass: 'unknown'
+            })
+        }
+    })
+})
+
 describe('a site that fails', () => {
+    test('for a note says to try again, not that the note is not there', async () => {
+        const { handle, state } = serverOn({ first: () => new Response('x', { status: 503 }) })
+        const { isError, results } = await run(handle, [
+            step('a', 'read_note', { paths: ['/Soil'] })
+        ])
+        expect(isError).toBe(true)
+        expect(results[0]?.error).toContain('could not give a note. Try again')
+        expect(state.reported).toEqual(['the site does not give an answer'])
+    })
+
+    test('and does not answer ends the call at the time limit of the reads', async () => {
+        const time = new AbortController()
+        const limit = spyOn(AbortSignal, 'timeout').mockReturnValue(time.signal)
+        try {
+            const { handle } = serverOn({
+                first: ({ signal }) =>
+                    new Promise((_, reject) => {
+                        signal.addEventListener('abort', () => {
+                            reject(new Error('aborted'))
+                        })
+                    })
+            })
+            const call = run(handle, [step('a', 'read_note', { paths: ['/Soil'] })])
+            await Bun.sleep(5)
+            expect(limit).toHaveBeenCalledWith(SITE_TIME)
+            time.abort()
+            const late = Bun.sleep(1000).then(() => undefined)
+            const ended = await Promise.race([call, late])
+            expect(ended?.results[0]?.error).toContain('The site did not answer')
+        } finally {
+            limit.mockRestore()
+        }
+    })
+
     const text = 'secret inside'
     const broken: [string, Answer][] = [
         ['throws', () => Promise.reject(new Error(text))],

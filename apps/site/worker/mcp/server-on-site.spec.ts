@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     canonicalPath,
@@ -55,7 +55,7 @@ async function siteFetch(request: Request): Promise<Response> {
 const server = createMcpServer({
     site: { fetch: siteFetch },
     limiter: { limit: () => Promise.resolve({ success: true }) },
-    cap: { take: () => Promise.resolve(true) },
+    cap: { take: () => Promise.resolve('open') },
     report: () => undefined
 })
 
@@ -63,6 +63,7 @@ interface Row {
     readonly title: string
     readonly path: string
     readonly type?: string
+    readonly updated?: string
     readonly tags?: string[]
     readonly way?: string
 }
@@ -203,6 +204,26 @@ describe('the MCP server on the built site', () => {
             ).toBe(true)
         }
     }, 60_000)
+
+    test('gives the day that the index for agents gives each note', async () => {
+        const days = new Map<string, string | undefined>()
+        const folder = join(site?.dist ?? '', '-', 'llms')
+        for (const name of await readdir(folder, { recursive: true })) {
+            if (!name.endsWith('.txt')) continue
+            for (const line of (await readFile(join(folder, name), 'utf8')).split('\n')) {
+                const path = /\/-\/md(\/.*?)\.md\)/u.exec(line)?.[1]
+                if (path === undefined) continue
+                days.set(path, [...line.matchAll(/\d{4}-\d{2}-\d{2}/gu)].at(-1)?.[0])
+            }
+        }
+        let compared = 0
+        for (const { path, updated } of await allNotes()) {
+            if (!days.has(path)) continue
+            expect(updated, path).toBe(days.get(path))
+            if (updated !== undefined) compared += 1
+        }
+        expect(compared).toBeGreaterThan(100)
+    })
 
     test('holds nothing of a note that is unpublished or was never published', async () => {
         const path = canonicalPath(GONE_NOTE)
