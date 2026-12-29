@@ -16,6 +16,7 @@ import {
     mapPartFile,
     mapPartFrom,
     MAX_VARIANT_PIXELS,
+    MCP_SERVER_CARD_FILE,
     PAGE_POLICY_FILE,
     pagePolicyFrom,
     RESOLVER_MAP_FILE,
@@ -433,6 +434,34 @@ export async function checkOutputAnalytics(
         return `the output has the analytics of the site id ${built.siteId}, not the ones of the target (${wanted.siteId}): build it for this target`
     }
     return undefined
+}
+
+/**
+ * Why the MCP server that a built output names is not the one of the target
+ * (issue 23), or `undefined` when it is. The files that name the server name
+ * the host of the build, so an output of `--dist` for another host would send
+ * the agents there. An output with no server card names no server.
+ */
+export async function checkOutputServer(
+    folder: string,
+    target: DeployTarget
+): Promise<string | undefined> {
+    const text = await readFile(join(folder, ...MCP_SERVER_CARD_FILE.split('/')), 'utf8').catch(
+        () => undefined
+    )
+    if (text === undefined) {
+        return undefined
+    }
+    let host: string | undefined
+    try {
+        const card = JSON.parse(text) as { remotes: { url: string }[] }
+        host = card.remotes.map(({ url }) => new URL(url).host)[0]
+    } catch {
+        host = undefined
+    }
+    return host === target.host
+        ? undefined
+        : `the output names the MCP server of ${host ?? 'no host'}, not the one of the target (${target.host}): build it for this target`
 }
 
 /** The limits of the host for one release: a Worker version and its static files (BUILD-08). */

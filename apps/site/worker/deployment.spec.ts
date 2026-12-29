@@ -15,6 +15,7 @@ import {
     fileCountWarning,
     hostedFiles,
     checkOutputPolicy,
+    checkOutputServer,
     deploymentRecordFrom,
     deployToken,
     headersFile,
@@ -24,6 +25,7 @@ import {
     withoutTokens,
     workerConfiguration
 } from './deployment.ts'
+import { serverCard } from '../src/mcp-discovery.ts'
 import { titleFilesOf } from '../src/search/title-files.ts'
 import { titleIndexOf } from '../src/search/titles.ts'
 
@@ -411,6 +413,37 @@ describe('the analytics of a built output', () => {
             const of = target === undefined ? PREVIEW : { ...PREVIEW, analytics: target }
             expect(await checkOutputAnalytics(folder, of)).toContain('analytics')
         })
+    })
+})
+
+// Issue 23: the files that name the MCP server name the one of the host of the
+// build, so an output that was built for another host never goes to the target.
+describe('the MCP server that a built output names', () => {
+    const checked = async (card?: string): Promise<string | undefined> => {
+        let refusal: string | undefined
+        await withFolder(async (folder) => {
+            await mkdir(join(folder, '-'))
+            if (card !== undefined) {
+                await writeFile(join(folder, '-', 'mcp-server-card.json'), card)
+            }
+            refusal = await checkOutputServer(folder, PREVIEW)
+        })
+        return refusal
+    }
+
+    test('accepts an output of the host of the target, and one with no server card', async () => {
+        const card = JSON.stringify(serverCard(`https://${PREVIEW.host}`))
+        expect(await checked(card)).toBeUndefined()
+        expect(await checked()).toBeUndefined()
+    })
+
+    test('refuses an output of another host, or with a card that names none', async () => {
+        const other = await checked(JSON.stringify(serverCard('https://notes.example')))
+        expect(other).toContain('notes.example')
+        expect(other).toContain('build it for this target')
+        for (const card of ['{', 'null', '{}', '{"remotes":[]}', '{"remotes":[{"url":"x"}]}']) {
+            expect(await checked(card), card).toContain('build it for this target')
+        }
     })
 })
 

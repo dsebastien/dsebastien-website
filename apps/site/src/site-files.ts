@@ -10,6 +10,7 @@ import {
     GRAPH_PATH,
     LIBRARY_PATH,
     MANIFEST_PATH,
+    MCP_SERVER_CARD_FILE,
     MCP_SERVER_CARD_PATH,
     OFFLINE_PATH,
     RECENT_PATH,
@@ -37,9 +38,6 @@ export const BING_SITE_AUTH_PATH = '/BingSiteAuth.xml'
 
 /** The file of the AI Catalog (issue 23): a plain name, not under a folder that starts with a dot. */
 const AI_CATALOG_FILE = '-/ai-catalog.json'
-
-/** The file of the server card of the MCP server (issue 23). */
-const MCP_SERVER_CARD_FILE = '-/mcp-server-card.json'
 
 // The files of the build, by what they are, and the resolver map that leads
 // each path of the site to one of them. A generated file lives under `-/`
