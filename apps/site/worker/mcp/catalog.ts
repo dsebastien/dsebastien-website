@@ -360,11 +360,19 @@ export function keptCatalog(now: () => number): (site: Site) => Promise<Catalog>
                 waited = true
             }
             // The release can have left the site during the wait (a takedown).
-            if (waited && (await liveRelease(site)).key !== live.key) continue
-            if (kept?.key === live.key) return kept.catalog
+            const left = async (): Promise<boolean> =>
+                waited && (await liveRelease(site)).key !== live.key
+            if (kept?.key === live.key) {
+                const { catalog } = kept
+                if (await left()) continue
+                return catalog
+            }
+            // The place is taken before any other read: a wait between the look and the
+            // place would let every call that waited start a load.
             const own = { key: live.key, start: now() }
             loads.push(own)
             try {
+                if (await left()) continue
                 const catalog = await load(site, live)
                 if (catalog !== undefined) {
                     if (live.content !== null) kept = { key: live.key, catalog }

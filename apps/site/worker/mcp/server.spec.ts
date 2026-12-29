@@ -1599,6 +1599,51 @@ describe('the data that an isolate keeps', () => {
         expect(titles((await waiting).results[0])).toEqual(['Soil', 'Compost'])
     })
 
+    /** A server whose first load waits, then fails. */
+    function failingOnce() {
+        const gate = Promise.withResolvers<undefined>()
+        let loads = 0
+        const server = serverOn({
+            first: async (request) => {
+                // Every read takes a moment, so the calls that wait go on together.
+                await Bun.sleep(2)
+                if (!isLoad(request)) return undefined
+                loads += 1
+                if (loads > 1) return undefined
+                await gate.promise
+                return new Response('inside', { status: 503 })
+            }
+        })
+        return { ...server, fail: gate.resolve }
+    }
+
+    test('is loaded one time more for all the calls that waited for a load that fails', async () => {
+        const { handle, state, fail } = failingOnce()
+        const loading = list(handle)
+        await Bun.sleep(20)
+        const waiting = at(50, () => list(handle))
+        await Bun.sleep(60)
+        fail(undefined)
+        expect((await loading).isError).toBe(true)
+        expect((await waiting).every(({ isError }) => !isError)).toBe(true)
+        expect(state.requests.filter(isLoad)).toHaveLength(2)
+    })
+
+    test('of a release that left is not loaded by a call that waited for it', async () => {
+        const { handle, state, fail } = failingOnce()
+        const loading = list(handle)
+        await Bun.sleep(20)
+        const waiting = list(handle)
+        await Bun.sleep(60)
+        // A takedown goes live, then the load of the first call fails.
+        state.release = release(GARDEN.slice(0, 2), 'b')
+        fail(undefined)
+        expect((await loading).isError).toBe(true)
+        expect(titles((await waiting).results[0])).toEqual(['Soil', 'Compost'])
+        // The failed load, and the one of the new release: none with the old name.
+        expect(state.requests.filter(isLoad)).toHaveLength(2)
+    })
+
     test('is dropped when the site has another build of the same revisions', async () => {
         const { handle, state } = serverOn()
         await list(handle)
@@ -1669,6 +1714,20 @@ describe('the data that an isolate keeps', () => {
         // Soon after its time, not at the end of the longest wait.
         const late = Bun.sleep(2000).then(() => undefined)
         expect((await Promise.race([second, late]))?.isError).toBe(false)
+    })
+
+    test('is loaded one time more for all the calls when the client of the first one leaves', async () => {
+        const { handle, clock, state } = hanging(1, async () => {
+            await Bun.sleep(2)
+            return undefined
+        })
+        await Bun.sleep(20)
+        const waiting = at(50, () => list(handle))
+        await Bun.sleep(60)
+        expect(state.requests.filter(isLoad)).toHaveLength(1)
+        clock.ahead = LOAD_TIME
+        expect((await waiting).every(({ isError }) => !isError)).toBe(true)
+        expect(state.requests.filter(isLoad)).toHaveLength(2)
     })
 
     test('says that the server is busy while loads hang, and only for their time', async () => {
