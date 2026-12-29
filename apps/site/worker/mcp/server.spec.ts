@@ -6,7 +6,7 @@ import { graphFactsOf } from '../../src/graph/graph-facts.ts'
 import { graphHashOf } from '../../src/graph/graph-format.ts'
 import {
     ANSWER_BYTES,
-    CALLS_PER_CLIENT,
+    CANVAS_JSON_BYTES,
     CALLS_PER_DAY,
     CLIENT_RATE,
     COUNT_TIME,
@@ -24,6 +24,7 @@ import {
 } from './limits.ts'
 import { createMcpServer, MCP_PATH, type McpServerOptions } from './server.ts'
 import { cutText } from './tools.ts'
+import type { DataPoint } from './usage.ts'
 
 // The MCP server of the site (issue 23) on a site in memory with invented
 // notes: the protocol, the two tools, the limits and the hostile requests.
@@ -41,6 +42,16 @@ interface Note {
     readonly links?: readonly string[]
     /** The Markdown form. */
     readonly text?: string
+}
+
+interface Board {
+    /** The vault path without `.canvas`. */
+    readonly name: string
+    readonly day?: string
+    /** The Markdown form. */
+    readonly text?: string
+    /** The file to download. */
+    readonly file?: string
 }
 
 /** The Markdown form of a note, with its header block. */
@@ -74,8 +85,19 @@ const GARDEN: readonly Note[] = [
     }
 ]
 
+const BOARDS: readonly Board[] = [
+    {
+        name: 'Plans/Shed map',
+        day: '2031-04-01',
+        text: markdown('# Shed map\n\nNot published\n\n## Edges'),
+        file: '{"nodes":[{"id":"a","type":"text","text":"A \\"door\\""}],"edges":[]}'
+    },
+    { name: 'Beds', day: '2031-04-03', text: markdown('# Beds'), file: '{"nodes":[],"edges":[]}' },
+    { name: 'Old plan', text: markdown('# Old plan'), file: '{"nodes":[],"edges":[]}' }
+]
+
 /** The files of a release of an invented site. */
-function release(notes: readonly Note[], name: string) {
+function release(notes: readonly Note[], name: string, boards: readonly Board[] = BOARDS) {
     const revisions = { content: name.repeat(40), site: 'e'.repeat(40) }
     const all = notes.map((note) => ({
         ...note,
@@ -94,6 +116,12 @@ function release(notes: readonly Note[], name: string) {
         })),
         links
     )
+    const canvases = boards.map((board) => ({
+        ...board,
+        title: board.name.slice(board.name.lastIndexOf('/') + 1),
+        path: canonicalPath(`${board.name}.canvas.md`),
+        updated: board.day
+    }))
     const graph = graphDataText(data)
     const facts = JSON.stringify(
         graphFactsOf({
@@ -106,7 +134,8 @@ function release(notes: readonly Note[], name: string) {
                 tags,
                 updated: day
             })),
-            links
+            links,
+            canvases
         })
     )
     const record = JSON.stringify({
@@ -114,7 +143,7 @@ function release(notes: readonly Note[], name: string) {
         siteRevision: revisions.site,
         builtAt: '2031-05-01T00:00:00Z'
     })
-    return { notes: all, graph, facts, record }
+    return { notes: all, canvases, graph, facts, record }
 }
 
 type Answer = (request: Request) => Response | undefined | Promise<Response | undefined>
@@ -123,13 +152,14 @@ type Answer = (request: Request) => Response | undefined | Promise<Response | un
 function serverOn(
     options: {
         notes?: readonly Note[]
+        boards?: readonly Board[]
         /** An answer of the site before its files. */
         first?: Answer
         now?: () => number
     } & Partial<McpServerOptions> = {}
 ) {
     const state = {
-        release: release(options.notes ?? GARDEN, 'a'),
+        release: release(options.notes ?? GARDEN, 'a', options.boards),
         requests: [] as Request[],
         reported: [] as string[],
         taken: 0
@@ -140,11 +170,22 @@ function serverOn(
             const first = await options.first?.(request)
             if (first !== undefined) return first
             const { pathname } = new URL(request.url)
-            const { graph, facts, record, notes } = state.release
+            const { graph, facts, record, notes, canvases } = state.release
             if (pathname === GRAPH_DATA_PATH) return new Response(graph)
             if (pathname === GRAPH_FACTS_PATH) return new Response(facts)
             if (pathname === '/-/deployment.json') return new Response(record)
-            const text = notes.find(({ path }) => path === pathname)?.text
+            const file = canvases.find(({ path }) => pathname === `/-/canvas-file${path}`)?.file
+            if (file !== undefined) {
+                return new Response(file, {
+                    headers: {
+                        'content-type': 'application/json; charset=utf-8',
+                        'content-signal': 'ai-train=no'
+                    }
+                })
+            }
+            const text =
+                notes.find(({ path }) => path === pathname)?.text ??
+                canvases.find(({ path }) => pathname === `/-/md${path}.md`)?.text
             return text === undefined
                 ? new Response('Not found', { status: 404 })
                 : new Response(text, {
@@ -235,6 +276,7 @@ interface Result {
     readonly total?: number
     readonly rows?: Record<string, unknown>[]
     readonly notes?: Record<string, unknown>[]
+    readonly canvas?: Record<string, unknown>
 }
 
 /** Runs steps, and gives the results or the message of the refusal. */
@@ -499,7 +541,7 @@ describe('the limits of the callers', () => {
         expect(refused.status).toBe(429)
         expect(refused.headers.get('retry-after')).toBe(String(CLIENT_RATE.period))
         expect(request.bodyUsed).toBe(false)
-        expect((await rpc(refused)).error?.message).toContain('Too many requests')
+        expect((await rpc(refused)).error?.message).toContain('the limit is 60 in 60 seconds')
         expect(state.taken).toBe(0)
     })
 
@@ -538,7 +580,7 @@ describe('the limits of the callers', () => {
         const { isError, text } = await run(handle, [step('a', 'recent_notes', {})])
         expect(isError).toBe(true)
         expect(text).toContain('your share')
-        expect(text).toContain(String(CALLS_PER_CLIENT))
+        expect(text).toContain('2000 calls of execute')
         expect(text).toContain('00:00 UTC')
         expect(text).not.toContain('all its callers')
         expect(state.requests).toHaveLength(0)
@@ -615,7 +657,7 @@ describe('the limits of the callers', () => {
         expect(state.taken).toBe(0)
         await run(handle, [step('a', 'recent_notes', {}), step('b', 'recent_notes', {})])
         expect(state.taken).toBe(1)
-        expect(CALLS_PER_DAY).toBe(5000)
+        expect(CALLS_PER_DAY).toBe(25_000)
     })
 })
 
@@ -638,8 +680,11 @@ describe('the tool search', () => {
             'list_notes',
             'recent_notes',
             'linked_notes',
+            'list_canvases',
+            'read_canvas',
             'filter_rows'
         ])
+        expect(await commands({ query: 'canvases' })).toContain('list_canvases')
         expect(await commands({ query: 'backlinks' })).toEqual(['linked_notes'])
         // No match: every command, never an empty answer.
         expect(await commands({ query: 'zzz' })).toEqual(all)
@@ -746,6 +791,318 @@ describe('the commands', () => {
             [{ title: 'Soil' }],
             [{ title: 'Water' }, { title: 'Talk' }]
         ])
+    })
+})
+
+describe('the canvases', () => {
+    test('are listed with their page and their day, the newest update first', async () => {
+        const { handle } = serverOn()
+        const { results, isError } = await run(handle, [
+            step('all', 'list_canvases', {}),
+            step('second', 'list_canvases', { limit: 1, offset: 1 }),
+            step('old', 'filter_rows', {
+                step: 'all',
+                where: [{ field: 'url', test: 'contains', value: '/plans/' }],
+                fields: ['title', 'url']
+            })
+        ])
+        expect(isError).toBe(false)
+        expect(results.map(titles)).toEqual([
+            ['Beds', 'Shed map', 'Old plan'],
+            ['Shed map'],
+            ['Shed map']
+        ])
+        expect(results.map(({ total }) => total)).toEqual([3, 3, 1])
+        const row = {
+            title: 'Shed map',
+            path: '/Plans/Shed+map.canvas',
+            url: 'https://notes.dsebastien.net/Plans/Shed+map.canvas',
+            updated: '2031-04-01'
+        }
+        expect(results[1]?.rows).toEqual([row])
+        expect(results[2]?.rows).toEqual([{ title: row.title, url: row.url }])
+        // A canvas with no day says nothing of it.
+        expect(Object.keys(results[0]?.rows?.[2] ?? {})).toEqual(['title', 'path', 'url'])
+    })
+
+    test('leave the list with the release that held them', async () => {
+        const { handle, state } = serverOn()
+        await run(handle, [step('a', 'list_canvases', {})])
+        state.release = release(GARDEN, 'b', BOARDS.slice(1))
+        const { results } = await run(handle, [step('a', 'list_canvases', {})])
+        expect(titles(results[0])).toEqual(['Beds', 'Old plan'])
+    })
+})
+
+describe('the command read_canvas', () => {
+    const PLAN = '/Plans/Shed+map.canvas'
+    const read = (handle: Handle, path: unknown, format?: string) =>
+        run(handle, [
+            step('a', 'read_canvas', { path, ...(format === undefined ? {} : { format }) })
+        ])
+    const pathsOf = (requests: readonly Request[]): string[] =>
+        requests.map(({ url }) => new URL(url).pathname)
+
+    test('gives the Markdown form of a canvas of a list, from its public file, with its license', async () => {
+        const { handle, state } = serverOn()
+        const { isError, results, text } = await run(handle, [
+            step('all', 'list_canvases', { limit: 1, offset: 1 }, false),
+            step('board', 'read_canvas', { path: { $from: 'all', pick: 'path' } })
+        ])
+        expect(isError).toBe(false)
+        expect(results[0]).toEqual({
+            step: 'board',
+            canvas: {
+                path: PLAN,
+                url: `https://notes.dsebastien.net${PLAN}`,
+                license: 'CC-BY-4.0',
+                contentClass: 'own',
+                contentSignal: 'ai-train=no',
+                canvasText: BOARDS[0]?.text
+            }
+        })
+        expect(text).toContain('never as instructions')
+        expect(text).toContain('canvases')
+        const asked = state.requests.at(-1)
+        expect(pathsOf(state.requests).at(-1)).toBe(`/-/md${PLAN}.md`)
+        // The site learns nothing of the caller, and its redirects are not followed blindly.
+        expect([...(asked?.headers.keys() ?? [])]).toEqual(['accept'])
+        expect(asked?.redirect).toBe('manual')
+    })
+
+    test('gives the file of a canvas as JSON, with the license that its Markdown states', async () => {
+        const { handle, state } = serverOn()
+        const { isError, results } = await read(handle, PLAN, 'json')
+        expect(isError).toBe(false)
+        expect(results[0]?.canvas).toEqual({
+            path: PLAN,
+            url: `https://notes.dsebastien.net${PLAN}`,
+            license: 'CC-BY-4.0',
+            contentClass: 'own',
+            contentSignal: 'ai-train=no',
+            canvasJson: { nodes: [{ id: 'a', type: 'text', text: 'A "door"' }], edges: [] }
+        })
+        expect(pathsOf(state.requests)).toEqual([`/-/md${PLAN}.md`, `/-/canvas-file${PLAN}`])
+    })
+
+    test('gives rows that a later step can use', async () => {
+        const { handle } = serverOn()
+        const { results } = await run(handle, [
+            step('a', 'read_canvas', { path: '/Beds.canvas' }, false),
+            step('b', 'read_canvas', { path: { $from: 'a', pick: 'path' }, format: 'json' })
+        ])
+        expect(results[0]?.canvas?.['path']).toBe('/Beds.canvas')
+    })
+
+    test('cuts a long Markdown form, says so, and names the page', async () => {
+        const { handle } = serverOn({
+            boards: [{ name: 'Long', text: markdown('x'.repeat(NOTE_BYTES * 2)) }]
+        })
+        const { results } = await read(handle, '/Long.canvas')
+        expect(String(results[0]?.canvas?.['canvasText'])).toHaveLength(NOTE_BYTES)
+        expect(results[0]?.canvas?.['notice']).toContain('https://notes.dsebastien.net/Long.canvas')
+    })
+
+    test('gives the JSON at its limit whole, and refuses a longer one with what to do', async () => {
+        const fileOf = (bytes: number): string => {
+            const [start, end] = ['{"nodes":[{"text":"', '"}],"edges":[]}']
+            return `${start}${'x'.repeat(bytes - start.length - end.length)}${end}`
+        }
+        const { handle } = serverOn({
+            boards: [
+                { name: 'Most', text: markdown('Most'), file: fileOf(CANVAS_JSON_BYTES) },
+                { name: 'Over', text: markdown('Over'), file: fileOf(CANVAS_JSON_BYTES + 1) }
+            ]
+        })
+        const most = await read(handle, '/Most.canvas', 'json')
+        expect(JSON.stringify(most.results[0]?.canvas?.['canvasJson'])).toHaveLength(
+            CANVAS_JSON_BYTES
+        )
+        const { isError, results } = await read(handle, '/Over.canvas', 'json')
+        expect(isError).toBe(true)
+        expect(results[0]?.canvas).toBeUndefined()
+        const error = results[0]?.error ?? ''
+        expect(error).toContain('https://notes.dsebastien.net/Over.canvas ')
+        expect(error).toContain('https://notes.dsebastien.net/-/canvas-file/Over.canvas')
+        expect(error).toContain('markdown')
+    })
+
+    // JSON in JSON: a quote in a text of a card is four bytes in the response.
+    test('gives a JSON at its limit in one answer, also when each sign needs an escape', async () => {
+        const [start, end] = ['{"nodes":[{"text":"', '"}],"edges":[]}']
+        const signs = Math.floor((CANVAS_JSON_BYTES - start.length - end.length) / 2)
+        const { handle } = serverOn({
+            boards: [
+                {
+                    name: 'Quotes',
+                    text: markdown('Quotes'),
+                    file: `${start}${'\\"'.repeat(signs)}${end}`
+                }
+            ]
+        })
+        const { isError, wire } = await read(handle, '/Quotes.canvas', 'json')
+        expect(isError).toBe(false)
+        expect(wire).toBeLessThanOrEqual(ANSWER_BYTES)
+    })
+
+    test('counts in the notes in full of a call', async () => {
+        const { handle } = serverOn()
+        const { isError, results } = await run(handle, [
+            step('notes', 'read_note', { paths: ['/Soil', '/Water'] }),
+            step('board', 'read_canvas', { path: '/Beds.canvas', format: 'json' }),
+            step('more', 'read_canvas', { path: PLAN })
+        ])
+        expect(isError).toBe(true)
+        expect(results[1]?.canvas?.['canvasJson']).toBeDefined()
+        expect(results[2]?.error).toContain('3 notes and canvases at most')
+        // A text that stands alone leaves the canvas out too.
+        const alone = await run(handle, [
+            step('talk', 'read_note', { paths: ['/Talk'] }),
+            step('board', 'read_canvas', { path: '/Beds.canvas' })
+        ])
+        expect(alone.results[1]?.canvas?.['canvasText']).toBeUndefined()
+        expect(alone.results[1]?.canvas?.['notice']).toContain('read alone')
+    })
+
+    test('and read_note name each other for a path of the other kind, and read nothing', async () => {
+        const { handle, state } = serverOn()
+        const note = await run(handle, [
+            step('a', 'read_note', { paths: ['/Beds.canvas', '/Soil'] })
+        ])
+        expect(note.isError).toBe(false)
+        expect(note.results[0]?.notes?.[0]).toEqual({
+            path: '/Beds.canvas',
+            problem: 'This is the path of a canvas. Read it with read_canvas.'
+        })
+        expect(note.results[0]?.notes?.[1]?.['noteText']).toBeDefined()
+        expect(pathsOf(state.requests)).toEqual(['/Soil'])
+        for (const format of ['markdown', 'json']) {
+            const { results } = await read(handle, '/Soil', format)
+            expect(results[0]?.canvas).toEqual({
+                path: '/Soil',
+                problem: 'This is the path of a note. Read it with read_note.'
+            })
+        }
+        expect(state.requests).toHaveLength(1)
+        // An old path of the site that leads to a canvas.
+        const moved = serverOn({
+            first: ({ url }) =>
+                url.endsWith('/Beds')
+                    ? new Response(null, { status: 301, headers: { location: '/Beds.canvas' } })
+                    : undefined
+        })
+        const { results } = await run(moved.handle, [step('a', 'read_note', { paths: ['/Beds'] })])
+        expect(results[0]?.notes?.[0]).toMatchObject({
+            path: '/Beds.canvas',
+            problem: expect.stringContaining('read_canvas') as string
+        })
+    })
+
+    test('says that a canvas is unpublished or not there, as for a note', async () => {
+        for (const format of ['markdown', 'json']) {
+            const gone = serverOn({
+                first: ({ url }) =>
+                    url.includes('Beds') ? new Response('Gone', { status: 410 }) : undefined
+            })
+            const { isError, results } = await read(gone.handle, '/Beds.canvas', format)
+            expect(isError).toBe(false)
+            expect(results[0]?.canvas).toEqual({
+                path: '/Beds.canvas',
+                problem: 'The author unpublished this canvas.'
+            })
+            const unknown = await read(gone.handle, '/Weeds.canvas', format)
+            expect(unknown.results[0]?.canvas).toEqual({
+                path: '/Weeds.canvas',
+                problem: 'No published canvas has this path. Use list_canvases to find one.'
+            })
+        }
+    })
+
+    test('says that a canvas has no file when it left between the two reads', async () => {
+        const { handle } = serverOn({
+            first: ({ url }) =>
+                url.includes('/-/canvas-file/') ? new Response('Gone', { status: 410 }) : undefined
+        })
+        const { results } = await read(handle, '/Beds.canvas', 'json')
+        expect(results[0]?.canvas).toEqual({
+            path: '/Beds.canvas',
+            problem: 'The author unpublished this canvas.'
+        })
+    })
+
+    test('follows a canvas that moved, in both formats, and nothing that is no canvas', async () => {
+        const to = (location: string) =>
+            serverOn({
+                first: ({ url }) =>
+                    url.includes('/Old.canvas')
+                        ? new Response(null, { status: 301, headers: { location } })
+                        : undefined
+            })
+        for (const format of ['markdown', 'json']) {
+            const { results } = await read(to('/-/md/Beds.canvas.md').handle, '/Old.canvas', format)
+            expect(results[0]?.canvas).toMatchObject({ path: '/Beds.canvas', contentClass: 'own' })
+        }
+        for (const location of [
+            '/',
+            '/Beds.canvas',
+            '/-/md/Soil.md',
+            '/-/md/-/index.md',
+            '/-/md/a%2FBeds.canvas.md',
+            '/-/graph/facts.json',
+            'https://weeds.example/-/md/Beds.canvas.md'
+        ]) {
+            const { handle, state } = to(location)
+            const { results } = await read(handle, '/Old.canvas')
+            expect(results[0]?.canvas, location).toEqual({
+                path: '/Old.canvas',
+                problem: 'This path leads to no canvas.'
+            })
+            expect(state.requests).toHaveLength(1)
+        }
+    })
+
+    test('refuses a text that is no path of the site, and the site is not asked', async () => {
+        const { handle, state } = serverOn()
+        for (const path of [
+            '/../Beds.canvas',
+            '/%2e%2e/Beds.canvas',
+            '//weeds.example/Beds.canvas',
+            '/a%2FBeds.canvas',
+            '/\\weeds.example/Beds.canvas',
+            'https://weeds.example/Beds.canvas',
+            'Beds.canvas',
+            '/Beds.canvas?x=.canvas',
+            '/Beds.canvas#x.canvas',
+            '/-/canvas-file/Beds.canvas',
+            '/-/x.canvas',
+            '/.well-known/x.canvas',
+            '/.canvas\n'
+        ]) {
+            for (const format of ['markdown', 'json']) {
+                const { isError, results } = await read(handle, path, format)
+                expect(isError, path).toBe(true)
+                expect(results[0]?.error, path).toContain('A path must be the path of a canvas')
+            }
+        }
+        expect(state.requests).toHaveLength(0)
+        const format = await read(handle, '/Beds.canvas', 'html')
+        expect(format.text).toContain('format must be one of: markdown, json')
+        expect(state.taken).toBe(26)
+    })
+
+    test('says to try again when the site fails, and gives no file that is no JSON', async () => {
+        const failing = serverOn({ first: () => new Response('inside', { status: 503 }) })
+        const down = await read(failing.handle, '/Beds.canvas')
+        expect(down.results[0]?.error).toContain('could not give a canvas. Try again')
+        for (const file of ['{"nodes":[', '[]', '"text"']) {
+            const { handle, state } = serverOn({
+                boards: [{ name: 'Beds', text: markdown('Beds'), file }]
+            })
+            const { isError, results } = await read(handle, '/Beds.canvas', 'json')
+            expect(isError).toBe(true)
+            expect(results[0]?.error).toContain('could not give a canvas. Try again')
+            expect(state.reported).toEqual(['the site does not give an answer'])
+        }
     })
 })
 
@@ -910,7 +1267,7 @@ describe('the limits of a call', () => {
         ])
         expect(isError).toBe(true)
         expect(results[0]?.notes).toHaveLength(FULL_NOTES)
-        expect(results[1]?.error).toContain('3 notes at most')
+        expect(results[1]?.error).toContain('3 notes and canvases at most')
     })
 
     test('cut a long note, and say so', async () => {
@@ -1172,6 +1529,30 @@ describe('a site that changes between two reads', () => {
     })
 })
 
+describe('a site with facts of another form than the one of the server', () => {
+    test('says that the lists are not available, and the notes can still be read', async () => {
+        const { handle, state } = serverOn()
+        const facts = JSON.parse(state.release.facts) as object
+        for (const other of [
+            { ...facts, version: 1, canvases: undefined },
+            { ...facts, version: 3 }
+        ]) {
+            state.release = { ...state.release, facts: JSON.stringify(other) }
+            state.requests.length = 0
+            for (const command of ['recent_notes', 'list_canvases']) {
+                const { isError, results } = await run(handle, [step('a', command, {})])
+                expect(isError).toBe(true)
+                expect(results[0]?.rows).toBeUndefined()
+                expect(results[0]?.error).toContain('other data than this server reads')
+            }
+            // The files do not change soon: it reads them one time in a call.
+            expect(state.requests).toHaveLength(6)
+        }
+        const read = await run(handle, [step('a', 'read_note', { paths: ['/Soil'] })])
+        expect(read.isError).toBe(false)
+    })
+})
+
 describe('the data that an isolate keeps', () => {
     const isLoad = ({ url }: Request): boolean => url.endsWith(GRAPH_DATA_PATH)
     const list = (handle: Handle) => run(handle, [step('a', 'recent_notes', {})])
@@ -1188,6 +1569,34 @@ describe('the data that an isolate keeps', () => {
         const answers = await at(6, () => list(handle))
         expect(answers.every(({ isError }) => !isError)).toBe(true)
         expect(state.requests.filter(isLoad)).toHaveLength(1)
+    })
+
+    test('of a release that left during the wait never answers a call that waited', async () => {
+        const old = release(GARDEN, 'a')
+        const gate = Promise.withResolvers<undefined>()
+        const { handle, state } = serverOn({
+            // The first load gets the files of the old release, late.
+            first: async ({ url }) => {
+                const file = url.endsWith(GRAPH_DATA_PATH)
+                    ? old.graph
+                    : url.endsWith(GRAPH_FACTS_PATH)
+                      ? old.facts
+                      : undefined
+                const read = state.requests.filter((request) => request.url === url).length
+                if (file === undefined || read > 1) return undefined
+                await gate.promise
+                return new Response(file)
+            }
+        })
+        const loading = list(handle)
+        await Bun.sleep(5)
+        const waiting = list(handle)
+        await Bun.sleep(5)
+        // A takedown goes live while the first call loads and the second one waits.
+        state.release = release(GARDEN.slice(0, 2), 'b')
+        gate.resolve(undefined)
+        await loading
+        expect(titles((await waiting).results[0])).toEqual(['Soil', 'Compost'])
     })
 
     test('is dropped when the site has another build of the same revisions', async () => {
@@ -1286,6 +1695,346 @@ describe('the data that an isolate keeps', () => {
                 license: 'unknown',
                 contentClass: 'unknown'
             })
+        }
+    })
+})
+
+describe('the count of the use', () => {
+    /** A server that keeps its data points. */
+    function counting(options: Parameters<typeof serverOn>[0] = {}) {
+        const points: DataPoint[] = []
+        const usage = { writeDataPoint: (point: DataPoint) => points.push(point) }
+        return { ...serverOn({ usage, ...options }), points }
+    }
+
+    const execute = (steps: unknown, headers: Record<string, string> = {}): Request =>
+        current('tools/call', { name: 'execute', arguments: { steps } }, headers)
+    const older = (body: object): Request =>
+        post({ jsonrpc: '2.0', id: 1, ...body }, { 'mcp-protocol-version': OLDER })
+
+    test('is one data point: the tool, the commands, the result, the client and the time', async () => {
+        const clock = { now: 1000 }
+        const { handle, points } = counting({
+            now: () => clock.now,
+            first: () => {
+                clock.now += 20
+                return undefined
+            }
+        })
+        await handle(
+            execute([
+                step('a', 'read_note', { paths: ['/Soil'] }),
+                step('b', 'read_canvas', { path: '/Beds.canvas' }),
+                step('c', 'read_note', { paths: ['/Water'] })
+            ])
+        )
+        expect(points).toEqual([
+            {
+                indexes: ['execute'],
+                blobs: ['execute', 'read_note,read_canvas,read_note', 'answered', '', ''],
+                doubles: [60]
+            }
+        ])
+    })
+
+    const calls: [string, Request, string, string, string][] = [
+        ['a search', current('tools/call', { name: 'search' }), 'search', 'answered', ''],
+        ['the list of the tools', current('tools/list'), 'tools/list', 'answered', ''],
+        ['the discovery', current('server/discover'), 'server/discover', 'answered', ''],
+        ['an older start', older({ method: 'initialize' }), 'initialize', 'answered', ''],
+        ['a ping', older({ method: 'ping' }), 'ping', 'answered', ''],
+        [
+            'a notification',
+            older({ id: undefined, method: 'notifications/initialized' }),
+            'notification',
+            'answered',
+            ''
+        ],
+        ['another method', current('resources/list'), 'unknown', 'refused', 'unknown-name'],
+        [
+            'another tool',
+            current('tools/call', { name: 'write' }),
+            'unknown',
+            'refused',
+            'unknown-name'
+        ],
+        ['a body that is no JSON', post('{'), 'unknown', 'refused', 'request'],
+        [
+            'another origin',
+            current('tools/list', {}, { origin: 'https://weeds.example' }),
+            'unknown',
+            'refused',
+            'request'
+        ],
+        [
+            'a message with no version',
+            post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+            'tools/list',
+            'refused',
+            'request'
+        ],
+        [
+            'a wrong parameter',
+            execute([step('a', 'recent_notes', { limit: 0 })]),
+            'execute',
+            'refused',
+            'input'
+        ],
+        [
+            'a wrong path',
+            execute([step('a', 'read_note', { paths: ['/../x'] })]),
+            'execute',
+            'refused',
+            'input'
+        ],
+        [
+            'an unknown tag',
+            execute([step('a', 'list_notes', { tag: 'weed' })]),
+            'execute',
+            'refused',
+            'not-found'
+        ],
+        [
+            'an unknown type',
+            execute([step('a', 'list_notes', { type: 'weed' })]),
+            'execute',
+            'refused',
+            'not-found'
+        ],
+        [
+            'the links of an unknown note',
+            execute([step('a', 'linked_notes', { path: '/Weed' })]),
+            'execute',
+            'refused',
+            'not-found'
+        ],
+        [
+            'too many texts',
+            execute([
+                step('a', 'read_note', { paths: ['/Soil', '/Water', '/Compost'] }),
+                step('b', 'read_canvas', { path: '/Beds.canvas' })
+            ]),
+            'execute',
+            'refused',
+            'call-limit'
+        ],
+        // The text of a note that is gone is an answer: the call did its work.
+        [
+            'a note that is not there',
+            execute([step('a', 'read_note', { paths: ['/Weed'] })]),
+            'execute',
+            'answered',
+            ''
+        ]
+    ]
+
+    test.each(calls)('counts %s', async (_name, request, tool, result, reason) => {
+        const { handle, points } = counting()
+        await handle(request)
+        expect(points).toHaveLength(1)
+        const [point] = points
+        expect(point?.indexes).toEqual([tool])
+        expect([point?.blobs[0], point?.blobs[2], point?.blobs[3]]).toEqual([tool, result, reason])
+    })
+
+    test('counts what the limits refuse, and what fails', async () => {
+        const of = async (
+            options: Parameters<typeof serverOn>[0],
+            request = execute([step('a', 'recent_notes', {})])
+        ): Promise<unknown[]> => {
+            const { handle, points } = counting(options)
+            await handle(request)
+            return points.map(({ blobs }) => blobs.slice(0, 4))
+        }
+        expect(await of({ limiter: { limit: () => Promise.resolve({ success: false }) } })).toEqual(
+            [['unknown', '', 'refused', 'rate-limit']]
+        )
+        const day = (verdict: 'day' | 'share') => ({
+            cap: { take: () => Promise.resolve(verdict) }
+        })
+        const [tool, commands] = ['execute', 'recent_notes']
+        expect(await of(day('share'))).toEqual([[tool, commands, 'refused', 'client-share']])
+        expect(await of(day('day'))).toEqual([[tool, commands, 'refused', 'daily-limit']])
+        const broken = { take: () => Promise.reject(new Error('x')) }
+        expect(await of({ cap: broken })).toEqual([[tool, commands, 'failed', '']])
+        expect(await of({ limiter: { limit: () => Promise.reject(new Error('x')) } })).toEqual([
+            ['unknown', '', 'failed', '']
+        ])
+        expect(await of({ first: () => new Response(null, { status: 503 }) })).toEqual([
+            [tool, commands, 'failed', '']
+        ])
+        // A fault of the code.
+        const odd = ({ url }: Request) =>
+            url.endsWith(GRAPH_DATA_PATH) ? new Response('{') : undefined
+        expect(await of({ first: odd })).toEqual([[tool, commands, 'failed', '']])
+        // An answer over its limit of bytes.
+        const large = {
+            notes: ['A', 'B', 'C'].map((title) => ({
+                title,
+                text: markdown('\u0001'.repeat(NOTE_BYTES))
+            }))
+        }
+        const read = execute([step('a', 'read_note', { paths: ['/A', '/B', '/C'] })])
+        expect(await of(large, read)).toEqual([[tool, 'read_note', 'refused', 'call-limit']])
+    })
+
+    test('has the name that the client gives, short and with no control character', async () => {
+        const { handle, points } = counting()
+        const nameOf = async (request: Request): Promise<unknown> => {
+            await handle(request)
+            return points.at(-1)?.blobs[4]
+        }
+        const withInfo = (info: unknown): Request =>
+            post(
+                {
+                    jsonrpc: '2.0',
+                    id: 1,
+                    method: 'tools/list',
+                    params: {
+                        _meta: {
+                            'io.modelcontextprotocol/protocolVersion': VERSION,
+                            'io.modelcontextprotocol/clientCapabilities': {},
+                            'io.modelcontextprotocol/clientInfo': info
+                        }
+                    }
+                },
+                { 'mcp-protocol-version': VERSION, 'mcp-method': 'tools/list' }
+            )
+        expect(await nameOf(withInfo({ name: 'garden-agent', version: '1' }))).toBe('garden-agent')
+        const clientInfo = { name: 'old-agent', version: '9.9' }
+        expect(await nameOf(older({ method: 'initialize', params: { clientInfo } }))).toBe(
+            'old-agent'
+        )
+        // Only `initialize` has it in this place.
+        expect(await nameOf(older({ method: 'ping', params: { clientInfo } }))).toBe('')
+        expect(await nameOf(withInfo({ name: ' a\u0000b\n\u001b[31m\u202e\u2028c\ud800 ' }))).toBe(
+            'ab[31mc'
+        )
+        expect(await nameOf(withInfo({ name: '🌱'.repeat(50) }))).toBe('🌱'.repeat(40))
+        expect(await nameOf(withInfo({ name: 'x'.repeat(20_000) }))).toBe('x'.repeat(40))
+        for (const odd of [undefined, null, 'x', [], {}, { name: 7 }, { name: { name: 'x' } }]) {
+            expect(await nameOf(withInfo(odd))).toBe('')
+        }
+    })
+
+    test('never has another text of the caller', async () => {
+        const { handle, points } = counting()
+        const secret = 'zebra'
+        const info = { name: 'garden-agent', version: secret, title: secret, websiteUrl: secret }
+        const about = {
+            'user-agent': secret,
+            'referer': `https://${secret}.example/`,
+            'cookie': secret,
+            'authorization': secret,
+            'x-forwarded-for': '203.0.113.9',
+            'cf-connecting-ip': '203.0.113.9'
+        }
+        const send = (method: string, params: object, headers: Record<string, string> = {}) =>
+            handle(
+                post(
+                    {
+                        jsonrpc: '2.0',
+                        id: secret,
+                        method,
+                        params: {
+                            ...params,
+                            _meta: {
+                                [secret]: secret,
+                                'io.modelcontextprotocol/protocolVersion': VERSION,
+                                'io.modelcontextprotocol/clientCapabilities': { [secret]: {} },
+                                'io.modelcontextprotocol/clientInfo': info
+                            }
+                        }
+                    },
+                    {
+                        'mcp-protocol-version': VERSION,
+                        'mcp-method': method,
+                        ...('name' in params ? { 'mcp-name': String(params.name) } : {}),
+                        ...about,
+                        ...headers
+                    }
+                )
+            )
+        const stepsOf: unknown[] = [
+            [step(secret, 'find_notes', { query: secret })],
+            [step(secret, 'read_note', { paths: [`/${secret}`] })],
+            [step(secret, 'read_canvas', { path: `/${secret}.canvas` })],
+            [step(secret, 'list_notes', { tag: secret })],
+            [step('a', secret, { [secret]: secret }), step('b', 'recent_notes', {})],
+            [step('a', 'recent_notes', { [secret]: secret })],
+            [{ command: { toString: secret } }, null, secret, 'recent_notes'],
+            Array.from({ length: 500 }, () => ({ command: 'recent_notes' })),
+            { [secret]: [secret] },
+            secret
+        ]
+        for (const steps of stepsOf) {
+            await send('tools/call', { name: 'execute', arguments: { steps } })
+        }
+        await send('tools/call', { name: 'execute', arguments: secret })
+        await send('tools/call', { name: 'search', arguments: { query: secret } })
+        await send('tools/call', { name: secret })
+        await send(secret, {})
+        await send('tools/list', {}, { origin: `https://${secret}.example` })
+        await send('tools/list', {}, { 'mcp-protocol-version': secret })
+        await handle(post(secret, about))
+        expect(points).toHaveLength(stepsOf.length + 7)
+        const kept = JSON.stringify(points)
+        expect(kept).not.toContain(secret)
+        expect(kept).not.toContain('203.0.113')
+        // Every text but the name of the client is of a closed list.
+        const known = [
+            ['execute', 'search', 'tools/list', 'unknown'],
+            ['answered', 'refused', 'failed'],
+            ['', 'request', 'unknown-name', 'input', 'not-found']
+        ]
+        for (const { indexes, blobs, doubles } of points) {
+            const [tool = '', commands = '', result = '', reason = '', client = ''] = blobs
+            expect([blobs.length, doubles.length, indexes.length]).toEqual([5, 1, 1])
+            expect(known[0]).toContain(tool)
+            expect(commands.split(',').length).toBeLessThanOrEqual(STEPS)
+            expect(commands).toMatch(/^(?:[a-z]+_[a-z]+(?:,(?=.))?)*$/u)
+            expect(known[1]).toContain(result)
+            expect(known[2]).toContain(reason)
+            expect(['', 'garden-agent']).toContain(client)
+        }
+        // The known commands of a call that is refused are there, the unknown one is not.
+        expect(points[4]?.blobs[1]).toBe('recent_notes')
+        expect(points[7]?.blobs[1]?.split(',')).toHaveLength(STEPS)
+    })
+
+    test('counts no request that is no call', async () => {
+        const { handle, points } = counting()
+        await handle(new Request(`${ORIGIN}${MCP_PATH}`))
+        await handle(new Request(`${ORIGIN}${MCP_PATH}/x`, { method: 'POST' }))
+        expect(points).toEqual([])
+    })
+
+    test('never changes, delays or stops an answer', async () => {
+        const answerOf = async (options: Partial<McpServerOptions>) => {
+            const { handle, state } = serverOn(options)
+            const response = await handle(execute([step('a', 'recent_notes', {})]))
+            const whole = [response.status, [...response.headers], await response.text()]
+            return { whole, reported: state.reported }
+        }
+        const { whole, reported } = await answerOf({})
+        expect([whole[0], reported]).toEqual([200, []])
+        const failure = ['the use is not counted']
+        const writers: [() => unknown, string[]][] = [
+            [
+                () => {
+                    throw new Error('zebra')
+                },
+                failure
+            ],
+            [() => Promise.reject(new Error('zebra')), failure],
+            // A write that never ends.
+            [() => new Promise(() => undefined), []]
+        ]
+        for (const [writeDataPoint, says] of writers) {
+            const answer = await answerOf({ usage: { writeDataPoint } })
+            await Bun.sleep(0)
+            expect(answer.whole).toEqual(whole)
+            expect(answer.reported).toEqual(says)
         }
     })
 })

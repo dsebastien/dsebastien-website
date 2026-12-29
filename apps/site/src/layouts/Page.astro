@@ -1,6 +1,6 @@
 ---
 import '../styles/global.css'
-import { AGENT_SEARCH_PATH, MANIFEST_PATH } from '@dsebastien-website/resolver'
+import { AGENT_SEARCH_PATH, AI_CATALOG_PATH, MANIFEST_PATH } from '@dsebastien-website/resolver'
 import { analyticsOfEnvironment, analyticsTag, type PageViewKind } from '../analytics/analytics.ts'
 import Footer from '../components/Footer.astro'
 import { CLASS_LICENSES, type ContentClass } from '../content-class.ts'
@@ -22,7 +22,8 @@ import { BAR_COLORS } from '../styles/themes/aurora-bar.ts'
 // original (IDX-11): the page and the `og:url` of its card name it.
 // The mode is set before any style (MODE-01): dark until the script runs.
 // Issue 218: every page with scripts names the search endpoint for agents in
-// one `agent:endpoint` meta element (the template with `{query}`).
+// one `agent:endpoint` meta element (the template with `{query}`), and the
+// AI Catalog, which leads to the MCP server (issue 23).
 // Issue 133: the head names the icon of the site (the mark of the main site:
 // `/favicon.ico` for an old client, the vector icon, the icon of a home
 // screen), the color of the bar of the browser in each mode, which the
@@ -174,6 +175,7 @@ const eventPage = vaultPath ?? path ?? Astro.url.pathname.replace(/\.html$/u, ''
                 <link rel='apple-touch-icon' href={touchIcon} />
                 <meta name='apple-mobile-web-app-title' content={SITE_NAME} />
                 <link rel='manifest' href={MANIFEST_PATH} />
+                <link rel='ai-catalog' href={AI_CATALOG_PATH} />
             </>
         )}
         {canonical !== undefined && (

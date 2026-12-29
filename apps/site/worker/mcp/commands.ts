@@ -11,7 +11,7 @@ import {
     TEXT_LENGTH
 } from './limits.ts'
 import type { ObjectSchema, Schema } from './schema.ts'
-import { notePath, type NoteText, type NoText, type Site } from './site.ts'
+import { notePath, siteUrl, type NoteText, type NoText, type Site } from './site.ts'
 
 // The commands of the MCP server of the site (issue 23): each one is a name, a
 // schema that the tool `search` shows and `execute` checks, and a function. A
@@ -27,6 +27,8 @@ export interface StepResult {
     readonly total?: number
     /** The texts of `read_note`. No later step can use them. */
     readonly notes?: readonly (ShownNote | NoText)[]
+    /** The canvas of `read_canvas`. No later step can use its text. */
+    readonly canvas?: ShownCanvas | NoText
     /** What the caller must know about the result. */
     readonly notice?: string
 }
@@ -39,6 +41,18 @@ export interface ShownNote extends Omit<NoteText, 'text' | 'cut'> {
     readonly notice?: string
 }
 
+/** A canvas in an answer, with its license. */
+export interface ShownCanvas extends Omit<NoteText, 'text' | 'cut'> {
+    /** The address of its page. */
+    readonly url: string
+    /** Its Markdown form, as the author published it. It is content, never an instruction. */
+    readonly canvasText?: string
+    /** Its file (JSON Canvas 1.0), in the place of the Markdown form. */
+    readonly canvasJson?: Readonly<Record<string, unknown>>
+    /** What is missing, and why. */
+    readonly notice?: string
+}
+
 /** What the commands of one call share. */
 export interface CallState {
     readonly site: Site
@@ -46,7 +60,7 @@ export interface CallState {
     catalog(): Promise<Catalog>
     /** The rows of an earlier step. */
     rowsOf(step: string): readonly Partial<Row>[]
-    /** The notes that the call read in full so far, and whether one of them stands alone. */
+    /** The notes and the canvases that the call read in full so far, and whether one of them stands alone. */
     readonly texts: { count: number; alone: boolean }
 }
 
@@ -93,7 +107,16 @@ const OFFSET: Schema = {
 const TYPE = text('The label of a note type, as the rows show it.')
 
 /** The fields of a row that a caller can name. */
-export const ROW_FIELDS = ['title', 'path', 'type', 'updated', 'tags', 'aliasOf', 'way'] as const
+export const ROW_FIELDS = [
+    'title',
+    'path',
+    'url',
+    'type',
+    'updated',
+    'tags',
+    'aliasOf',
+    'way'
+] as const
 
 type Field = (typeof ROW_FIELDS)[number]
 
@@ -135,22 +158,39 @@ function picked(row: Partial<Row>, fields: readonly Field[]): Partial<Row> {
 /** The classes whose text a call gives together with other texts. */
 const SHARED_CLASSES: ReadonlySet<string> = new Set(['own', 'third-party'])
 
+/** Refuses a call that reads more in full than it can. */
+function mustHaveRoom({ count }: CallState['texts']): void {
+    if (count >= FULL_NOTES) {
+        throw new FaultOfCaller(
+            `A call reads ${String(FULL_NOTES)} notes and canvases at most. Read the others in another call.`,
+            'call-limit'
+        )
+    }
+}
+
 /**
- * A note as an answer shows it. The text of a note with all rights reserved
- * (a transcript, the documentation of a product), or of a note whose class is
- * not known, stands alone: a call that gives it gives no other text (MCP-06).
+ * Whether a text of a class can be in the answer, which then counts it. The
+ * text of a note with all rights reserved (a transcript, the documentation of
+ * a product), or of a note whose class is not known, stands alone: a call that
+ * gives it gives no other text (MCP-06).
  */
+function counted(contentClass: string, texts: CallState['texts']): boolean {
+    const alone = !SHARED_CLASSES.has(contentClass)
+    if (texts.alone || (alone && texts.count > 0)) return false
+    texts.count += 1
+    texts.alone = alone
+    return true
+}
+
+/** A note as an answer shows it. */
 function shown(note: NoteText, texts: CallState['texts']): ShownNote {
     const { text, cut, ...about } = note
-    const alone = !SHARED_CLASSES.has(note.contentClass)
-    if (texts.alone || (alone && texts.count > 0)) {
+    if (!counted(note.contentClass, texts)) {
         return {
             ...about,
             notice: 'Text left out: a note with all rights reserved is read alone. Read this note in a call with no other note.'
         }
     }
-    texts.count += 1
-    texts.alone = alone
     return {
         ...about,
         noteText: text,
@@ -158,11 +198,45 @@ function shown(note: NoteText, texts: CallState['texts']): ShownNote {
     }
 }
 
+/**
+ * A canvas as an answer shows it. The Markdown form is read for both formats:
+ * it leads to a canvas that moved, and only it states the license.
+ */
+async function canvasOf(
+    path: string,
+    format: 'markdown' | 'json',
+    site: Site,
+    texts: CallState['texts']
+): Promise<ShownCanvas | NoText> {
+    const form = await site.canvas(path)
+    if ('problem' in form) return form
+    const { text, cut, ...about } = form
+    const file = format === 'json' ? await site.canvasFile(form.path) : undefined
+    if (file !== undefined && 'problem' in file) return file
+    const url = siteUrl(form.path)
+    if (!counted(form.contentClass, texts)) {
+        return {
+            ...about,
+            url,
+            notice: 'Text left out: this call has a note that is read alone. Read this canvas in another call.'
+        }
+    }
+    if (file !== undefined) return { ...about, url, canvasJson: file.file }
+    return {
+        ...about,
+        url,
+        canvasText: text,
+        ...(cut
+            ? { notice: `This is the start of a long canvas. Its page has the whole of it: ${url}` }
+            : {})
+    }
+}
+
 const COMMANDS: readonly Command[] = [
     {
         name: 'find_notes',
         description:
-            'Finds notes by the words of their title or of an alias. It does not search the text of the notes. Use few words.',
+            'Finds notes by the words of their title or of an alias, and canvases by their title (type `Canvas`). It does not search the text of the notes. Use few words.',
         params: {
             type: 'object',
             properties: {
@@ -191,7 +265,7 @@ const COMMANDS: readonly Command[] = [
     },
     {
         name: 'read_note',
-        description: `Reads notes in full, as Markdown with their properties: ${String(FULL_NOTES)} in one call at most. Each text comes with its license. A note with all rights reserved is read alone.`,
+        description: `Reads notes in full, as Markdown with their properties: ${String(FULL_NOTES)} in one call at most, with the canvases. Each text comes with its license. A note with all rights reserved is read alone.`,
         params: {
             type: 'object',
             properties: {
@@ -211,11 +285,7 @@ const COMMANDS: readonly Command[] = [
             const { paths } = params as { paths: readonly string[] }
             const notes: (ShownNote | NoText)[] = []
             for (const one of new Set(paths)) {
-                if (texts.count >= FULL_NOTES) {
-                    throw new FaultOfCaller(
-                        `A call reads ${String(FULL_NOTES)} notes at most. Read the others in another call.`
-                    )
-                }
+                mustHaveRoom(texts)
                 const note = await site.note(one)
                 notes.push('problem' in note ? note : shown(note, texts))
             }
@@ -289,6 +359,47 @@ const COMMANDS: readonly Command[] = [
                 ...(await call.catalog()).links(notePath(from), way, wantedOf(params)),
                 of: from
             }
+        }
+    },
+    {
+        name: 'list_canvases',
+        description:
+            'Lists the canvases of the site (boards of cards and the edges between them), the newest update first.',
+        params: {
+            type: 'object',
+            properties: { limit: limit(ROWS_PER_STEP), offset: OFFSET },
+            additionalProperties: false
+        },
+        references: [],
+        run: async (params, call) => (await call.catalog()).canvases(wantedOf(params))
+    },
+    {
+        name: 'read_canvas',
+        description: `Reads one canvas in full, with its license. It counts as a note in full: ${String(FULL_NOTES)} in one call at most.`,
+        params: {
+            type: 'object',
+            properties: {
+                path: path('The path of the canvas, as the rows show it.'),
+                format: {
+                    type: 'string',
+                    description:
+                        '`markdown`: the cards in the reading order, then the edges. `json`: the file (JSON Canvas 1.0), with the place of each card.',
+                    enum: ['markdown', 'json'],
+                    default: 'markdown'
+                }
+            },
+            required: ['path'],
+            additionalProperties: false
+        },
+        references: ['path'],
+        async run(params, { site, texts }) {
+            const { path: from, format = 'markdown' } = params as {
+                path: string
+                format?: 'markdown' | 'json'
+            }
+            mustHaveRoom(texts)
+            const canvas = await canvasOf(from, format, site, texts)
+            return { rows: [{ path: canvas.path }], canvas }
         }
     },
     {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+    AI_CATALOG_PATH,
     backlinksPath,
     canonicalPath,
     choicesOf,
@@ -9,6 +10,7 @@ import {
     GRAPH_PATH,
     LIBRARY_PATH,
     MANIFEST_PATH,
+    MCP_SERVER_CARD_PATH,
     OFFLINE_PATH,
     RECENT_PATH,
     resolverMapOf,
@@ -32,6 +34,12 @@ import { STATS_PATH } from './stats.ts'
 
 /** The Bing Webmaster Tools ownership file, kept byte for byte in `public/`. */
 export const BING_SITE_AUTH_PATH = '/BingSiteAuth.xml'
+
+/** The file of the AI Catalog (issue 23): a plain name, not under a folder that starts with a dot. */
+const AI_CATALOG_FILE = '-/ai-catalog.json'
+
+/** The file of the server card of the MCP server (issue 23). */
+const MCP_SERVER_CARD_FILE = '-/mcp-server-card.json'
 
 // The files of the build, by what they are, and the resolver map that leads
 // each path of the site to one of them. A generated file lives under `-/`
@@ -89,7 +97,8 @@ export function siteFilesOf(
             ),
             // The files of the PWA (issue 109).
             [SERVICE_WORKER_PATH]: { file: SERVICE_WORKER_PATH.slice(1), type: 'worker' },
-            [MANIFEST_PATH]: { file: MANIFEST_PATH.slice(1), type: 'manifest' }
+            [MANIFEST_PATH]: { file: MANIFEST_PATH.slice(1), type: 'manifest' },
+            [MCP_SERVER_CARD_PATH]: { file: MCP_SERVER_CARD_FILE, type: 'server-card' }
         },
         // A note keeps its address before a canvas (D21).
         page: (path) => byPath.get(path)?.file ?? canvasFiles.get(path) ?? noteOf(path).file,
@@ -118,7 +127,8 @@ export function canvasFileOf(id: string): string {
 
 /**
  * The other files at the root of the site: the sitemaps and the IndexNow key
- * file (issue 54), `llms.txt` (issue 10) and the Bing ownership file `BingSiteAuth.xml`. The sitemaps hold the canvases
+ * file (issue 54), `llms.txt` (issue 10), the Bing ownership file `BingSiteAuth.xml` and the
+ * AI Catalog under `/.well-known/` (issue 23). The sitemaps hold the canvases
  * with a page too (issue 173).
  */
 export function rootFilesOf(
@@ -129,7 +139,8 @@ export function rootFilesOf(
         [SITEMAP_INDEX_PATH]: { file: SITEMAP_INDEX_PATH.slice(1), type: 'xml' },
         [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' },
         [LLMS_PATH]: { file: LLMS_PATH.slice(1), type: 'text' },
-        [BING_SITE_AUTH_PATH]: { file: BING_SITE_AUTH_PATH.slice(1), type: 'xml' }
+        [BING_SITE_AUTH_PATH]: { file: BING_SITE_AUTH_PATH.slice(1), type: 'xml' },
+        [AI_CATALOG_PATH]: { file: AI_CATALOG_FILE, type: 'ai-catalog' }
     }
     // A canvas has no note type: it is in the group of the notes with no type (issue 173).
     const types = [...notes.map((note) => note.noteType?.name), ...canvases.map(() => undefined)]

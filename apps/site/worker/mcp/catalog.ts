@@ -2,6 +2,7 @@ import { foldedForm, GRAPH_DATA_PATH, GRAPH_FACTS_PATH } from '@dsebastien-websi
 import {
     decodeEdges,
     EDGE_WAYS,
+    GRAPH_FACTS_FORMAT,
     graphDataFrom,
     graphFactsFrom,
     graphHashOf,
@@ -13,19 +14,21 @@ import {
 import { FaultOfCaller, FaultOfSite } from './faults.ts'
 import { LOAD_LOOK, LOAD_TIME, LOADS_AT_ONCE, SITE_TIME } from './limits.ts'
 import { fieldsOf } from './schema.ts'
-import type { Site } from './site.ts'
+import { siteUrl, type Site } from './site.ts'
 
-// The lists and the links of the notes for the MCP server (issue 23), from two
-// files of the site: the graph data file, which the graph page loads, and its
+// The lists of the notes and of the canvases, and the links, for the MCP
+// server (issue 23), from two files of the site: the graph data file, which the graph page loads, and its
 // facts. An isolate keeps them for one release only. Each call asks the
 // site for its deployment record, and the kept data answers only for that
 // release: a note that was taken down leaves with the release that held it.
 
-/** A note in a list. */
+/** A note or a canvas in a list. */
 export interface Row {
     readonly title: string
     /** The canonical path of its page. */
     readonly path: string
+    /** In a list of canvases: the address of its page. */
+    readonly url?: string
     /** The label of its note type. */
     readonly type?: string
     /** The day of its last update. */
@@ -54,6 +57,10 @@ export interface Wanted {
 }
 
 const DAY = 86_400_000
+
+/** A day of the facts as the rows show it, when it is known. */
+const updatedOf = (day: number | null): Pick<Row, 'updated'> =>
+    day === null ? {} : { updated: new Date(day * DAY).toISOString().slice(0, 10) }
 
 /** Tags that the message for an unknown tag names. */
 const TAGS_NAMED = 10
@@ -108,6 +115,23 @@ export class Catalog {
         })
     }
 
+    /** The canvases, the newest update first; one with no day comes last. */
+    canvases({ offset, limit }: Pick<Wanted, 'offset' | 'limit'>): Listed {
+        const { canvases } = this.#facts
+        const day = (at: number | null): number => at ?? Number.NEGATIVE_INFINITY
+        const rows = canvases
+            // The sort keeps the order of the paths for the canvases of one day.
+            .toSorted(([, , one], [, , two]) => (one === two ? 0 : day(two) - day(one)))
+            .slice(offset, offset + limit)
+            .map(([title, path, updated]) => ({
+                title,
+                path,
+                url: siteUrl(path),
+                ...updatedOf(updated)
+            }))
+        return { rows, total: canvases.length }
+    }
+
     /** The notes that a note links to (`out`), that link to it (`in`), or both, from A to Z by path. */
     links(path: string, way: LinkWay, wanted: Wanted): Listed {
         const from = this.#nodeOf(path)
@@ -159,7 +183,7 @@ export class Catalog {
                       name === '' ? title : name
                   ),
             ...(type === undefined ? {} : { type }),
-            ...(day === null ? {} : { updated: new Date(day * DAY).toISOString().slice(0, 10) }),
+            ...updatedOf(day),
             ...(tags.length === 0 ? {} : { tags })
         }
     }
@@ -185,7 +209,8 @@ export class Catalog {
         })
         if (node === -1) {
             throw new FaultOfCaller(
-                'No published note has this path. Use find_notes to find the path of a note.'
+                'No published note has this path. Use find_notes to find the path of a note.',
+                'not-found'
             )
         }
         return node
@@ -207,7 +232,8 @@ export class Catalog {
         )
         if (found.length === 0) {
             throw new FaultOfCaller(
-                `No note type has this name. The types are: ${this.#types.join(', ')}.`
+                `No note type has this name. The types are: ${this.#types.join(', ')}.`,
+                'not-found'
             )
         }
         return new Set(found)
@@ -225,7 +251,8 @@ export class Catalog {
             throw new FaultOfCaller(
                 near.length === 0
                     ? 'No published note has this tag.'
-                    : `No published note has this tag. Tags with this text: ${near.slice(0, TAGS_NAMED).join(', ')}.`
+                    : `No published note has this tag. Tags with this text: ${near.slice(0, TAGS_NAMED).join(', ')}.`,
+                'not-found'
             )
         }
         return new Set(found)
@@ -242,6 +269,9 @@ interface Live {
 
 const UNAVAILABLE =
     'The lists and the links of the notes are not available now. find_notes and read_note can still work.'
+
+const OTHER_FORM =
+    'The lists and the links are not available now: the site has other data than this server reads. The commands that find and read by title and path still work.'
 
 async function liveRelease(site: Site): Promise<Live> {
     const record = fieldsOf(await site.record())
@@ -266,13 +296,12 @@ async function load(site: Site, live: Live): Promise<Catalog | undefined> {
     if (graph === undefined || facts === undefined) throw new FaultOfSite(UNAVAILABLE)
     const text = new TextDecoder()
     const data = graphDataFrom(JSON.parse(text.decode(graph)))
+    const value: unknown = JSON.parse(text.decode(facts))
+    // Another build of the site wrote them, before or after this server: a new try cannot help.
+    if (fieldsOf(value)?.['version'] !== GRAPH_FACTS_FORMAT) throw new FaultOfSite(OTHER_FORM)
     let read: GraphFacts
     try {
-        read = graphFactsFrom(
-            JSON.parse(text.decode(facts)),
-            data.titles.length,
-            data.edges.length / 2
-        )
+        read = graphFactsFrom(value, data.titles.length, data.edges.length / 2)
     } catch {
         // The facts of another release can have other numbers of notes and links.
         return undefined
@@ -322,12 +351,16 @@ export function keptCatalog(now: () => number): (site: Site) => Promise<Catalog>
             const live = await liveRelease(site)
             if (kept?.key !== live.key) kept = undefined
             const arrival = now()
+            let waited = false
             while (kept?.key !== live.key && mustWait(live)) {
                 if (now() - arrival >= SITE_TIME) {
                     throw new FaultOfSite('The server is busy. Try again in some seconds.')
                 }
                 await new Promise((resolve) => setTimeout(resolve, LOAD_LOOK))
+                waited = true
             }
+            // The release can have left the site during the wait (a takedown).
+            if (waited && (await liveRelease(site)).key !== live.key) continue
             if (kept?.key === live.key) return kept.catalog
             const own = { key: live.key, start: now() }
             loads.push(own)

@@ -113,10 +113,12 @@ export interface UrlTableSite {
     readonly markdownOf: (path: string) => Promise<string>
 }
 
-/** The links of the home page to the files for agents and to the sitemap (issue 216). */
+/** The links of the home page to the files for agents and to the sitemap (issues 216 and 23). */
 const HOME_LINKS =
     '</llms.txt>; rel="describedby"; type="text/plain", ' +
-    '</sitemap.xml>; rel="sitemap"; type="application/xml"'
+    '</sitemap.xml>; rel="sitemap"; type="application/xml", ' +
+    '</.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/json", ' +
+    '</-/mcp/server-card>; rel="service-desc"; type="application/mcp-server-card+json"'
 
 /** The prefix of the Markdown path of a note (URL-10). */
 const MARKDOWN_PREFIX = '/-/md/'

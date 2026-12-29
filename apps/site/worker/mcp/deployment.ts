@@ -33,6 +33,10 @@ export interface McpConfiguration {
     readonly migrations: readonly [
         { readonly tag: string; readonly new_sqlite_classes: readonly ['McpCallCap'] }
     ]
+    /** The count of the use of the server (`usage.ts`). The host makes the dataset at its first data point. */
+    readonly analytics_engine_datasets: readonly [
+        { readonly binding: 'USAGE'; readonly dataset: string }
+    ]
     readonly limits: { readonly cpu_ms: number }
     /** No log of the invocations: the host would write the address of each client in it. */
     readonly observability: {
@@ -44,6 +48,15 @@ export interface McpConfiguration {
 /** The name of the Worker of the MCP server of a target. */
 export function mcpWorkerName(target: DeployTarget): string {
     return `${target.worker}-mcp`
+}
+
+/**
+ * The dataset of the count of the use of a Worker. Its name is the table of a
+ * query, so it is a plain name of SQL: a letter first, then letters, digits
+ * and `_` only.
+ */
+function usageDataset(worker: string): string {
+    return `calls_${worker.replaceAll(/[^a-z0-9]/gu, '_')}`
 }
 
 /**
@@ -80,6 +93,7 @@ export function mcpConfiguration(
         ],
         durable_objects: { bindings: [{ name: 'CALL_CAP', class_name: 'McpCallCap' }] },
         migrations: [{ tag: 'mcp-call-cap-1', new_sqlite_classes: ['McpCallCap'] }],
+        analytics_engine_datasets: [{ binding: 'USAGE', dataset: usageDataset(name) }],
         limits: { cpu_ms: CPU_MS },
         observability: { enabled: true, logs: { enabled: true, invocation_logs: false } }
     }

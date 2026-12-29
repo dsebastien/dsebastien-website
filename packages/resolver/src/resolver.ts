@@ -8,12 +8,22 @@ import { variantAt } from './variants.ts'
 // are in `documentation/Configuration.md`, section "The URL contract".
 
 /** The kinds of the files of the site that are not pages. */
-export type SiteFileType = 'markdown' | 'text' | 'icon' | 'xml' | 'worker' | 'manifest' | 'canvas'
+export type SiteFileType =
+    | 'markdown'
+    | 'text'
+    | 'icon'
+    | 'xml'
+    | 'worker'
+    | 'manifest'
+    | 'canvas'
+    | 'ai-catalog'
+    | 'server-card'
 
 /**
  * A file of the site that is not a page: the Markdown of a note, a text file,
  * the icon of the site, a sitemap (XML), the service worker or the web app
- * manifest (issue 109), or the file of a canvas (JSON Canvas 1.0, issue 189).
+ * manifest (issue 109), the file of a canvas (JSON Canvas 1.0, issue 189), or
+ * the AI Catalog and the server card of the MCP server (issue 23).
  */
 export interface SiteFile {
     readonly file: string

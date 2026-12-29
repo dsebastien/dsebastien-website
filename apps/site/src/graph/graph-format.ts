@@ -179,7 +179,7 @@ export function isInFolder(folder: string, wanted: string): boolean {
 }
 
 /** The version of the form of the facts file. A change of the form raises it. */
-export const GRAPH_FACTS_FORMAT = 1
+export const GRAPH_FACTS_FORMAT = 2
 
 /** The way of an edge `a < b` in the facts: `a` links to `b`, `b` links to `a`, or both. */
 export const EDGE_WAYS = { forward: '1', back: '2', both: '3' } as const
@@ -206,6 +206,23 @@ export interface GraphFacts {
     readonly days: readonly (number | null)[]
     /** One sign per edge, in the order of the edges (`EDGE_WAYS`). */
     readonly ways: string
+    /**
+     * The published canvases, which are no node of the graph, in the order of
+     * their paths: the title, the canonical path of the page, and the day of
+     * the last update as in `days`.
+     */
+    readonly canvases: readonly (readonly [title: string, path: string, day: number | null])[]
+}
+
+/** Whether a value is a canvas of the facts. */
+function isCanvasFact(value: unknown): boolean {
+    if (!Array.isArray(value) || value.length !== 3) return false
+    const [title, path, day] = value as unknown[]
+    return (
+        typeof title === 'string' &&
+        typeof path === 'string' &&
+        (day === null || typeof day === 'number')
+    )
 }
 
 /** The hash of a graph data file as its facts name it, from its SHA-256 in hexadecimal. */
@@ -232,6 +249,8 @@ export function graphFactsFrom(value: unknown, nodes: number, edges: number): Gr
         !Array.isArray(facts.tagged) ||
         !Array.isArray(facts.days) ||
         typeof facts.ways !== 'string' ||
+        !Array.isArray(facts.canvases) ||
+        !facts.canvases.every(isCanvasFact) ||
         facts.days.length !== nodes ||
         facts.ways.length !== edges
     ) {

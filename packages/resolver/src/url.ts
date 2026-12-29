@@ -80,6 +80,16 @@ export const AGENT_SEARCH_PATH = '/.well-known/search'
 /** The most notes of an answer of the search endpoint for agents. */
 export const AGENT_SEARCH_RESULTS = 20
 
+/**
+ * The path of the server card of the MCP server (issue 23, SEP-2127): the
+ * address of the server and `/server-card`, the place that the extension
+ * reserves. The route of the server is its exact path, so the site answers here.
+ */
+export const MCP_SERVER_CARD_PATH = '/-/mcp/server-card'
+
+/** The path of the AI Catalog of the site, which names the server card (issue 23, URL-09). */
+export const AI_CATALOG_PATH = '/.well-known/ai-catalog.json'
+
 /** The path of the sitemap index (issue 54, URL-09). */
 export const SITEMAP_INDEX_PATH = '/sitemap.xml'
 

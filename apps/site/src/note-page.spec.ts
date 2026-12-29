@@ -353,6 +353,9 @@ describe('build of a content store with one published note', () => {
                 [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' },
                 // The files for agents (issue 10).
                 '/llms.txt': { file: 'llms.txt', type: 'text' },
+                // The files by which an agent finds the MCP server (issue 23).
+                '/.well-known/ai-catalog.json': { file: '-/ai-catalog.json', type: 'ai-catalog' },
+                '/-/mcp/server-card': { file: '-/mcp-server-card.json', type: 'server-card' },
                 '/-/llms/types/permanent-notes.txt': {
                     file: '-/llms/types/permanent-notes.txt',
                     type: 'text'
@@ -438,6 +441,22 @@ describe('the search endpoint for agents in the head (issue 218)', () => {
 
     test('the server error page, which has no script, has none', async () => {
         expect(endpoints(await readOutput('500.html'))).toEqual([])
+    })
+})
+
+describe('the AI Catalog in the head (issue 23)', () => {
+    const LINK = '<link rel="ai-catalog" href="/.well-known/ai-catalog.json">'
+
+    test('a note page, a generated page and the home page name it once', async () => {
+        for (const file of [NOTE_FILE, '-/types.html', 'index.html']) {
+            const html = await readOutput(file)
+            expect(html.slice(0, html.indexOf('</head>')).split(LINK), file).toHaveLength(2)
+            expect(html.split('ai-catalog'), file).toHaveLength(3)
+        }
+    })
+
+    test('the server error page, which has no other file, has none', async () => {
+        expect(await readOutput('500.html')).not.toContain('ai-catalog')
     })
 })
 

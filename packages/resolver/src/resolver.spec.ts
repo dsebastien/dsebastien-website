@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
+import { resolverMapFrom } from './map.ts'
 import { foldedForm, resolve, type Resolution, type ResolverMap } from './resolver.ts'
 import { resolverMapOf, type FormerPath, type SiteFiles } from './site.ts'
 import { variantKey, variantPath } from './variants.ts'
@@ -287,11 +288,35 @@ describe('resolver map with generated pages', () => {
     })
 
     test('a file at the root outside the root, or over robots.txt, is refused', () => {
-        for (const path of ['/a/sitemap.xml', 'sitemap.xml', '/robots.txt']) {
+        for (const path of [
+            '/a/sitemap.xml',
+            'sitemap.xml',
+            '/robots.txt',
+            '/.well-known/a/b.json',
+            '/.well-known/'
+        ]) {
             expect(() =>
                 resolverMapOf(notes, { ...files, root: { [path]: { file: 'x', type: 'xml' } } })
             ).toThrow('another file at the root')
         }
+    })
+
+    // Issue 23: `.well-known` is a reserved root name too (RFC 8615, URL-09).
+    test('a file of /.well-known/ is found at its path only', () => {
+        const map = resolverMapOf(notes, {
+            ...files,
+            root: {
+                '/.well-known/ai-catalog.json': { file: '-/ai-catalog.json', type: 'ai-catalog' }
+            }
+        })
+        expect(resolve('/.well-known/ai-catalog.json', map)).toEqual({
+            kind: 'file',
+            file: '-/ai-catalog.json',
+            type: 'ai-catalog'
+        })
+        expect(resolve('/ai-catalog.json', map).kind).toBe('not-found')
+        expect(resolve('/.well-known/AI-catalog.json', map).kind).toBe('not-found')
+        expect(resolverMapFrom(JSON.parse(JSON.stringify(map)))).toEqual(map)
     })
 
     // Issue 10: the indexes for agents live under the prefix of the generated pages.

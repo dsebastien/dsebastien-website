@@ -28,6 +28,16 @@ const INSTANCE = 'mcp-call-cap'
 /** The answers of the object. Any other status is a failure. */
 const STATUS_OF: Readonly<Record<Verdict, number>> = { open: 204, day: 429, share: 403 }
 
+/**
+ * The client of a share: an IPv4 address, or the /56 of an IPv6 client. The
+ * rate limit counts each /64, but one line of an internet provider has many.
+ */
+function shareClientOf(client: string): string {
+    const [, front, last] = /^([^:]*:[^:]*:[^:]*):([\da-f]{1,4})::\/64$/u.exec(client) ?? []
+    if (front === undefined || last === undefined) return client
+    return `${front}:${(parseInt(last, 16) & 0xff00).toString(16)}::/56`
+}
+
 /** The bucket of a client: the first bytes of a hash with the salt of the day. */
 async function bucketOf(salt: string, client: string): Promise<number> {
     const hash = await crypto.subtle.digest(
@@ -116,7 +126,9 @@ export function callCap(namespace: CapNamespace, now: () => number): CallCap {
         take: async (client) => {
             const day = utcDay(now())
             if (day === closedDay) return 'day'
-            const status = await askCap(namespace, INSTANCE, day, { [CLIENT_HEADER]: client })
+            const status = await askCap(namespace, INSTANCE, day, {
+                [CLIENT_HEADER]: shareClientOf(client)
+            })
             if (status === STATUS_OF.open) return 'open'
             if (status === STATUS_OF.share) return 'share'
             if (status !== STATUS_OF.day) {

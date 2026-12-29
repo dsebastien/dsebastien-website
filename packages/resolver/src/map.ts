@@ -61,7 +61,9 @@ const isSiteFile = (value: unknown): value is SiteFile =>
         value['type'] === 'xml' ||
         value['type'] === 'worker' ||
         value['type'] === 'manifest' ||
-        value['type'] === 'canvas')
+        value['type'] === 'canvas' ||
+        value['type'] === 'ai-catalog' ||
+        value['type'] === 'server-card')
 
 /**
  * The resolver map that a value read from a release is.

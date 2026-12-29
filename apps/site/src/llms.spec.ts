@@ -306,6 +306,21 @@ describe('llms.txt', () => {
         )
     })
 
+    // Issue 23: the text on the MCP server comes before the lists of links.
+    test('has a section on the MCP server when the build gives its text', () => {
+        const site = {
+            summary: 'S',
+            entryPoints: [{ title: 'Home', path: '/', description: 'The home page.' }],
+            typeHubs: [],
+            indexes: []
+        }
+        const main = llmsText(site, ORIGIN, 'A server that only reads.')
+        expect(main).toContain(
+            'as links.\n\n## MCP server\n\nA server that only reads.\n\n## Entry points\n\n- [Home]'
+        )
+        expect(llmsText(site, ORIGIN)).not.toContain('MCP')
+    })
+
     test('links only to the origin of the site', () => {
         expect(llmsLinksOf(text).every((link) => link.startsWith(`${ORIGIN}/`))).toBe(true)
         expect(llmsLinksOf(text)).toHaveLength(6)
