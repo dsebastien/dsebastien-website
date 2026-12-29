@@ -24,6 +24,7 @@ import {
 } from './limits.ts'
 import { createMcpServer, MCP_PATH, type McpServerOptions } from './server.ts'
 import { cutText } from './tools.ts'
+import type { DataPoint } from './usage.ts'
 
 // The MCP server of the site (issue 23) on a site in memory with invented
 // notes: the protocol, the two tools, the limits and the hostile requests.
@@ -1694,6 +1695,346 @@ describe('the data that an isolate keeps', () => {
                 license: 'unknown',
                 contentClass: 'unknown'
             })
+        }
+    })
+})
+
+describe('the count of the use', () => {
+    /** A server that keeps its data points. */
+    function counting(options: Parameters<typeof serverOn>[0] = {}) {
+        const points: DataPoint[] = []
+        const usage = { writeDataPoint: (point: DataPoint) => points.push(point) }
+        return { ...serverOn({ usage, ...options }), points }
+    }
+
+    const execute = (steps: unknown, headers: Record<string, string> = {}): Request =>
+        current('tools/call', { name: 'execute', arguments: { steps } }, headers)
+    const older = (body: object): Request =>
+        post({ jsonrpc: '2.0', id: 1, ...body }, { 'mcp-protocol-version': OLDER })
+
+    test('is one data point: the tool, the commands, the result, the client and the time', async () => {
+        const clock = { now: 1000 }
+        const { handle, points } = counting({
+            now: () => clock.now,
+            first: () => {
+                clock.now += 20
+                return undefined
+            }
+        })
+        await handle(
+            execute([
+                step('a', 'read_note', { paths: ['/Soil'] }),
+                step('b', 'read_canvas', { path: '/Beds.canvas' }),
+                step('c', 'read_note', { paths: ['/Water'] })
+            ])
+        )
+        expect(points).toEqual([
+            {
+                indexes: ['execute'],
+                blobs: ['execute', 'read_note,read_canvas,read_note', 'answered', '', ''],
+                doubles: [60]
+            }
+        ])
+    })
+
+    const calls: [string, Request, string, string, string][] = [
+        ['a search', current('tools/call', { name: 'search' }), 'search', 'answered', ''],
+        ['the list of the tools', current('tools/list'), 'tools/list', 'answered', ''],
+        ['the discovery', current('server/discover'), 'server/discover', 'answered', ''],
+        ['an older start', older({ method: 'initialize' }), 'initialize', 'answered', ''],
+        ['a ping', older({ method: 'ping' }), 'ping', 'answered', ''],
+        [
+            'a notification',
+            older({ id: undefined, method: 'notifications/initialized' }),
+            'notification',
+            'answered',
+            ''
+        ],
+        ['another method', current('resources/list'), 'unknown', 'refused', 'unknown-name'],
+        [
+            'another tool',
+            current('tools/call', { name: 'write' }),
+            'unknown',
+            'refused',
+            'unknown-name'
+        ],
+        ['a body that is no JSON', post('{'), 'unknown', 'refused', 'request'],
+        [
+            'another origin',
+            current('tools/list', {}, { origin: 'https://weeds.example' }),
+            'unknown',
+            'refused',
+            'request'
+        ],
+        [
+            'a message with no version',
+            post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+            'tools/list',
+            'refused',
+            'request'
+        ],
+        [
+            'a wrong parameter',
+            execute([step('a', 'recent_notes', { limit: 0 })]),
+            'execute',
+            'refused',
+            'input'
+        ],
+        [
+            'a wrong path',
+            execute([step('a', 'read_note', { paths: ['/../x'] })]),
+            'execute',
+            'refused',
+            'input'
+        ],
+        [
+            'an unknown tag',
+            execute([step('a', 'list_notes', { tag: 'weed' })]),
+            'execute',
+            'refused',
+            'not-found'
+        ],
+        [
+            'an unknown type',
+            execute([step('a', 'list_notes', { type: 'weed' })]),
+            'execute',
+            'refused',
+            'not-found'
+        ],
+        [
+            'the links of an unknown note',
+            execute([step('a', 'linked_notes', { path: '/Weed' })]),
+            'execute',
+            'refused',
+            'not-found'
+        ],
+        [
+            'too many texts',
+            execute([
+                step('a', 'read_note', { paths: ['/Soil', '/Water', '/Compost'] }),
+                step('b', 'read_canvas', { path: '/Beds.canvas' })
+            ]),
+            'execute',
+            'refused',
+            'call-limit'
+        ],
+        // The text of a note that is gone is an answer: the call did its work.
+        [
+            'a note that is not there',
+            execute([step('a', 'read_note', { paths: ['/Weed'] })]),
+            'execute',
+            'answered',
+            ''
+        ]
+    ]
+
+    test.each(calls)('counts %s', async (_name, request, tool, result, reason) => {
+        const { handle, points } = counting()
+        await handle(request)
+        expect(points).toHaveLength(1)
+        const [point] = points
+        expect(point?.indexes).toEqual([tool])
+        expect([point?.blobs[0], point?.blobs[2], point?.blobs[3]]).toEqual([tool, result, reason])
+    })
+
+    test('counts what the limits refuse, and what fails', async () => {
+        const of = async (
+            options: Parameters<typeof serverOn>[0],
+            request = execute([step('a', 'recent_notes', {})])
+        ): Promise<unknown[]> => {
+            const { handle, points } = counting(options)
+            await handle(request)
+            return points.map(({ blobs }) => blobs.slice(0, 4))
+        }
+        expect(await of({ limiter: { limit: () => Promise.resolve({ success: false }) } })).toEqual(
+            [['unknown', '', 'refused', 'rate-limit']]
+        )
+        const day = (verdict: 'day' | 'share') => ({
+            cap: { take: () => Promise.resolve(verdict) }
+        })
+        const [tool, commands] = ['execute', 'recent_notes']
+        expect(await of(day('share'))).toEqual([[tool, commands, 'refused', 'client-share']])
+        expect(await of(day('day'))).toEqual([[tool, commands, 'refused', 'daily-limit']])
+        const broken = { take: () => Promise.reject(new Error('x')) }
+        expect(await of({ cap: broken })).toEqual([[tool, commands, 'failed', '']])
+        expect(await of({ limiter: { limit: () => Promise.reject(new Error('x')) } })).toEqual([
+            ['unknown', '', 'failed', '']
+        ])
+        expect(await of({ first: () => new Response(null, { status: 503 }) })).toEqual([
+            [tool, commands, 'failed', '']
+        ])
+        // A fault of the code.
+        const odd = ({ url }: Request) =>
+            url.endsWith(GRAPH_DATA_PATH) ? new Response('{') : undefined
+        expect(await of({ first: odd })).toEqual([[tool, commands, 'failed', '']])
+        // An answer over its limit of bytes.
+        const large = {
+            notes: ['A', 'B', 'C'].map((title) => ({
+                title,
+                text: markdown('\u0001'.repeat(NOTE_BYTES))
+            }))
+        }
+        const read = execute([step('a', 'read_note', { paths: ['/A', '/B', '/C'] })])
+        expect(await of(large, read)).toEqual([[tool, 'read_note', 'refused', 'call-limit']])
+    })
+
+    test('has the name that the client gives, short and with no control character', async () => {
+        const { handle, points } = counting()
+        const nameOf = async (request: Request): Promise<unknown> => {
+            await handle(request)
+            return points.at(-1)?.blobs[4]
+        }
+        const withInfo = (info: unknown): Request =>
+            post(
+                {
+                    jsonrpc: '2.0',
+                    id: 1,
+                    method: 'tools/list',
+                    params: {
+                        _meta: {
+                            'io.modelcontextprotocol/protocolVersion': VERSION,
+                            'io.modelcontextprotocol/clientCapabilities': {},
+                            'io.modelcontextprotocol/clientInfo': info
+                        }
+                    }
+                },
+                { 'mcp-protocol-version': VERSION, 'mcp-method': 'tools/list' }
+            )
+        expect(await nameOf(withInfo({ name: 'garden-agent', version: '1' }))).toBe('garden-agent')
+        const clientInfo = { name: 'old-agent', version: '9.9' }
+        expect(await nameOf(older({ method: 'initialize', params: { clientInfo } }))).toBe(
+            'old-agent'
+        )
+        // Only `initialize` has it in this place.
+        expect(await nameOf(older({ method: 'ping', params: { clientInfo } }))).toBe('')
+        expect(await nameOf(withInfo({ name: ' a\u0000b\n\u001b[31m\u202e\u2028c\ud800 ' }))).toBe(
+            'ab[31mc'
+        )
+        expect(await nameOf(withInfo({ name: '🌱'.repeat(50) }))).toBe('🌱'.repeat(40))
+        expect(await nameOf(withInfo({ name: 'x'.repeat(20_000) }))).toBe('x'.repeat(40))
+        for (const odd of [undefined, null, 'x', [], {}, { name: 7 }, { name: { name: 'x' } }]) {
+            expect(await nameOf(withInfo(odd))).toBe('')
+        }
+    })
+
+    test('never has another text of the caller', async () => {
+        const { handle, points } = counting()
+        const secret = 'zebra'
+        const info = { name: 'garden-agent', version: secret, title: secret, websiteUrl: secret }
+        const about = {
+            'user-agent': secret,
+            'referer': `https://${secret}.example/`,
+            'cookie': secret,
+            'authorization': secret,
+            'x-forwarded-for': '203.0.113.9',
+            'cf-connecting-ip': '203.0.113.9'
+        }
+        const send = (method: string, params: object, headers: Record<string, string> = {}) =>
+            handle(
+                post(
+                    {
+                        jsonrpc: '2.0',
+                        id: secret,
+                        method,
+                        params: {
+                            ...params,
+                            _meta: {
+                                [secret]: secret,
+                                'io.modelcontextprotocol/protocolVersion': VERSION,
+                                'io.modelcontextprotocol/clientCapabilities': { [secret]: {} },
+                                'io.modelcontextprotocol/clientInfo': info
+                            }
+                        }
+                    },
+                    {
+                        'mcp-protocol-version': VERSION,
+                        'mcp-method': method,
+                        ...('name' in params ? { 'mcp-name': String(params.name) } : {}),
+                        ...about,
+                        ...headers
+                    }
+                )
+            )
+        const stepsOf: unknown[] = [
+            [step(secret, 'find_notes', { query: secret })],
+            [step(secret, 'read_note', { paths: [`/${secret}`] })],
+            [step(secret, 'read_canvas', { path: `/${secret}.canvas` })],
+            [step(secret, 'list_notes', { tag: secret })],
+            [step('a', secret, { [secret]: secret }), step('b', 'recent_notes', {})],
+            [step('a', 'recent_notes', { [secret]: secret })],
+            [{ command: { toString: secret } }, null, secret, 'recent_notes'],
+            Array.from({ length: 500 }, () => ({ command: 'recent_notes' })),
+            { [secret]: [secret] },
+            secret
+        ]
+        for (const steps of stepsOf) {
+            await send('tools/call', { name: 'execute', arguments: { steps } })
+        }
+        await send('tools/call', { name: 'execute', arguments: secret })
+        await send('tools/call', { name: 'search', arguments: { query: secret } })
+        await send('tools/call', { name: secret })
+        await send(secret, {})
+        await send('tools/list', {}, { origin: `https://${secret}.example` })
+        await send('tools/list', {}, { 'mcp-protocol-version': secret })
+        await handle(post(secret, about))
+        expect(points).toHaveLength(stepsOf.length + 7)
+        const kept = JSON.stringify(points)
+        expect(kept).not.toContain(secret)
+        expect(kept).not.toContain('203.0.113')
+        // Every text but the name of the client is of a closed list.
+        const known = [
+            ['execute', 'search', 'tools/list', 'unknown'],
+            ['answered', 'refused', 'failed'],
+            ['', 'request', 'unknown-name', 'input', 'not-found']
+        ]
+        for (const { indexes, blobs, doubles } of points) {
+            const [tool = '', commands = '', result = '', reason = '', client = ''] = blobs
+            expect([blobs.length, doubles.length, indexes.length]).toEqual([5, 1, 1])
+            expect(known[0]).toContain(tool)
+            expect(commands.split(',').length).toBeLessThanOrEqual(STEPS)
+            expect(commands).toMatch(/^(?:[a-z]+_[a-z]+(?:,(?=.))?)*$/u)
+            expect(known[1]).toContain(result)
+            expect(known[2]).toContain(reason)
+            expect(['', 'garden-agent']).toContain(client)
+        }
+        // The known commands of a call that is refused are there, the unknown one is not.
+        expect(points[4]?.blobs[1]).toBe('recent_notes')
+        expect(points[7]?.blobs[1]?.split(',')).toHaveLength(STEPS)
+    })
+
+    test('counts no request that is no call', async () => {
+        const { handle, points } = counting()
+        await handle(new Request(`${ORIGIN}${MCP_PATH}`))
+        await handle(new Request(`${ORIGIN}${MCP_PATH}/x`, { method: 'POST' }))
+        expect(points).toEqual([])
+    })
+
+    test('never changes, delays or stops an answer', async () => {
+        const answerOf = async (options: Partial<McpServerOptions>) => {
+            const { handle, state } = serverOn(options)
+            const response = await handle(execute([step('a', 'recent_notes', {})]))
+            const whole = [response.status, [...response.headers], await response.text()]
+            return { whole, reported: state.reported }
+        }
+        const { whole, reported } = await answerOf({})
+        expect([whole[0], reported]).toEqual([200, []])
+        const failure = ['the use is not counted']
+        const writers: [() => unknown, string[]][] = [
+            [
+                () => {
+                    throw new Error('zebra')
+                },
+                failure
+            ],
+            [() => Promise.reject(new Error('zebra')), failure],
+            // A write that never ends.
+            [() => new Promise(() => undefined), []]
+        ]
+        for (const [writeDataPoint, says] of writers) {
+            const answer = await answerOf({ usage: { writeDataPoint } })
+            await Bun.sleep(0)
+            expect(answer.whole).toEqual(whole)
+            expect(answer.reported).toEqual(says)
         }
     })
 })

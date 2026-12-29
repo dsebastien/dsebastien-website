@@ -194,7 +194,8 @@ export class Site {
         this.#reads += 1
         if (this.#reads > SITE_READS) {
             throw new FaultOfCaller(
-                'This call needs too many reads of the site. Use fewer steps, or make two calls.'
+                'This call needs too many reads of the site. Use fewer steps, or make two calls.',
+                'call-limit'
             )
         }
         try {
@@ -270,7 +271,8 @@ export class Site {
         })
         if (cut) {
             throw new FaultOfCaller(
-                `The file of this canvas has more than ${String(CANVAS_JSON_BYTES)} bytes, the limit, and a part of it is no JSON. Read the canvas with the format "markdown", or get the file at ${siteUrl(address)} . Its page is ${siteUrl(path)} .`
+                `The file of this canvas has more than ${String(CANVAS_JSON_BYTES)} bytes, the limit, and a part of it is no JSON. Read the canvas with the format "markdown", or get the file at ${siteUrl(address)} . Its page is ${siteUrl(path)} .`,
+                'call-limit'
             )
         }
         let file: ReturnType<typeof fieldsOf>

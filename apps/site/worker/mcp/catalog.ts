@@ -209,7 +209,8 @@ export class Catalog {
         })
         if (node === -1) {
             throw new FaultOfCaller(
-                'No published note has this path. Use find_notes to find the path of a note.'
+                'No published note has this path. Use find_notes to find the path of a note.',
+                'not-found'
             )
         }
         return node
@@ -231,7 +232,8 @@ export class Catalog {
         )
         if (found.length === 0) {
             throw new FaultOfCaller(
-                `No note type has this name. The types are: ${this.#types.join(', ')}.`
+                `No note type has this name. The types are: ${this.#types.join(', ')}.`,
+                'not-found'
             )
         }
         return new Set(found)
@@ -249,7 +251,8 @@ export class Catalog {
             throw new FaultOfCaller(
                 near.length === 0
                     ? 'No published note has this tag.'
-                    : `No published note has this tag. Tags with this text: ${near.slice(0, TAGS_NAMED).join(', ')}.`
+                    : `No published note has this tag. Tags with this text: ${near.slice(0, TAGS_NAMED).join(', ')}.`,
+                'not-found'
             )
         }
         return new Set(found)

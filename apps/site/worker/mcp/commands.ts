@@ -162,7 +162,8 @@ const SHARED_CLASSES: ReadonlySet<string> = new Set(['own', 'third-party'])
 function mustHaveRoom({ count }: CallState['texts']): void {
     if (count >= FULL_NOTES) {
         throw new FaultOfCaller(
-            `A call reads ${String(FULL_NOTES)} notes and canvases at most. Read the others in another call.`
+            `A call reads ${String(FULL_NOTES)} notes and canvases at most. Read the others in another call.`,
+            'call-limit'
         )
     }
 }
