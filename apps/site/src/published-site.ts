@@ -637,7 +637,8 @@ async function read(): Promise<PublishedSite> {
         return graph
     }
     // The tags come from the tag pages and the days from the indexes for
-    // agents: the facts hold nothing that a page does not show (issue 23).
+    // agents, which list every canvas too: the facts hold nothing that a page
+    // does not show (issue 23).
     const graphFacts = (): string => {
         const { data, text } = graphOf()
         const tagsOf = new Map<string, string[]>(notes.map((note) => [note.vaultPath, []]))
@@ -657,7 +658,12 @@ async function read(): Promise<PublishedSite> {
                     tags: tagsOf.get(note.vaultPath) ?? [],
                     updated: lastmodOf(note)
                 })),
-                links: graphLinks.links
+                links: graphLinks.links,
+                canvases: canvases.map((canvas) => ({
+                    title: canvas.title,
+                    path: canvas.path,
+                    updated: canvasLastUpdate(canvas)
+                }))
             })
         )
     }

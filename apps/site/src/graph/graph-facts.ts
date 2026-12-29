@@ -10,8 +10,8 @@ import {
 } from './graph-format.ts'
 
 // The facts of the graph of a build (issue 23): the tags and the day of the
-// last update of each note, and the way of each edge, for the MCP server of the
-// site. The links are the ones of the link index that gives the backlinks of
+// last update of each note, the way of each edge, and the published canvases,
+// for the MCP server of the site. The links are the ones of the link index that gives the backlinks of
 // the pages, so a page and the server agree.
 
 /** A published note, as the facts need it. */
@@ -22,6 +22,15 @@ export interface FactsNote {
     /** The folded forms of the tags whose pages list the note, parent levels too. */
     readonly tags: readonly string[]
     /** The day of its last update, `YYYY-MM-DD` with or without a time after it. */
+    readonly updated: string | undefined
+}
+
+/** A canvas with a page, as the facts need it. */
+export interface FactsCanvas {
+    readonly title: string
+    /** The canonical path of its page. */
+    readonly path: string
+    /** The day of its last update, as the one of a note. */
     readonly updated: string | undefined
 }
 
@@ -46,6 +55,7 @@ export function graphFactsOf(options: {
     readonly release: ReleaseRevisions | undefined
     readonly notes: readonly FactsNote[]
     readonly links: readonly GraphLink[]
+    readonly canvases: readonly FactsCanvas[]
 }): GraphFacts {
     const ordered = inGraphOrder(options.notes)
     const nodeOf = new Map(ordered.map((note, node) => [note.vaultPath, node]))
@@ -78,6 +88,9 @@ export function graphFactsOf(options: {
         tags,
         tagged: tagsOf.flatMap((own) => [own.length, ...own.map((tag) => tagIndex.get(tag) ?? 0)]),
         days: ordered.map((note) => dayOf(note.updated)),
-        ways: ways.join('')
+        ways: ways.join(''),
+        canvases: options.canvases
+            .map(({ title, path, updated }) => [title, path, dayOf(updated)] as const)
+            .sort(([, one], [, two]) => compareCodePoints(one, two))
     }
 }

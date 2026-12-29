@@ -62,6 +62,7 @@ const server = createMcpServer({
 interface Row {
     readonly title: string
     readonly path: string
+    readonly url?: string
     readonly type?: string
     readonly updated?: string
     readonly tags?: string[]
@@ -73,6 +74,7 @@ interface Result {
     readonly total?: number
     readonly rows?: Row[]
     readonly notes?: Record<string, unknown>[]
+    readonly canvas?: Record<string, unknown>
 }
 
 /** Runs steps, each a command and its parameters, as an older client does. */
@@ -225,6 +227,56 @@ describe('the MCP server on the built site', () => {
         expect(compared).toBeGreaterThan(100)
     })
 
+    test('lists the canvases that the index for agents lists, with their days', async () => {
+        const index = await readFile(join(site?.dist ?? '', 'llms.txt'), 'utf8')
+        const lines = [...index.matchAll(/\/-\/md(\/\S+\.canvas)\.md\).*\(updated ([\d-]+)\)$/gmu)]
+        const listed = await everyRow('list_canvases')
+        expect(listed.length).toBeGreaterThan(1)
+        expect(listed.map(({ path, updated }) => [path, updated]).sort()).toEqual(
+            lines.map(([, path, day]) => [path, day]).sort()
+        )
+        for (const { title, path, url } of listed) {
+            const [found] = await run(['find_notes', { query: title }])
+            expect(found?.rows?.some((row) => row.path === path && row.type === 'Canvas')).toBe(
+                true
+            )
+            const page = await siteFetch(
+                new Request(new URL(new URL(url ?? '').pathname, ORIGIN), {
+                    headers: { accept: 'text/html' }
+                })
+            )
+            expect(page.status, path).toBe(200)
+        }
+    })
+
+    test('gives each canvas as the public files of the site give it, in both formats', async () => {
+        const textOf = async (path: string): Promise<string> =>
+            (await siteFetch(new Request(`${ORIGIN}${path}`))).text()
+        const jsonOf = JSON.parse as (text: string) => unknown
+        let withheld = 0
+        for (const { path } of await everyRow('list_canvases')) {
+            const [markdown, json, wrong] = await run(
+                ['read_canvas', { path }],
+                ['read_canvas', { path, format: 'json' }],
+                ['read_note', { paths: [path] }]
+            )
+            const text = await textOf(`/-/md${path}.md`)
+            const cut = markdown?.canvas?.['notice'] !== undefined
+            const given = String(markdown?.canvas?.['canvasText'])
+            expect(cut ? text.startsWith(given) : text === given, path).toBe(true)
+            expect(markdown?.canvas, path).toMatchObject({ path, contentClass: 'own' })
+            expect(markdown?.canvas?.['license'], path).not.toBe('unknown')
+            expect(markdown?.canvas?.['contentSignal'], path).toBeDefined()
+            expect(json?.canvas?.['canvasJson'], path).toEqual(
+                jsonOf(await textOf(`/-/canvas-file${path}`))
+            )
+            expect(wrong?.notes?.[0]?.['problem'], path).toContain('read_canvas')
+            if (/^Not published$/mu.test(text)) withheld += 1
+        }
+        // A canvas with a withheld card is among them: its public file is the only source.
+        expect(withheld).toBeGreaterThan(0)
+    })
+
     test('holds nothing of a note that is unpublished or was never published', async () => {
         const path = canonicalPath(GONE_NOTE)
         const [read] = await run(['read_note', { paths: [path] }])
@@ -243,6 +295,6 @@ describe('the MCP server on the built site', () => {
 
     test('has facts of a build that no deployment started', async () => {
         const { release, version } = await facts()
-        expect([release, version]).toEqual([null, 1])
+        expect([release, version]).toEqual([null, 2])
     })
 })

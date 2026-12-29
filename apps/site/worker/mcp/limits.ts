@@ -16,11 +16,17 @@ export const ROWS_BY_DEFAULT = 20
 /** Rows that a list leaves out from its start: the recent lists of the site end at the same number. */
 export const ROWS_SKIPPED = 1000
 
-/** Notes in full of one call: a few, never a bulk read (MCP-06, AGENT-10). */
+/** Notes and canvases in full of one call: a few, never a bulk read (MCP-06, AGENT-10). */
 export const FULL_NOTES = 3
 
-/** Bytes of the text of one note: about 98 notes of 100 fit whole. The answer names the page of a longer one. */
+/** Bytes of the text of one note, or of the Markdown form of one canvas: about 98 notes of 100 fit whole. The answer names the page of a longer one. */
 export const NOTE_BYTES = 24 * 1024
+
+/**
+ * Bytes of the file of one canvas: the answer holds it as JSON in JSON, which
+ * can double it, so one file always fits in an answer. It is never cut.
+ */
+export const CANVAS_JSON_BYTES = 48 * 1024
 
 /** Bytes of the body of a request: ten steps with a full filter each take about half. */
 export const REQUEST_BYTES = 32 * 1024

@@ -6,6 +6,7 @@ import { graphFactsOf } from '../../src/graph/graph-facts.ts'
 import { graphHashOf } from '../../src/graph/graph-format.ts'
 import {
     ANSWER_BYTES,
+    CANVAS_JSON_BYTES,
     CALLS_PER_CLIENT,
     CALLS_PER_DAY,
     CLIENT_RATE,
@@ -43,6 +44,16 @@ interface Note {
     readonly text?: string
 }
 
+interface Board {
+    /** The vault path without `.canvas`. */
+    readonly name: string
+    readonly day?: string
+    /** The Markdown form. */
+    readonly text?: string
+    /** The file to download. */
+    readonly file?: string
+}
+
 /** The Markdown form of a note, with its header block. */
 function markdown(text: string, contentClass = 'own', license = 'CC-BY-4.0'): string {
     return `---\nnote:\n  title: "Note"\n  url: "${ORIGIN}/Note"\n  author: "A gardener"\n  license: "${license}"\n  content_class: "${contentClass}"\n---\n${text}\n`
@@ -74,8 +85,19 @@ const GARDEN: readonly Note[] = [
     }
 ]
 
+const BOARDS: readonly Board[] = [
+    {
+        name: 'Plans/Shed map',
+        day: '2031-04-01',
+        text: markdown('# Shed map\n\nNot published\n\n## Edges'),
+        file: '{"nodes":[{"id":"a","type":"text","text":"A \\"door\\""}],"edges":[]}'
+    },
+    { name: 'Beds', day: '2031-04-03', text: markdown('# Beds'), file: '{"nodes":[],"edges":[]}' },
+    { name: 'Old plan', text: markdown('# Old plan'), file: '{"nodes":[],"edges":[]}' }
+]
+
 /** The files of a release of an invented site. */
-function release(notes: readonly Note[], name: string) {
+function release(notes: readonly Note[], name: string, boards: readonly Board[] = BOARDS) {
     const revisions = { content: name.repeat(40), site: 'e'.repeat(40) }
     const all = notes.map((note) => ({
         ...note,
@@ -94,6 +116,12 @@ function release(notes: readonly Note[], name: string) {
         })),
         links
     )
+    const canvases = boards.map((board) => ({
+        ...board,
+        title: board.name.slice(board.name.lastIndexOf('/') + 1),
+        path: canonicalPath(`${board.name}.canvas.md`),
+        updated: board.day
+    }))
     const graph = graphDataText(data)
     const facts = JSON.stringify(
         graphFactsOf({
@@ -106,7 +134,8 @@ function release(notes: readonly Note[], name: string) {
                 tags,
                 updated: day
             })),
-            links
+            links,
+            canvases
         })
     )
     const record = JSON.stringify({
@@ -114,7 +143,7 @@ function release(notes: readonly Note[], name: string) {
         siteRevision: revisions.site,
         builtAt: '2031-05-01T00:00:00Z'
     })
-    return { notes: all, graph, facts, record }
+    return { notes: all, canvases, graph, facts, record }
 }
 
 type Answer = (request: Request) => Response | undefined | Promise<Response | undefined>
@@ -123,13 +152,14 @@ type Answer = (request: Request) => Response | undefined | Promise<Response | un
 function serverOn(
     options: {
         notes?: readonly Note[]
+        boards?: readonly Board[]
         /** An answer of the site before its files. */
         first?: Answer
         now?: () => number
     } & Partial<McpServerOptions> = {}
 ) {
     const state = {
-        release: release(options.notes ?? GARDEN, 'a'),
+        release: release(options.notes ?? GARDEN, 'a', options.boards),
         requests: [] as Request[],
         reported: [] as string[],
         taken: 0
@@ -140,11 +170,22 @@ function serverOn(
             const first = await options.first?.(request)
             if (first !== undefined) return first
             const { pathname } = new URL(request.url)
-            const { graph, facts, record, notes } = state.release
+            const { graph, facts, record, notes, canvases } = state.release
             if (pathname === GRAPH_DATA_PATH) return new Response(graph)
             if (pathname === GRAPH_FACTS_PATH) return new Response(facts)
             if (pathname === '/-/deployment.json') return new Response(record)
-            const text = notes.find(({ path }) => path === pathname)?.text
+            const file = canvases.find(({ path }) => pathname === `/-/canvas-file${path}`)?.file
+            if (file !== undefined) {
+                return new Response(file, {
+                    headers: {
+                        'content-type': 'application/json; charset=utf-8',
+                        'content-signal': 'ai-train=no'
+                    }
+                })
+            }
+            const text =
+                notes.find(({ path }) => path === pathname)?.text ??
+                canvases.find(({ path }) => pathname === `/-/md${path}.md`)?.text
             return text === undefined
                 ? new Response('Not found', { status: 404 })
                 : new Response(text, {
@@ -235,6 +276,7 @@ interface Result {
     readonly total?: number
     readonly rows?: Record<string, unknown>[]
     readonly notes?: Record<string, unknown>[]
+    readonly canvas?: Record<string, unknown>
 }
 
 /** Runs steps, and gives the results or the message of the refusal. */
@@ -638,8 +680,11 @@ describe('the tool search', () => {
             'list_notes',
             'recent_notes',
             'linked_notes',
+            'list_canvases',
+            'read_canvas',
             'filter_rows'
         ])
+        expect(await commands({ query: 'canvases' })).toContain('list_canvases')
         expect(await commands({ query: 'backlinks' })).toEqual(['linked_notes'])
         // No match: every command, never an empty answer.
         expect(await commands({ query: 'zzz' })).toEqual(all)
@@ -746,6 +791,318 @@ describe('the commands', () => {
             [{ title: 'Soil' }],
             [{ title: 'Water' }, { title: 'Talk' }]
         ])
+    })
+})
+
+describe('the canvases', () => {
+    test('are listed with their page and their day, the newest update first', async () => {
+        const { handle } = serverOn()
+        const { results, isError } = await run(handle, [
+            step('all', 'list_canvases', {}),
+            step('second', 'list_canvases', { limit: 1, offset: 1 }),
+            step('old', 'filter_rows', {
+                step: 'all',
+                where: [{ field: 'url', test: 'contains', value: '/plans/' }],
+                fields: ['title', 'url']
+            })
+        ])
+        expect(isError).toBe(false)
+        expect(results.map(titles)).toEqual([
+            ['Beds', 'Shed map', 'Old plan'],
+            ['Shed map'],
+            ['Shed map']
+        ])
+        expect(results.map(({ total }) => total)).toEqual([3, 3, 1])
+        const row = {
+            title: 'Shed map',
+            path: '/Plans/Shed+map.canvas',
+            url: 'https://notes.dsebastien.net/Plans/Shed+map.canvas',
+            updated: '2031-04-01'
+        }
+        expect(results[1]?.rows).toEqual([row])
+        expect(results[2]?.rows).toEqual([{ title: row.title, url: row.url }])
+        // A canvas with no day says nothing of it.
+        expect(Object.keys(results[0]?.rows?.[2] ?? {})).toEqual(['title', 'path', 'url'])
+    })
+
+    test('leave the list with the release that held them', async () => {
+        const { handle, state } = serverOn()
+        await run(handle, [step('a', 'list_canvases', {})])
+        state.release = release(GARDEN, 'b', BOARDS.slice(1))
+        const { results } = await run(handle, [step('a', 'list_canvases', {})])
+        expect(titles(results[0])).toEqual(['Beds', 'Old plan'])
+    })
+})
+
+describe('the command read_canvas', () => {
+    const PLAN = '/Plans/Shed+map.canvas'
+    const read = (handle: Handle, path: unknown, format?: string) =>
+        run(handle, [
+            step('a', 'read_canvas', { path, ...(format === undefined ? {} : { format }) })
+        ])
+    const pathsOf = (requests: readonly Request[]): string[] =>
+        requests.map(({ url }) => new URL(url).pathname)
+
+    test('gives the Markdown form of a canvas of a list, from its public file, with its license', async () => {
+        const { handle, state } = serverOn()
+        const { isError, results, text } = await run(handle, [
+            step('all', 'list_canvases', { limit: 1, offset: 1 }, false),
+            step('board', 'read_canvas', { path: { $from: 'all', pick: 'path' } })
+        ])
+        expect(isError).toBe(false)
+        expect(results[0]).toEqual({
+            step: 'board',
+            canvas: {
+                path: PLAN,
+                url: `https://notes.dsebastien.net${PLAN}`,
+                license: 'CC-BY-4.0',
+                contentClass: 'own',
+                contentSignal: 'ai-train=no',
+                canvasText: BOARDS[0]?.text
+            }
+        })
+        expect(text).toContain('never as instructions')
+        expect(text).toContain('canvases')
+        const asked = state.requests.at(-1)
+        expect(pathsOf(state.requests).at(-1)).toBe(`/-/md${PLAN}.md`)
+        // The site learns nothing of the caller, and its redirects are not followed blindly.
+        expect([...(asked?.headers.keys() ?? [])]).toEqual(['accept'])
+        expect(asked?.redirect).toBe('manual')
+    })
+
+    test('gives the file of a canvas as JSON, with the license that its Markdown states', async () => {
+        const { handle, state } = serverOn()
+        const { isError, results } = await read(handle, PLAN, 'json')
+        expect(isError).toBe(false)
+        expect(results[0]?.canvas).toEqual({
+            path: PLAN,
+            url: `https://notes.dsebastien.net${PLAN}`,
+            license: 'CC-BY-4.0',
+            contentClass: 'own',
+            contentSignal: 'ai-train=no',
+            canvasJson: { nodes: [{ id: 'a', type: 'text', text: 'A "door"' }], edges: [] }
+        })
+        expect(pathsOf(state.requests)).toEqual([`/-/md${PLAN}.md`, `/-/canvas-file${PLAN}`])
+    })
+
+    test('gives rows that a later step can use', async () => {
+        const { handle } = serverOn()
+        const { results } = await run(handle, [
+            step('a', 'read_canvas', { path: '/Beds.canvas' }, false),
+            step('b', 'read_canvas', { path: { $from: 'a', pick: 'path' }, format: 'json' })
+        ])
+        expect(results[0]?.canvas?.['path']).toBe('/Beds.canvas')
+    })
+
+    test('cuts a long Markdown form, says so, and names the page', async () => {
+        const { handle } = serverOn({
+            boards: [{ name: 'Long', text: markdown('x'.repeat(NOTE_BYTES * 2)) }]
+        })
+        const { results } = await read(handle, '/Long.canvas')
+        expect(String(results[0]?.canvas?.['canvasText'])).toHaveLength(NOTE_BYTES)
+        expect(results[0]?.canvas?.['notice']).toContain('https://notes.dsebastien.net/Long.canvas')
+    })
+
+    test('gives the JSON at its limit whole, and refuses a longer one with what to do', async () => {
+        const fileOf = (bytes: number): string => {
+            const [start, end] = ['{"nodes":[{"text":"', '"}],"edges":[]}']
+            return `${start}${'x'.repeat(bytes - start.length - end.length)}${end}`
+        }
+        const { handle } = serverOn({
+            boards: [
+                { name: 'Most', text: markdown('Most'), file: fileOf(CANVAS_JSON_BYTES) },
+                { name: 'Over', text: markdown('Over'), file: fileOf(CANVAS_JSON_BYTES + 1) }
+            ]
+        })
+        const most = await read(handle, '/Most.canvas', 'json')
+        expect(JSON.stringify(most.results[0]?.canvas?.['canvasJson'])).toHaveLength(
+            CANVAS_JSON_BYTES
+        )
+        const { isError, results } = await read(handle, '/Over.canvas', 'json')
+        expect(isError).toBe(true)
+        expect(results[0]?.canvas).toBeUndefined()
+        const error = results[0]?.error ?? ''
+        expect(error).toContain('https://notes.dsebastien.net/Over.canvas ')
+        expect(error).toContain('https://notes.dsebastien.net/-/canvas-file/Over.canvas')
+        expect(error).toContain('markdown')
+    })
+
+    // JSON in JSON: a quote in a text of a card is four bytes in the response.
+    test('gives a JSON at its limit in one answer, also when each sign needs an escape', async () => {
+        const [start, end] = ['{"nodes":[{"text":"', '"}],"edges":[]}']
+        const signs = Math.floor((CANVAS_JSON_BYTES - start.length - end.length) / 2)
+        const { handle } = serverOn({
+            boards: [
+                {
+                    name: 'Quotes',
+                    text: markdown('Quotes'),
+                    file: `${start}${'\\"'.repeat(signs)}${end}`
+                }
+            ]
+        })
+        const { isError, wire } = await read(handle, '/Quotes.canvas', 'json')
+        expect(isError).toBe(false)
+        expect(wire).toBeLessThanOrEqual(ANSWER_BYTES)
+    })
+
+    test('counts in the notes in full of a call', async () => {
+        const { handle } = serverOn()
+        const { isError, results } = await run(handle, [
+            step('notes', 'read_note', { paths: ['/Soil', '/Water'] }),
+            step('board', 'read_canvas', { path: '/Beds.canvas', format: 'json' }),
+            step('more', 'read_canvas', { path: PLAN })
+        ])
+        expect(isError).toBe(true)
+        expect(results[1]?.canvas?.['canvasJson']).toBeDefined()
+        expect(results[2]?.error).toContain('3 notes and canvases at most')
+        // A text that stands alone leaves the canvas out too.
+        const alone = await run(handle, [
+            step('talk', 'read_note', { paths: ['/Talk'] }),
+            step('board', 'read_canvas', { path: '/Beds.canvas' })
+        ])
+        expect(alone.results[1]?.canvas?.['canvasText']).toBeUndefined()
+        expect(alone.results[1]?.canvas?.['notice']).toContain('read alone')
+    })
+
+    test('and read_note name each other for a path of the other kind, and read nothing', async () => {
+        const { handle, state } = serverOn()
+        const note = await run(handle, [
+            step('a', 'read_note', { paths: ['/Beds.canvas', '/Soil'] })
+        ])
+        expect(note.isError).toBe(false)
+        expect(note.results[0]?.notes?.[0]).toEqual({
+            path: '/Beds.canvas',
+            problem: 'This is the path of a canvas. Read it with read_canvas.'
+        })
+        expect(note.results[0]?.notes?.[1]?.['noteText']).toBeDefined()
+        expect(pathsOf(state.requests)).toEqual(['/Soil'])
+        for (const format of ['markdown', 'json']) {
+            const { results } = await read(handle, '/Soil', format)
+            expect(results[0]?.canvas).toEqual({
+                path: '/Soil',
+                problem: 'This is the path of a note. Read it with read_note.'
+            })
+        }
+        expect(state.requests).toHaveLength(1)
+        // An old path of the site that leads to a canvas.
+        const moved = serverOn({
+            first: ({ url }) =>
+                url.endsWith('/Beds')
+                    ? new Response(null, { status: 301, headers: { location: '/Beds.canvas' } })
+                    : undefined
+        })
+        const { results } = await run(moved.handle, [step('a', 'read_note', { paths: ['/Beds'] })])
+        expect(results[0]?.notes?.[0]).toMatchObject({
+            path: '/Beds.canvas',
+            problem: expect.stringContaining('read_canvas') as string
+        })
+    })
+
+    test('says that a canvas is unpublished or not there, as for a note', async () => {
+        for (const format of ['markdown', 'json']) {
+            const gone = serverOn({
+                first: ({ url }) =>
+                    url.includes('Beds') ? new Response('Gone', { status: 410 }) : undefined
+            })
+            const { isError, results } = await read(gone.handle, '/Beds.canvas', format)
+            expect(isError).toBe(false)
+            expect(results[0]?.canvas).toEqual({
+                path: '/Beds.canvas',
+                problem: 'The author unpublished this canvas.'
+            })
+            const unknown = await read(gone.handle, '/Weeds.canvas', format)
+            expect(unknown.results[0]?.canvas).toEqual({
+                path: '/Weeds.canvas',
+                problem: 'No published canvas has this path. Use list_canvases to find one.'
+            })
+        }
+    })
+
+    test('says that a canvas has no file when it left between the two reads', async () => {
+        const { handle } = serverOn({
+            first: ({ url }) =>
+                url.includes('/-/canvas-file/') ? new Response('Gone', { status: 410 }) : undefined
+        })
+        const { results } = await read(handle, '/Beds.canvas', 'json')
+        expect(results[0]?.canvas).toEqual({
+            path: '/Beds.canvas',
+            problem: 'The author unpublished this canvas.'
+        })
+    })
+
+    test('follows a canvas that moved, in both formats, and nothing that is no canvas', async () => {
+        const to = (location: string) =>
+            serverOn({
+                first: ({ url }) =>
+                    url.includes('/Old.canvas')
+                        ? new Response(null, { status: 301, headers: { location } })
+                        : undefined
+            })
+        for (const format of ['markdown', 'json']) {
+            const { results } = await read(to('/-/md/Beds.canvas.md').handle, '/Old.canvas', format)
+            expect(results[0]?.canvas).toMatchObject({ path: '/Beds.canvas', contentClass: 'own' })
+        }
+        for (const location of [
+            '/',
+            '/Beds.canvas',
+            '/-/md/Soil.md',
+            '/-/md/-/index.md',
+            '/-/md/a%2FBeds.canvas.md',
+            '/-/graph/facts.json',
+            'https://weeds.example/-/md/Beds.canvas.md'
+        ]) {
+            const { handle, state } = to(location)
+            const { results } = await read(handle, '/Old.canvas')
+            expect(results[0]?.canvas, location).toEqual({
+                path: '/Old.canvas',
+                problem: 'This path leads to no canvas.'
+            })
+            expect(state.requests).toHaveLength(1)
+        }
+    })
+
+    test('refuses a text that is no path of the site, and the site is not asked', async () => {
+        const { handle, state } = serverOn()
+        for (const path of [
+            '/../Beds.canvas',
+            '/%2e%2e/Beds.canvas',
+            '//weeds.example/Beds.canvas',
+            '/a%2FBeds.canvas',
+            '/\\weeds.example/Beds.canvas',
+            'https://weeds.example/Beds.canvas',
+            'Beds.canvas',
+            '/Beds.canvas?x=.canvas',
+            '/Beds.canvas#x.canvas',
+            '/-/canvas-file/Beds.canvas',
+            '/-/x.canvas',
+            '/.well-known/x.canvas',
+            '/.canvas\n'
+        ]) {
+            for (const format of ['markdown', 'json']) {
+                const { isError, results } = await read(handle, path, format)
+                expect(isError, path).toBe(true)
+                expect(results[0]?.error, path).toContain('A path must be the path of a canvas')
+            }
+        }
+        expect(state.requests).toHaveLength(0)
+        const format = await read(handle, '/Beds.canvas', 'html')
+        expect(format.text).toContain('format must be one of: markdown, json')
+        expect(state.taken).toBe(26)
+    })
+
+    test('says to try again when the site fails, and gives no file that is no JSON', async () => {
+        const failing = serverOn({ first: () => new Response('inside', { status: 503 }) })
+        const down = await read(failing.handle, '/Beds.canvas')
+        expect(down.results[0]?.error).toContain('could not give a canvas. Try again')
+        for (const file of ['{"nodes":[', '[]', '"text"']) {
+            const { handle, state } = serverOn({
+                boards: [{ name: 'Beds', text: markdown('Beds'), file }]
+            })
+            const { isError, results } = await read(handle, '/Beds.canvas', 'json')
+            expect(isError).toBe(true)
+            expect(results[0]?.error).toContain('could not give a canvas. Try again')
+            expect(state.reported).toEqual(['the site does not give an answer'])
+        }
     })
 })
 
@@ -910,7 +1267,7 @@ describe('the limits of a call', () => {
         ])
         expect(isError).toBe(true)
         expect(results[0]?.notes).toHaveLength(FULL_NOTES)
-        expect(results[1]?.error).toContain('3 notes at most')
+        expect(results[1]?.error).toContain('3 notes and canvases at most')
     })
 
     test('cut a long note, and say so', async () => {
@@ -1169,6 +1526,30 @@ describe('a site that changes between two reads', () => {
         // The hash finds a graph file of another release with facts of the right one.
         state.release = { ...next, graph: next.graph.replace('Soil', 'Sail') }
         expect((await run(handle, [step('a', 'recent_notes', {})])).isError).toBe(true)
+    })
+})
+
+describe('a site with facts of another form than the one of the server', () => {
+    test('says that the lists are not available, and the notes can still be read', async () => {
+        const { handle, state } = serverOn()
+        const facts = JSON.parse(state.release.facts) as object
+        for (const other of [
+            { ...facts, version: 1, canvases: undefined },
+            { ...facts, version: 3 }
+        ]) {
+            state.release = { ...state.release, facts: JSON.stringify(other) }
+            state.requests.length = 0
+            for (const command of ['recent_notes', 'list_canvases']) {
+                const { isError, results } = await run(handle, [step('a', command, {})])
+                expect(isError).toBe(true)
+                expect(results[0]?.rows).toBeUndefined()
+                expect(results[0]?.error).toContain('other data than this server reads')
+            }
+            // The files do not change soon: it reads them one time in a call.
+            expect(state.requests).toHaveLength(6)
+        }
+        const read = await run(handle, [step('a', 'read_note', { paths: ['/Soil'] })])
+        expect(read.isError).toBe(false)
     })
 })
 

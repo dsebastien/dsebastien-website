@@ -1,11 +1,26 @@
-import { AGENT_SEARCH_RESULTS, DEPLOYMENT_RECORD_FILE } from '@dsebastien-website/resolver'
+import {
+    AGENT_SEARCH_RESULTS,
+    CANVAS_FILE_PREFIX,
+    DEPLOYMENT_RECORD_FILE,
+    pageMarkdownPath,
+    pageOfMarkdownPath,
+    SITE_ORIGIN
+} from '@dsebastien-website/resolver'
 import { createSearch } from '../../src/search/engine.ts'
 import { TITLES_FOLDER } from '../../src/search/paths.ts'
 import { titleSources } from '../../src/search/site-sources.ts'
 import type { TitleMatch } from '../../src/search/titles.ts'
 import { textStart } from '../bounded-text.ts'
 import { FaultOfCaller, FaultOfSite } from './faults.ts'
-import { NOTE_BYTES, PATH_LENGTH, REDIRECTS, SITE_READS, SITE_TIME } from './limits.ts'
+import {
+    CANVAS_JSON_BYTES,
+    NOTE_BYTES,
+    PATH_LENGTH,
+    REDIRECTS,
+    SITE_READS,
+    SITE_TIME
+} from './limits.ts'
+import { fieldsOf } from './schema.ts'
 
 // The one way of the MCP server to the site (issue 23): the public answers of
 // the Worker of the site, through a service binding. The guards, the takedowns,
@@ -17,16 +32,16 @@ export interface SiteBinding {
     fetch(request: Request): Promise<Response>
 }
 
-/** The Markdown form of a note, as the site gives it. */
+/** The Markdown form of a note or of a canvas, as the site gives it. */
 export interface NoteText {
     /** The path that the site gave it at, after its redirects. */
     readonly path: string
     readonly text: string
-    /** True when the note is longer than `NOTE_BYTES`: the text is its start. */
+    /** True when the form is longer than `NOTE_BYTES`: the text is its start. */
     readonly cut: boolean
-    /** The `license` of the header block of the note. */
+    /** The `license` of the header block. */
     readonly license: string
-    /** The content class of the header block, or `unknown` when the note has no block. */
+    /** The content class of the header block, or `unknown` when there is no block. */
     readonly contentClass: string
     /** The `Content-Signal` header of the site, when it gives one. */
     readonly contentSignal?: string
@@ -38,13 +53,19 @@ export interface NoText {
     readonly problem: string
 }
 
+/** The file of a canvas, as the site gives it: nothing of a withheld card is in it. */
+export interface CanvasFile {
+    readonly path: string
+    readonly file: Readonly<Record<string, unknown>>
+}
+
 const BUSY = 'Try again in some seconds.'
 
 /**
- * Whether a text can be the path of a page of a note. It refuses every text
+ * Whether a text can be the path of a page of a note or of a canvas. It refuses every text
  * that is not a plain path of the site: a full address, a path that a reader of
  * URLs changes (`..`, a backslash, `//host`), a query, and the pages that are
- * no note (`/`, `/-/`, `/.well-known/`).
+ * neither (`/`, `/-/`, `/.well-known/`).
  */
 function isNotePath(text: string): boolean {
     // The control characters are refused on purpose.
@@ -73,6 +94,64 @@ export function notePath(text: string): string {
         )
     }
     return text
+}
+
+/** Whether a path of the site is the one of a canvas: the page of each canvas ends so (D21). */
+const isCanvasPath = (path: string): boolean => decodeURIComponent(path).endsWith('.canvas')
+
+/** The path of a canvas, from the text of a caller. The path of a note passes: `canvas()` names the command for it. */
+function canvasPath(text: string): string {
+    if (!isNotePath(text)) {
+        throw new FaultOfCaller(
+            'A path must be the path of a canvas, as list_canvases gives it: it starts with one "/", and it has no host, no query and no "..".'
+        )
+    }
+    return text
+}
+
+/** The address of a path on the site, for a reader. */
+export const siteUrl = (path: string): string => new URL(path, SITE_ORIGIN).href
+
+/** What differs between the Markdown form of a note and the one of a canvas. */
+interface Kind {
+    readonly name: 'note' | 'canvas'
+    /** The command that reads it, and the one that finds it. */
+    readonly command: string
+    readonly finder: string
+    /** The address of the form of a path, and the path of an address. */
+    addressOf(path: string): string
+    pathOf(address: string): string | undefined
+}
+
+/** A note is read at the address of its page, which knows its aliases and its old names. */
+const NOTE: Kind = {
+    name: 'note',
+    command: 'read_note',
+    finder: 'find_notes',
+    addressOf: (path) => path,
+    pathOf: (address) => address
+}
+
+/** A canvas is read at its Markdown path (`/-/md/<path>.canvas.md`). */
+const CANVAS: Kind = {
+    name: 'canvas',
+    command: 'read_canvas',
+    finder: 'list_canvases',
+    addressOf: pageMarkdownPath,
+    pathOf: (address) =>
+        /^\/-\/md\/.+\.canvas\.md$/u.test(address) ? pageOfMarkdownPath(address) : undefined
+}
+
+/** Why a status of the site gives no text. A failure of the site is no reason: it can work later. */
+function noText(status: number, path: string, { name, finder }: Kind): NoText {
+    if (status >= 500) throw new FaultOfSite(`The site could not give a ${name}. ${BUSY}`)
+    return {
+        path,
+        problem:
+            status === 410
+                ? `The author unpublished this ${name}.`
+                : `No published ${name} has this path. Use ${finder} to find one.`
+    }
 }
 
 /** The license and the class of the header block, in the block form and in the flow form of YAML. */
@@ -166,14 +245,60 @@ export class Site {
     }
 
     /** The text of a note, or why there is none. */
-    async note(path: string): Promise<NoteText | NoText> {
-        let at = notePath(path)
+    note(path: string): Promise<NoteText | NoText> {
+        return this.#markdown(notePath(path), NOTE)
+    }
+
+    /** The Markdown form of a canvas, or why there is none. */
+    canvas(path: string): Promise<NoteText | NoText> {
+        return this.#markdown(canvasPath(path), CANVAS)
+    }
+
+    /**
+     * The file of a canvas (JSON Canvas 1.0), from the path that `canvas()`
+     * gave. It is whole or refused: a part of it would be no JSON.
+     */
+    async canvasFile(path: string): Promise<CanvasFile | NoText> {
+        const address = `${CANVAS_FILE_PREFIX}${canvasPath(path)}`
+        const answer = await this.read(address, 'application/json')
+        if (answer.status !== 200) {
+            await answer.body?.cancel()
+            return noText(answer.status, path, CANVAS)
+        }
+        const { text, cut } = await textStart(answer.body, CANVAS_JSON_BYTES).catch(() => {
+            throw new FaultOfSite(`The file of a canvas broke off. ${BUSY}`)
+        })
+        if (cut) {
+            throw new FaultOfCaller(
+                `The file of this canvas has more than ${String(CANVAS_JSON_BYTES)} bytes, the limit, and a part of it is no JSON. Read the canvas with the format "markdown", or get the file at ${siteUrl(address)} . Its page is ${siteUrl(path)} .`
+            )
+        }
+        let file: ReturnType<typeof fieldsOf>
+        try {
+            file = fieldsOf(JSON.parse(text))
+        } catch {
+            file = undefined
+        }
+        if (file === undefined) throw new FaultOfSite(`The site could not give a canvas. ${BUSY}`)
+        return { path, file }
+    }
+
+    /** The Markdown form of a note or of a canvas, after the redirects of the site. */
+    async #markdown(path: string, kind: Kind): Promise<NoteText | NoText> {
+        let at = path
         for (let redirects = 0; ; redirects += 1) {
-            const answer = await this.read(at, 'text/markdown')
+            if (isCanvasPath(at) !== (kind === CANVAS)) {
+                const { name, command } = kind === CANVAS ? NOTE : CANVAS
+                return {
+                    path: at,
+                    problem: `This is the path of a ${name}. Read it with ${command}.`
+                }
+            }
+            const answer = await this.read(kind.addressOf(at), 'text/markdown')
             const type = answer.headers.get('content-type') ?? ''
             if (answer.status === 200 && type.startsWith('text/markdown')) {
                 const { text, cut } = await textStart(answer.body, NOTE_BYTES).catch(() => {
-                    throw new FaultOfSite(`The text of a note broke off. ${BUSY}`)
+                    throw new FaultOfSite(`The text of a ${kind.name} broke off. ${BUSY}`)
                 })
                 const signal = answer.headers.get('content-signal')
                 return {
@@ -187,27 +312,16 @@ export class Site {
             await answer.body?.cancel()
             const location = answer.headers.get('location')
             if ([301, 302, 307, 308].includes(answer.status) && location !== null) {
-                const target = URL.parse(location, new URL(at, this.#origin))
-                if (
-                    redirects < REDIRECTS &&
-                    target?.origin === this.#origin &&
-                    isNotePath(target.pathname)
-                ) {
-                    at = target.pathname
+                const target = URL.parse(location, new URL(kind.addressOf(at), this.#origin))
+                const next =
+                    target?.origin === this.#origin ? kind.pathOf(target.pathname) : undefined
+                if (redirects < REDIRECTS && next !== undefined && isNotePath(next)) {
+                    at = next
                     continue
                 }
-                return { path: at, problem: 'This path leads to no note.' }
+                return { path: at, problem: `This path leads to no ${kind.name}.` }
             }
-            if (answer.status === 410) {
-                return { path: at, problem: 'The author unpublished this note.' }
-            }
-            if (answer.status >= 500) {
-                throw new FaultOfSite(`The site could not give a note. ${BUSY}`)
-            }
-            return {
-                path: at,
-                problem: 'No published note has this path. Use find_notes to find one.'
-            }
+            return noText(answer.status, at, kind)
         }
     }
 }
