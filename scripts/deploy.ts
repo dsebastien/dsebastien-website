@@ -18,7 +18,7 @@ import {
     workerConfiguration,
     type DeployTarget
 } from '../apps/site/worker/deployment.ts'
-import { releaseVariable } from '../apps/site/src/build-environment.ts'
+import { hostVariable, releaseVariable } from '../apps/site/src/build-environment.ts'
 import {
     checkContentCopy,
     contentStoreHas,
@@ -776,6 +776,9 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
                         [LINK_PREVIEWS_USED]: previews === undefined ? '' : previewsUsed,
                         // The analytics of the target, or none (AN-01).
                         ...analyticsVariable(target),
+                        // The host of the target (issue 23): the files that name the MCP
+                        // server name the one of this host.
+                        ...hostVariable(target.host),
                         // The revisions of the deployment record (issue 23): the facts of the
                         // graph name them, so the MCP server knows which release it read.
                         ...(release === undefined ? {} : releaseVariable(release)),

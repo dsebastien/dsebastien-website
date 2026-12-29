@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import {
     buildConcurrency,
     DEFAULT_BUILD_CONCURRENCY,
+    hostOriginOfBuild,
+    hostVariable,
     releaseOfBuild,
     releaseVariable,
     testCacheFolder
@@ -66,6 +69,33 @@ describe('the release of a build', () => {
     test('stops the build when it is no pair of revisions', () => {
         for (const value of ['main', `${release.content}:`, `${release.content}:HEAD`]) {
             expect(() => releaseOfBuild({ SITE_RELEASE: value }), value).toThrow('SITE_RELEASE')
+        }
+    })
+})
+
+// The host that a deployment builds for (issue 23): a preview must name itself.
+describe('the origin of the host of a build', () => {
+    test('is the host of the target of the deployment', () => {
+        expect(hostOriginOfBuild(hostVariable('preview.example.com'))).toBe(
+            'https://preview.example.com'
+        )
+    })
+
+    test('is the canonical host for a build that no deployment started', () => {
+        expect(hostOriginOfBuild({})).toBe(SITE_ORIGIN)
+        expect(hostOriginOfBuild({ SITE_TARGET_HOST: '' })).toBe(SITE_ORIGIN)
+    })
+
+    test('stops the build when it is no host name', () => {
+        for (const value of [
+            'https://preview.example.com',
+            'Preview.example.com',
+            'a b.com',
+            'x'
+        ]) {
+            expect(() => hostOriginOfBuild({ SITE_TARGET_HOST: value }), value).toThrow(
+                'SITE_TARGET_HOST must be a host name'
+            )
         }
     })
 })

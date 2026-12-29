@@ -1,3 +1,6 @@
+import { SITE_ORIGIN } from '@dsebastien-website/resolver'
+import { HOST_NAME } from './host-name.ts'
+
 // The settings of a build of the site that come from its environment.
 
 /** The variable of the cache folder of a build that a test starts. */
@@ -94,4 +97,32 @@ export function releaseOfBuild(
         throw new Error(`${RELEASE_VARIABLE} must be two revisions with a colon between them`)
     }
     return { content, site }
+}
+
+/** The variable of the host that a deployment builds for (issue 23). */
+export const TARGET_HOST_VARIABLE = 'SITE_TARGET_HOST'
+
+/** The value of `SITE_TARGET_HOST` that a deployment gives to its build. */
+export function hostVariable(host: string): Record<string, string> {
+    return { [TARGET_HOST_VARIABLE]: host }
+}
+
+/**
+ * The origin of the host that this build is for: the host of the target of the
+ * deployment, else the canonical host. Only what names the MCP server reads it,
+ * since a preview host has a server of its own. Every other address of the
+ * build names the canonical host, on every host (IDX-16). A value that is no
+ * host name stops the build.
+ */
+export function hostOriginOfBuild(
+    environment: Readonly<Record<string, string | undefined>> = process.env
+): string {
+    const host = environment[TARGET_HOST_VARIABLE] ?? ''
+    if (host === '') {
+        return SITE_ORIGIN
+    }
+    if (!HOST_NAME.test(host)) {
+        throw new Error(`${TARGET_HOST_VARIABLE} must be a host name in small letters`)
+    }
+    return `https://${host}`
 }
