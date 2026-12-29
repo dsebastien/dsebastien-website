@@ -126,6 +126,21 @@ describe('the daily cap of the MCP server', () => {
         expect(day.all('days')).toEqual([{ day: '2031-05-02', count: 1 }])
     })
 
+    // A line of an internet provider has a /56 or a /48: with its /64 networks
+    // as clients, one caller would have 256 shares and more.
+    test('gives the networks of one IPv6 /56 one share, and another /56 its own', async () => {
+        const day = cap()
+        for (let network = 0; network < CALLS_PER_CLIENT; network += 1) {
+            const last = (0x0100 + (network % 256)).toString(16)
+            expect(await day.take(`2001:db8:1:${last}::/64`)).toBe('open')
+        }
+        expect(day.all('shares')).toHaveLength(1)
+        expect(await day.take('2001:db8:1:1ff::/64')).toBe('share')
+        expect(await day.take('2001:db8:1:200::/64')).toBe('open')
+        expect(await day.take('2001:db8:1:0::/64')).toBe('open')
+        expect(await day.take(CLIENT)).toBe('open')
+    })
+
     test('spreads the clients, and two objects give one client two buckets', async () => {
         const day = cap()
         for (let client = 0; client < 200; client += 1)

@@ -81,8 +81,8 @@ export const CLIENT_RATE = { limit: 20, period: 60 } as const
 export const CALLS_PER_DAY = 5000
 
 /**
- * Calls of `execute` of one client address in a UTC day: a tenth of the day, so
- * a few busy clients leave the server open for the others.
+ * Calls of `execute` of one client in a UTC day (an IPv4 address, or an IPv6
+ * /56): a tenth of the day, so a few busy clients leave the server open for the others.
  */
 export const CALLS_PER_CLIENT = 500
 

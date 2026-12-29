@@ -1190,6 +1190,34 @@ describe('the data that an isolate keeps', () => {
         expect(state.requests.filter(isLoad)).toHaveLength(1)
     })
 
+    test('of a release that left during the wait never answers a call that waited', async () => {
+        const old = release(GARDEN, 'a')
+        const gate = Promise.withResolvers<undefined>()
+        const { handle, state } = serverOn({
+            // The first load gets the files of the old release, late.
+            first: async ({ url }) => {
+                const file = url.endsWith(GRAPH_DATA_PATH)
+                    ? old.graph
+                    : url.endsWith(GRAPH_FACTS_PATH)
+                      ? old.facts
+                      : undefined
+                const read = state.requests.filter((request) => request.url === url).length
+                if (file === undefined || read > 1) return undefined
+                await gate.promise
+                return new Response(file)
+            }
+        })
+        const loading = list(handle)
+        await Bun.sleep(5)
+        const waiting = list(handle)
+        await Bun.sleep(5)
+        // A takedown goes live while the first call loads and the second one waits.
+        state.release = release(GARDEN.slice(0, 2), 'b')
+        gate.resolve(undefined)
+        await loading
+        expect(titles((await waiting).results[0])).toEqual(['Soil', 'Compost'])
+    })
+
     test('is dropped when the site has another build of the same revisions', async () => {
         const { handle, state } = serverOn()
         await list(handle)

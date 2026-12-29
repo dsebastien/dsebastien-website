@@ -427,7 +427,7 @@ describe('a deployment', () => {
             ...site.run,
             now: () => time,
             build: async () => {
-                const dist = await build()
+                const dist = await build(undefined)
                 time = new Date('2031-04-01T08:04:30Z')
                 return dist
             }
@@ -958,7 +958,7 @@ describe('the search engines after a deployment', () => {
         const run: DeployRun = {
             ...site.run,
             build: async () => {
-                const dist = await build()
+                const dist = await build(undefined)
                 for (const [name, text] of Object.entries(options.built)) {
                     await writeFile(join(dist, name), text)
                 }

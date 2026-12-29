@@ -322,12 +322,16 @@ export function keptCatalog(now: () => number): (site: Site) => Promise<Catalog>
             const live = await liveRelease(site)
             if (kept?.key !== live.key) kept = undefined
             const arrival = now()
+            let waited = false
             while (kept?.key !== live.key && mustWait(live)) {
                 if (now() - arrival >= SITE_TIME) {
                     throw new FaultOfSite('The server is busy. Try again in some seconds.')
                 }
                 await new Promise((resolve) => setTimeout(resolve, LOAD_LOOK))
+                waited = true
             }
+            // The release can have left the site during the wait (a takedown).
+            if (waited && (await liveRelease(site)).key !== live.key) continue
             if (kept?.key === live.key) return kept.catalog
             const own = { key: live.key, start: now() }
             loads.push(own)
