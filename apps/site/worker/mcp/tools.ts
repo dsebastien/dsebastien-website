@@ -94,7 +94,7 @@ export const TOOLS = [
         name: 'search',
         title: 'Find the commands',
         description:
-            'Finds the commands that `execute` can run, with their parameters. Call it first. It does not search the notes: the command find_notes does.',
+            'Finds the commands that `execute` can run, with their parameters. Call it first. It does not search the notes: the command find_notes does, by their titles and aliases.',
         inputSchema: SEARCH_INPUT,
         annotations: { readOnlyHint: true, openWorldHint: false }
     },
@@ -313,7 +313,7 @@ export async function execute(input: unknown, options: ExecuteOptions): Promise<
 /** The fault of an answer of more bytes than the limit, as they go to the caller. */
 export function tooLarge(size: number): FaultOfCaller {
     return new FaultOfCaller(
-        `The answer has ${String(size)} bytes, and the limit is ${String(ANSWER_BYTES)}. Use a smaller limit, name the fields with filter_rows, or set "show" to false for a step that you do not need.`,
+        `The answer has ${String(size)} bytes, and the limit is ${String(ANSWER_BYTES)}. Read fewer notes or canvases in one call, use a smaller limit, name the fields with filter_rows, or set "show" to false for a step that you do not need.`,
         'call-limit'
     )
 }

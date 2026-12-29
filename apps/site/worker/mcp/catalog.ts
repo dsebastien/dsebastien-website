@@ -1,4 +1,5 @@
 import { foldedForm, GRAPH_DATA_PATH, GRAPH_FACTS_PATH } from '@dsebastien-website/resolver'
+import { CANVAS_LABEL } from '../../src/canvas/label.ts'
 import {
     decodeEdges,
     EDGE_WAYS,
@@ -29,7 +30,7 @@ export interface Row {
     readonly path: string
     /** In a list of canvases: the address of its page. */
     readonly url?: string
-    /** The label of its note type. */
+    /** The label of its note type, or `Canvas`. */
     readonly type?: string
     /** The day of its last update. */
     readonly updated?: string
@@ -127,6 +128,8 @@ export class Catalog {
                 title,
                 path,
                 url: siteUrl(path),
+                // The type that the title index gives a canvas, so `find_notes` shows the same.
+                type: CANVAS_LABEL,
                 ...updatedOf(updated)
             }))
         return { rows, total: canvases.length }

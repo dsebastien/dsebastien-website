@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { MCP_SERVER_CARD_PATH } from '@dsebastien-website/resolver'
 import { createMcpServer, MCP_PATH } from '../worker/mcp/server.ts'
-import { CALLS_PER_CLIENT, CLIENT_RATE } from '../worker/mcp/limits.ts'
+import { CALLS_PER_CLIENT, CALLS_PER_DAY, CLIENT_RATE } from '../worker/mcp/limits.ts'
 import { count } from './generated-pages.ts'
 import { aiCatalog, mcpServerNotice, serverCard } from './mcp-discovery.ts'
 
@@ -126,11 +126,28 @@ describe('what llms.txt says of the server', () => {
         expect(notice).toContain('`https://notes.example/-/mcp/server-card`')
     })
 
-    test('the limits that the server applies to one caller', () => {
+    test('that the search is one of the titles and the aliases, not of the texts', () => {
+        expect(notice).toContain('find notes by the words of their title or of an alias')
+        expect(notice).toContain('No command searches the text of the notes.')
+    })
+
+    test('the limits that the server applies to one caller, and to all of them', () => {
         const { limit, period } = CLIENT_RATE
         expect(notice).toContain(`${count(limit)} requests in ${count(period)} seconds`)
         expect(notice).toContain(`${count(CALLS_PER_CLIENT)} calls of \`execute\` in a day (UTC)`)
+        expect(notice).toContain(`all the callers together have ${count(CALLS_PER_DAY)}`)
     })
+})
+
+// `find_notes` reads the titles and the aliases: no text says more.
+test('no text promises a search by topic or in the text of the notes', () => {
+    const texts = [serverCard, aiCatalog, mcpServerNotice].map((make) =>
+        JSON.stringify(make(ORIGIN))
+    )
+    for (const text of texts) {
+        expect(text).not.toMatch(/topic|wrote about|notes? (?:about|on)\b|full.text search/iu)
+        expect(text).not.toMatch(/\bsearch(?:es)? (?:and read )?the (?:public )?notes/iu)
+    }
 })
 
 test('no text names another host than the one of the build', () => {

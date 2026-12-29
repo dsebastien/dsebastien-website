@@ -45,8 +45,7 @@ import { EMPTY_CARD, escaped, renderCanvas, type ShownCard } from './render.ts'
 // the same shown canvas and the same cards, so it shows what the page shows,
 // and its file to download (issue 189), with no withheld card.
 
-/** The label of a canvas where a note shows its note type: its badge in the lists, the search and the title of its page (issue 173). */
-export const CANVAS_LABEL = 'Canvas'
+export { CANVAS_LABEL } from './label.ts'
 
 /** The fewest characters of the start of a note on its card (D7). */
 export const CARD_TEXT_LIMIT = 500

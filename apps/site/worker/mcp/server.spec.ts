@@ -744,6 +744,18 @@ describe('the commands', () => {
         expect(results[2]?.rows?.map(({ way }) => way)).toEqual(['both', 'out'])
     })
 
+    test('say that a canvas has no links, and name the command that reads it', async () => {
+        const { handle, state } = serverOn()
+        const { isError, results } = await run(handle, [
+            step('a', 'linked_notes', { path: '/Beds.canvas' })
+        ])
+        expect(isError).toBe(true)
+        expect(results[0]?.error).toBe(
+            'A canvas has no links in this server: only a note has them. Read what is on the canvas with read_canvas.'
+        )
+        expect(state.requests).toHaveLength(0)
+    })
+
     test('read notes by a reference, with the license of each and its signals', async () => {
         const { handle, state } = serverOn()
         const { results } = await run(handle, [
@@ -804,25 +816,31 @@ describe('the canvases', () => {
                 step: 'all',
                 where: [{ field: 'url', test: 'contains', value: '/plans/' }],
                 fields: ['title', 'url']
+            }),
+            step('type', 'filter_rows', {
+                step: 'all',
+                where: [{ field: 'type', test: 'is', value: 'canvas' }]
             })
         ])
         expect(isError).toBe(false)
         expect(results.map(titles)).toEqual([
             ['Beds', 'Shed map', 'Old plan'],
             ['Shed map'],
-            ['Shed map']
+            ['Shed map'],
+            ['Beds', 'Shed map', 'Old plan']
         ])
-        expect(results.map(({ total }) => total)).toEqual([3, 3, 1])
+        expect(results.map(({ total }) => total)).toEqual([3, 3, 1, 3])
         const row = {
             title: 'Shed map',
             path: '/Plans/Shed+map.canvas',
             url: 'https://notes.dsebastien.net/Plans/Shed+map.canvas',
+            type: 'Canvas',
             updated: '2031-04-01'
         }
         expect(results[1]?.rows).toEqual([row])
         expect(results[2]?.rows).toEqual([{ title: row.title, url: row.url }])
         // A canvas with no day says nothing of it.
-        expect(Object.keys(results[0]?.rows?.[2] ?? {})).toEqual(['title', 'path', 'url'])
+        expect(Object.keys(results[0]?.rows?.[2] ?? {})).toEqual(['title', 'path', 'url', 'type'])
     })
 
     test('leave the list with the release that held them', async () => {
@@ -996,6 +1014,28 @@ describe('the command read_canvas', () => {
             path: '/Beds.canvas',
             problem: expect.stringContaining('read_canvas') as string
         })
+    })
+
+    test('says what the path of a canvas looks like for one that is nearly right, and reads nothing', async () => {
+        const { handle, state } = serverOn()
+        for (const path of [
+            '/Beds.CANVAS',
+            '/Beds.Canvas',
+            '/Beds.canvas.md',
+            '/Beds.CANVAS.MD',
+            '/Beds.%43anvas'
+        ]) {
+            for (const format of ['markdown', 'json']) {
+                const { isError, results } = await read(handle, path, format)
+                expect(isError).toBe(false)
+                expect(results[0]?.canvas, path).toEqual({
+                    path,
+                    problem:
+                        'The path of a canvas ends with ".canvas", in small letters and with nothing after it. Use list_canvases to find it.'
+                })
+            }
+        }
+        expect(state.requests).toHaveLength(0)
     })
 
     test('says that a canvas is unpublished or not there, as for a note', async () => {
@@ -1293,6 +1333,7 @@ describe('the limits of a call', () => {
         ])
         expect(isError).toBe(true)
         expect(text).toContain(`the limit is ${String(ANSWER_BYTES)}`)
+        expect(text).toContain('Read fewer notes or canvases in one call')
         expect(text.length).toBeLessThan(500)
     })
 
@@ -1937,7 +1978,7 @@ describe('the count of the use', () => {
         expect(await of(large, read)).toEqual([[tool, 'read_note', 'refused', 'call-limit']])
     })
 
-    test('has the name that the client gives, short and with no control character', async () => {
+    test('has the name that the client gives, short and with the signs of a name only', async () => {
         const { handle, points } = counting()
         const nameOf = async (request: Request): Promise<unknown> => {
             await handle(request)
@@ -1967,9 +2008,15 @@ describe('the count of the use', () => {
         // Only `initialize` has it in this place.
         expect(await nameOf(older({ method: 'ping', params: { clientInfo } }))).toBe('')
         expect(await nameOf(withInfo({ name: ' a\u0000b\n\u001b[31m\u202e\u2028c\ud800 ' }))).toBe(
-            'ab[31mc'
+            'ab31mc'
         )
-        expect(await nameOf(withInfo({ name: '🌱'.repeat(50) }))).toBe('🌱'.repeat(40))
+        // The signs of a name stay, and nothing that a table, a formula or a page obeys.
+        for (const name of ['Garden Agent (web) 2.1', 'garden/agent_x-y', 'Jardinière 庭師']) {
+            expect(await nameOf(withInfo({ name }))).toBe(name)
+        }
+        expect(await nameOf(withInfo({ name: '=a|b,"c"<i>&d@e:f?g=h🌱' }))).toBe('abcidefgh')
+        expect(await nameOf(withInfo({ name: '🌱<>' }))).toBe('')
+        expect(await nameOf(withInfo({ name: '𠮷'.repeat(50) }))).toBe('𠮷'.repeat(40))
         expect(await nameOf(withInfo({ name: 'x'.repeat(20_000) }))).toBe('x'.repeat(40))
         for (const odd of [undefined, null, 'x', [], {}, { name: 7 }, { name: { name: 'x' } }]) {
             expect(await nameOf(withInfo(odd))).toBe('')
