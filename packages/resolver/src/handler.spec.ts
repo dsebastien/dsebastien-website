@@ -9,7 +9,14 @@ import {
 import { resolve } from './resolver.ts'
 import { resolverMapOf, type SiteFiles } from './site.ts'
 import { FILE_POLICY, WORKER_POLICY } from './security.ts'
-import { MANIFEST_PATH, OFFLINE_PATH, SERVICE_WORKER_PATH, SITE_ORIGIN } from './url.ts'
+import {
+    AI_CATALOG_PATH,
+    MANIFEST_PATH,
+    MCP_SERVER_CARD_PATH,
+    OFFLINE_PATH,
+    SERVICE_WORKER_PATH,
+    SITE_ORIGIN
+} from './url.ts'
 import { variantKey, variantPath } from './variants.ts'
 
 // The answer of a request (HOST-02 of the spec, issue 21): one handler that
@@ -40,7 +47,15 @@ const map = resolverMapOf(
         { path: '10 Garden/Compost basics.md', aliases: ['Compost'] }
     ],
     // The Markdown form of the home page (issue 215).
-    { ...FILES, homeMarkdown: '-/home.md' },
+    {
+        ...FILES,
+        homeMarkdown: '-/home.md',
+        // The files by which an agent finds the MCP server (issue 23).
+        root: { [AI_CATALOG_PATH]: { file: '-/ai-catalog.json', type: 'ai-catalog' } },
+        generated: {
+            [MCP_SERVER_CARD_PATH]: { file: '-/mcp-server-card.json', type: 'server-card' }
+        }
+    },
     { [PHOTO]: KEY, [`/-/attachments/${KEY}/plan.pdf`]: KEY },
     { '/-/types/movies': 'types/movies.html', '/-/search': 'search.html' },
     [{ path: '10 Garden/Rain barrel.md', aliases: [] }]
@@ -1290,7 +1305,9 @@ describe('the Link header', () => {
     const alternate = (path: string): string => `<${path}>; rel="alternate"; type="text/markdown"`
     const SITE =
         '</llms.txt>; rel="describedby"; type="text/plain", ' +
-        '</sitemap.xml>; rel="sitemap"; type="application/xml"'
+        '</sitemap.xml>; rel="sitemap"; type="application/xml", ' +
+        '</.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/json", ' +
+        '</-/mcp/server-card>; rel="service-desc"; type="application/mcp-server-card+json"'
 
     test.each([
         ['/Welcome', '/-/md/Welcome.md'],
@@ -1302,13 +1319,13 @@ describe('the Link header', () => {
         expect(await response.text()).toBe(await (await get(path)).text())
     })
 
-    test('of the home page names its Markdown form, llms.txt and the sitemap', async () => {
+    test('of the home page names its Markdown form, the files for agents and the sitemap', async () => {
         expect((await get('/')).headers.get('link')).toBe(
             `${alternate('/-/md/-/index.md')}, ${SITE}`
         )
     })
 
-    test('of the Markdown form of the home page names its page, llms.txt and the sitemap', async () => {
+    test('of the Markdown form of the home page names its page, the files for agents and the sitemap', async () => {
         expect((await get('/', MARKDOWN)).headers.get('link')).toBe(
             `<${SITE_ORIGIN}/>; rel="canonical", ${SITE}`
         )
@@ -1330,6 +1347,39 @@ describe('the Link header', () => {
             expect((await get(path)).headers.get('link')).toBeNull()
         }
         expect((await get('/no-such-note', MARKDOWN)).headers.get('link')).toBeNull()
+    })
+})
+
+// Issue 23: an agent in a browser reads these files from any origin, and their
+// specifications name the media types.
+describe('the files by which an agent finds the MCP server', () => {
+    const files = [
+        [AI_CATALOG_PATH, 'application/json'],
+        [MCP_SERVER_CARD_PATH, 'application/mcp-server-card+json']
+    ] as const
+
+    test.each(files)('%s is %s for every origin, kept one hour', async (path, type) => {
+        const { status, headers } = await get(path)
+        expect(status).toBe(200)
+        expect(headers.get('content-type')).toBe(type)
+        expect(headers.get('access-control-allow-origin')).toBe('*')
+        expect(headers.get('access-control-allow-methods')).toBe('GET')
+        expect(headers.get('access-control-allow-headers')).toBe('Content-Type, If-None-Match')
+        expect(headers.get('access-control-expose-headers')).toBe('ETag')
+        expect(headers.get('cache-control')).toBe('public, max-age=3600')
+    })
+
+    test.each(files)('%s answers 304 to its tag, for every origin', async (path) => {
+        const tag = (await get(path)).headers.get('etag') ?? ''
+        const again = await get(path, { 'if-none-match': tag })
+        expect(again.status).toBe(304)
+        expect(again.headers.get('access-control-allow-origin')).toBe('*')
+    })
+
+    test('no other file is open to every origin', async () => {
+        for (const path of ['/robots.txt', '/-/md/Welcome.md', '/', '/no-such-note']) {
+            expect((await get(path)).headers.get('access-control-allow-origin')).toBeNull()
+        }
     })
 })
 

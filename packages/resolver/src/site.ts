@@ -73,7 +73,8 @@ export interface SiteFiles {
     /**
      * The other files at the root of the site, by their paths (issue 54): the
      * sitemap index, the sitemap files and the IndexNow key file. Each path
-     * is one reserved root name (URL-09).
+     * is one reserved root name (URL-09), or one name under `/.well-known/`,
+     * the reserved root name of RFC 8615 (issue 23).
      */
     readonly root?: Readonly<Record<string, SiteFile>>
     /**
@@ -344,7 +345,7 @@ export function resolverMapOf(
         '/favicon.ico': { file: files.icon, type: 'icon' }
     }
     for (const [path, file] of Object.entries(files.root ?? {})) {
-        if (!/^\/[^/]+$/u.test(path) || path in siteFiles) {
+        if (!/^\/(?:\.well-known\/)?[^/]+$/u.test(path) || path in siteFiles) {
             throw new Error(`"${path}" is not the path of another file at the root of the site`)
         }
         siteFiles[path] = file

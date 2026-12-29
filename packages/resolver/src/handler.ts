@@ -23,8 +23,10 @@ import {
     WORKER_POLICY
 } from './security.ts'
 import {
+    AI_CATALOG_PATH,
     CANVAS_FILE_PREFIX,
     LLMS_PATH,
+    MCP_SERVER_CARD_PATH,
     pageMarkdownPath,
     pageOfMarkdownPath,
     SITE_ORIGIN,
@@ -216,15 +218,31 @@ const ATTACHMENT_TYPES = new Map(
 
 /** The kinds of the files of the site that are not pages. */
 const FILE_TYPES: Record<SiteFile['type'], string> = {
-    markdown: 'text/markdown; charset=utf-8',
-    text: TEXT,
-    icon: 'image/x-icon',
-    xml: 'application/xml; charset=utf-8',
-    worker: 'text/javascript; charset=utf-8',
-    manifest: 'application/manifest+json; charset=utf-8',
+    'markdown': 'text/markdown; charset=utf-8',
+    'text': TEXT,
+    'icon': 'image/x-icon',
+    'xml': 'application/xml; charset=utf-8',
+    'worker': 'text/javascript; charset=utf-8',
+    'manifest': 'application/manifest+json; charset=utf-8',
     // JSON Canvas 1.0 has no media type of its own: it is JSON (issue 189).
-    canvas: 'application/json; charset=utf-8'
+    'canvas': 'application/json; charset=utf-8',
+    // The AI Catalog asks for a JSON type; the server card has its own (issue 23).
+    'ai-catalog': 'application/json',
+    'server-card': 'application/mcp-server-card+json'
 }
+
+/**
+ * The headers of the files by which an agent finds the MCP server (issue 23),
+ * as the extension of the server card asks: a page of any origin can read
+ * them, and a client keeps them one hour.
+ */
+const DISCOVERY_HEADERS = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET',
+    'access-control-allow-headers': 'Content-Type, If-None-Match',
+    'access-control-expose-headers': 'ETag',
+    'cache-control': 'public, max-age=3600'
+} as const
 
 /**
  * How a client shows the Markdown form of a note: in the browser, or as a
@@ -255,11 +273,15 @@ export interface MarkdownForm {
  * The links of the home page to the files for agents and to the sitemap
  * index (issue 216), with registered relations where one fits (RFC 8288):
  * `describedby` for `llms.txt`; `sitemap` is the relation that crawlers
- * read, though no registry holds it.
+ * read, though no registry holds it. Issue 23: `ai-catalog` is the relation
+ * that the AI Catalog defines, and `service-desc` (RFC 8631) the registered
+ * one for the server card, which has none of its own.
  */
 const HOME_LINKS =
     `<${LLMS_PATH}>; rel="describedby"; type="text/plain", ` +
-    `<${SITEMAP_INDEX_PATH}>; rel="sitemap"; type="application/xml"`
+    `<${SITEMAP_INDEX_PATH}>; rel="sitemap"; type="application/xml", ` +
+    `<${AI_CATALOG_PATH}>; rel="ai-catalog"; type="${FILE_TYPES['ai-catalog']}", ` +
+    `<${MCP_SERVER_CARD_PATH}>; rel="service-desc"; type="${FILE_TYPES['server-card']}"`
 
 /** The value of the `Link` header that names the Markdown form of a page (issue 216). */
 function alternateLink(markdown: string): string {
@@ -839,6 +861,14 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                     return file === undefined
                         ? undefined
                         : await canvasFileResponse(request, file, pathname, search)
+                }
+                if (resolution.type === 'ai-catalog' || resolution.type === 'server-card') {
+                    return await fileOf(
+                        resolution.file,
+                        FILE_TYPES[resolution.type],
+                        200,
+                        DISCOVERY_HEADERS
+                    )
                 }
                 if (resolution.type !== 'markdown') {
                     return await fileOf(resolution.file, FILE_TYPES[resolution.type])

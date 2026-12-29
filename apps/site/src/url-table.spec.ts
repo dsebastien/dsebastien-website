@@ -291,7 +291,9 @@ describe('the check of the two forms of a note', () => {
     // The links of the home page (issue 216).
     const HOME_LINKS =
         '</llms.txt>; rel="describedby"; type="text/plain", ' +
-        '</sitemap.xml>; rel="sitemap"; type="application/xml"'
+        '</sitemap.xml>; rel="sitemap"; type="application/xml", ' +
+        '</.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/json", ' +
+        '</-/mcp/server-card>; rel="service-desc"; type="application/mcp-server-card+json"'
 
     /**
      * A host that gives the form of the note that the `Accept` header asks
