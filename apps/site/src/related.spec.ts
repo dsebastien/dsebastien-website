@@ -252,3 +252,104 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
         expect(listOf([...notes].reverse(), 'a.md')).toEqual(first)
     })
 })
+
+// "Read next" and the list under it (issue 299, R213).
+describe('"Read next" and the related notes of a page (R213)', () => {
+    /** The page of `a.md`: "Read next", then the list, by their paths. */
+    function pageOf(
+        notes: readonly RelatedSource[],
+        maps: readonly string[] = [],
+        leftOut: readonly string[] = []
+    ): { next: string | undefined; related: string[] } {
+        const { next, related } = new RelatedNotes(notes).forPage(
+            'a.md',
+            (vaultPath) => !maps.includes(vaultPath),
+            leftOut
+        )
+        return { next: next?.vaultPath, related: related.map((item) => item.vaultPath) }
+    }
+
+    /** `a.md` with a link to each note of a list: they tie, in the order of their paths. */
+    function linking(paths: readonly string[]): RelatedSource[] {
+        return [note('a.md', paths), ...paths.map((path) => note(path)), ...quiet(5)]
+    }
+
+    const LINKED = Array.from({ length: 12 }, (_, index) => `b/${String(10 + index)}.md`)
+
+    test('is the strongest related note, which leaves the list, and the next one takes its place', () => {
+        expect(pageOf(linking(LINKED))).toEqual({
+            next: 'b/10.md',
+            related: ['b/11.md', 'b/12.md', 'b/13.md', 'b/14.md', 'b/15.md', 'b/16.md']
+        })
+    })
+
+    test('keeps the reason of the list', () => {
+        const { next, related } = new RelatedNotes(linking(LINKED)).forPage('a.md', () => true)
+
+        expect(next).toEqual({
+            vaultPath: 'b/10.md',
+            signal: 'linked-from-here',
+            why: 'Linked from here'
+        })
+        expect(related.at(-1)).toEqual({
+            vaultPath: 'b/16.md',
+            signal: 'linked-from-here',
+            why: 'Linked from here'
+        })
+    })
+
+    test('is never a note that may not be next: that note stays in the list', () => {
+        expect(pageOf(linking(LINKED), ['b/10.md', 'b/11.md'])).toEqual({
+            next: 'b/12.md',
+            related: ['b/10.md', 'b/11.md', 'b/13.md', 'b/14.md', 'b/15.md', 'b/16.md']
+        })
+    })
+
+    test('the list leaves out the maps of "Part of", and the next strongest notes fill it', () => {
+        const maps = ['b/10.md', 'b/11.md', 'b/13.md']
+        expect(pageOf(linking(LINKED), maps, maps)).toEqual({
+            next: 'b/12.md',
+            related: ['b/14.md', 'b/15.md', 'b/16.md', 'b/17.md', 'b/18.md', 'b/19.md']
+        })
+    })
+
+    test('there is none when no note of the list may be next, also when a weaker note may', () => {
+        // The six notes of the list are maps; b/16.md is not, but it is not in the list.
+        const maps = LINKED.slice(0, 6)
+        expect(pageOf(linking(LINKED), maps)).toEqual({ next: undefined, related: maps })
+    })
+
+    test('a list with nothing left is empty', () => {
+        expect(pageOf(linking(['b.md']))).toEqual({ next: 'b.md', related: [] })
+        expect(pageOf(linking(['b.md']), ['b.md'], ['b.md'])).toEqual({
+            next: undefined,
+            related: []
+        })
+        expect(pageOf([note('a.md'), ...quiet(5)])).toEqual({ next: undefined, related: [] })
+    })
+
+    test('a note that keeps its place by the floor stays, and the filled list goes by strength', () => {
+        // a links to 7 notes and shares a tag with t, which keeps the last of
+        // the 6 places. "Read next" takes b/0; b/5 weighs more than t, so it
+        // fills the free place before t.
+        const linked = Array.from({ length: 7 }, (_, index) => `b/${String(index)}.md`)
+        const notes = [
+            note('a.md', linked, ['fern']),
+            ...linked.map((path) => note(path)),
+            note('t.md', [], ['fern']),
+            ...quiet(5)
+        ]
+        expect(pageOf(notes)).toEqual({
+            next: 'b/0.md',
+            related: ['b/1.md', 'b/2.md', 'b/3.md', 'b/4.md', 'b/5.md', 't.md']
+        })
+    })
+
+    test('a page with nothing left out has the list as it was', () => {
+        const maps = LINKED.slice(0, 6)
+        const related = new RelatedNotes(linking(LINKED))
+        expect(related.forPage('a.md', (path) => !maps.includes(path)).related).toEqual(
+            related.of('a.md')
+        )
+    })
+})

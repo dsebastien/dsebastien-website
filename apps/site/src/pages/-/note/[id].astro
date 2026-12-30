@@ -8,7 +8,7 @@ import {
     typeHubPath
 } from '@dsebastien-website/resolver'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
-import { BACKLINKS_ON_PAGE } from '../../../backlink-list.ts'
+import { BACKLINKS_ON_PAGE, BACKLINKS_SHOWN } from '../../../backlink-list.ts'
 import { noteTrail } from '../../../breadcrumb.ts'
 import Ad from '../../../components/Ad.astro'
 import Backlinks from '../../../components/Backlinks.astro'
@@ -18,6 +18,7 @@ import LocalGraph from '../../../components/LocalGraph.astro'
 import Music from '../../../components/Music.astro'
 import NewsletterBar from '../../../components/NewsletterBar.astro'
 import Outline from '../../../components/Outline.astro'
+import NoteLead from '../../../components/NoteLead.astro'
 import NoteMore from '../../../components/NoteMore.astro'
 import NoteShare from '../../../components/NoteShare.astro'
 import NoteIcon from '../../../components/NoteIcon.astro'
@@ -26,6 +27,7 @@ import ReaderPanel from '../../../components/ReaderPanel.astro'
 import ReaderToggle from '../../../components/ReaderToggle.astro'
 import RelatedNotes from '../../../components/RelatedNotes.astro'
 import Page from '../../../layouts/Page.astro'
+import { inShortOf } from '../../../note-lead.ts'
 import type { PagePart } from '../../../page-script.ts'
 import { propertiesOf } from '../../../properties.ts'
 import { publishedSite } from '../../../published-site.ts'
@@ -77,10 +79,15 @@ const header = site.headerOf(note.vaultPath)
 const properties = propertiesOf(data, (linkPath, fragment) =>
     site.pages.linkOf(note.vaultPath, linkPath, fragment)
 )
-// The note page holds the first backlinks only (PAGE-03, PERF-20, PERF-26).
+// The lead between the title and the text (issue 299, R213): the maps of
+// content that hold the note, and its description when the text does not say it.
+const partOf = site.partOf(note.vaultPath)
+const inShort = inShortOf(data, body.html)
+// The note page holds the first backlinks only (PAGE-03, PERF-20, PERF-26):
+// the first ones show, the others are in a fold (R213).
 const backlinks = site.backlinksOf(note.vaultPath)
 const shown = backlinks.slice(0, BACKLINKS_ON_PAGE)
-// The related notes, before the ad (PAGE-10, D26, R116).
+// "Read next" and the related notes, before the ad (PAGE-10, D26, R116, R213).
 const related = site.relatedOf(note.vaultPath)
 // The neighbors of the local graph (PAGE-06, issue 52): published notes only.
 const neighbors = site.neighborsOf(note.vaultPath)
@@ -291,6 +298,10 @@ const parts: PagePart[] = [
                 </div>
             </nav>
         )}
+        {/* Before the properties, so that it is right under the title at every width. */}
+        {(partOf.length > 0 || inShort !== undefined) && (
+            <NoteLead partOf={partOf} inShort={inShort} />
+        )}
         {(properties.length > 0 || neighbors.length > 0) && (
             <aside class='note-properties' aria-label='About this note'>
                 <div class='rail'>
@@ -360,6 +371,8 @@ const parts: PagePart[] = [
                     <ListedNotes notes={canvases} />
                 </section>
             )}
+            {/* The one note to read after this one (issue 299, R213). */}
+            {related.next !== undefined && <RelatedNotes notes={[related.next]} next />}
             {/* The one quiet line of the reader mode at the end of the text (R109): */}
             {/* hidden out of that mode, in place of the ad and the newsletter bar. */}
             {/* Its text is in a block of its own: the line takes the size of the text, */}
@@ -370,7 +383,7 @@ const parts: PagePart[] = [
                     <a href={storeLink}>visit the store</a>.
                 </span>
             </p>
-            {related.length > 0 && <RelatedNotes notes={related} />}
+            {related.list.length > 0 && <RelatedNotes notes={related.list} />}
             {ad.length > 0 && <Ad products={ad} page={note.vaultPath} />}
             {backlinks.length > 0 && (
                 <section
@@ -381,7 +394,25 @@ const parts: PagePart[] = [
                     <h2 class='section-title'>
                         Notes that link here <span class='ml-1'>{backlinks.length}</span>
                     </h2>
-                    <Backlinks backlinks={shown} />
+                    <Backlinks backlinks={shown.slice(0, BACKLINKS_SHOWN)} />
+                    {/* A `details` element: its entries are in the HTML and open with no */}
+                    {/* script. The link to the page of all of them stays out of it. */}
+                    {shown.length > BACKLINKS_SHOWN && (
+                        <details class='fold group mt-3' data-backlinks-fold>
+                            <summary class='fold-summary'>
+                                <span>Show {shown.length - BACKLINKS_SHOWN} more</span>
+                                <span
+                                    class='ml-auto text-muted transition-transform group-open:rotate-180'
+                                    aria-hidden='true'
+                                >
+                                    ▾
+                                </span>
+                            </summary>
+                            <div class='border-t border-border p-3'>
+                                <Backlinks backlinks={shown.slice(BACKLINKS_SHOWN)} />
+                            </div>
+                        </details>
+                    )}
                     {backlinks.length > shown.length && (
                         <p class='mt-4'>
                             <a class='link-control' href={backlinksPath(note.id)}>

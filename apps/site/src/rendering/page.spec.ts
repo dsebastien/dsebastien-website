@@ -1402,6 +1402,48 @@ describe('backlinks of a note', () => {
         ])
     })
 
+    // Issue 299 (R213): a sentence that is only the link says nothing.
+    test('a sentence with only the link, its punctuation or a symbol is no sentence of the backlink', () => {
+        const pages = new SitePages([
+            BARREL,
+            note(
+                'Index.md',
+                [
+                    `<ul><li>${mark('Rain barrel')}</li><li>→ «${mark('Water butt', 'the butt')}» 🌱…</li></ul>`,
+                    `<h2>${mark('Rain barrel', 'the barrel')}!</h2>`
+                ].join(''),
+                BARREL_LINKS
+            )
+        ])
+
+        expect(pages.backlinks('Rain barrel.md')).toEqual([
+            { vaultPath: 'Index.md', path: '/Index', contexts: [] }
+        ])
+    })
+
+    test('a backlink keeps its real sentences, also after three links that stand alone', () => {
+        const pages = new SitePages([
+            BARREL,
+            note(
+                'Index.md',
+                [
+                    `<p>${mark('Rain barrel')}</p>`,
+                    `<p>${mark('Rain barrel', 'one')}</p>`,
+                    `<p>${mark('Rain barrel', 'two')}</p>`,
+                    `<p>Water: ${mark('Rain barrel')}</p>`,
+                    `<p>${mark('Rain barrel')} (2)</p>`
+                ].join(''),
+                BARREL_LINKS
+            )
+        ])
+
+        // A label before the link and a number after it are text.
+        expect(pages.backlinks('Rain barrel.md')[0]?.contexts).toEqual([
+            { before: 'Water: ', link: 'Rain barrel', after: '' },
+            { before: '', link: 'Rain barrel', after: ' (2)' }
+        ])
+    })
+
     test('an embed and a link to a heading are backlinks of the note', () => {
         const pages = new SitePages([
             BARREL,
@@ -1555,5 +1597,46 @@ describe('own words of a note (R116)', () => {
             )
         ])
         expect(pages.ownWords('Self.md')).toBe(0)
+    })
+})
+
+// The notes that the text of a map of content links to (issue 299, PAGE-09).
+describe('links of the text of a note', () => {
+    const mark = (linkPath: string, more = ''): string =>
+        `<note-link data-link="${encodeURIComponent(linkPath)}"${more}>${linkPath}</note-link>`
+
+    test('are the published notes, each one time, in the order of the text', () => {
+        const pages = new SitePages([
+            note(
+                'Map.md',
+                [
+                    `<h2>${mark('Zinnia')}</h2>`,
+                    `<ul><li>${mark('Aster')}</li><li>${mark('Aster', ' data-fragment="Care"')}</li></ul>`,
+                    `<p>${mark('Embed', ' data-embed=""')} ${mark('Zinnia')}</p>`
+                ].join(''),
+                { Zinnia: 'Zinnia.md', Aster: 'Aster.md', Embed: 'Embed.md' }
+            ),
+            ...['Zinnia', 'Aster', 'Embed'].map((name) => note(`${name}.md`, '<p>Text.</p>'))
+        ])
+
+        expect(pages.textLinks('Map.md')).toEqual(['Zinnia.md', 'Aster.md', 'Embed.md'])
+    })
+
+    test('hold no link of a property, no attachment, no note that is not published and not the note itself', () => {
+        const pages = new SitePages([
+            {
+                ...note(
+                    'Map.md',
+                    `<p>${mark('Map')} ${mark('Frost dates')} ${mark('Nobody')} ${mark('Plan')}</p>`,
+                    { 'Map': 'Map.md', 'Aster': 'Aster.md', 'Frost dates': 'Frost dates.md' },
+                    { Plan: { url: '/-/attachments/x/plan.pdf', name: 'plan.pdf' } }
+                ),
+                propertyLinks: [{ name: 'Up', linkPath: 'Aster', text: 'Aster' }]
+            },
+            note('Aster.md', '<p>Text.</p>')
+        ])
+
+        expect(pages.textLinks('Map.md')).toEqual([])
+        expect(() => pages.textLinks('Frost dates.md')).toThrow('not published')
     })
 })

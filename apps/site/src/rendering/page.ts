@@ -7,7 +7,7 @@ import type { LinkPreview, PreviewTarget } from '../link-previews/previews.ts'
 import { videoOf } from '../link-previews/video.ts'
 import type { PropertyLink } from '../properties.ts'
 import { headingFor, type Heading } from './anchors.ts'
-import { linkContextsOf, type LinkContext } from './backlinks.ts'
+import { linkContextsOf, saysMoreThanLink, type LinkContext } from './backlinks.ts'
 import { withoutEmptySections } from './empty-sections.ts'
 import { decode, MARK } from './mark.ts'
 import { CANVAS_EMBED, isOutsideText, textPartOf } from './outside-text.ts'
@@ -72,7 +72,11 @@ export interface Backlink {
     vaultPath: string
     /** The canonical path of its page. */
     path: string
-    /** The sentence around each of its links to the note: `BACKLINK_CONTEXTS` at most, each one time. */
+    /**
+     * The sentence around each of its links to the note: `BACKLINK_CONTEXTS`
+     * at most, each one time. A sentence that is only the link is left out, so
+     * a note whose links all stand alone has none (R213).
+     */
     contexts: LinkContext[]
 }
 
@@ -754,6 +758,23 @@ export class SitePages {
     }
 
     /**
+     * The vault paths of the published notes that the text of a published note
+     * links to, each one time, in the order of the text: a link, an embed and
+     * a link card count, a link of a property does not. The note itself is not
+     * one of them. "Part of" reads the maps of content with it (PAGE-09).
+     */
+    textLinks(vaultPath: string): readonly string[] {
+        const note = this.#published(vaultPath)
+        const found = new Set<string>()
+        for (const { linkPath } of linkContextsOf(note.tree)) {
+            if (note.files.has(linkPath)) continue
+            const target = this.#targetOf(note, linkPath)
+            if (target !== undefined && target.vaultPath !== vaultPath) found.add(target.vaultPath)
+        }
+        return [...found]
+    }
+
+    /**
      * The number of words of the own text of a published note: the words of
      * its markup without its headings, its embeds, its link cards, its code
      * and its math and diagrams. A link counts with its text. A word is a
@@ -805,6 +826,7 @@ export class SitePages {
                 const known = sentences.get(backlink)
                 if (
                     known !== undefined &&
+                    saysMoreThanLink(context) &&
                     !known.has(sentence) &&
                     backlink.contexts.length < BACKLINK_CONTEXTS
                 ) {

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { brotliDecompressSync } from 'node:zlib'
 import type { Element, Root } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
+import { select, selectAll } from 'hast-util-select'
 import {
     FIXTURE_NOTE_TYPES,
     BUDGET_SAMPLE,
@@ -659,6 +660,16 @@ describe('budgets of the note page', () => {
         expect(checks.get(file)?.measure.backlinks).toBe(PAGE_BUDGET.backlinks)
         const page = await readFile(join(dist, '-', 'note', file), 'utf8')
         expect(count(page)).toBe(50)
+        // Ten show, and the 40 others are in a fold of the browser: in the
+        // HTML, with no script (issue 299, R213). The link to all of them is
+        // outside it.
+        const section = select('[data-backlinks]', fromHtml(page))
+        expect(selectAll(':scope > ul > [data-backlink]', section)).toHaveLength(10)
+        const fold = select(':scope > details[data-backlinks-fold]', section)
+        expect(fold?.properties['open']).toBeUndefined()
+        expect(selectAll('[data-backlink]', fold)).toHaveLength(40)
+        expect(select('a[href^="/-/backlinks/"]', fold)).toBeUndefined()
+        expect(select('script', section)).toBeUndefined()
         expect(page).toContain(
             `Notes that link here <span class="ml-1">${String(BUDGET_SAMPLE_BACKLINKS)}</span>`
         )
@@ -673,6 +684,7 @@ describe('budgets of the note page', () => {
         expect(await readdir(join(dist, '-', 'backlinks'))).toEqual([file])
         const all = await readFile(join(dist, '-', 'backlinks', file), 'utf8')
         expect(count(all)).toBe(BUDGET_SAMPLE_BACKLINKS)
+        expect(all).not.toContain('data-backlinks-fold')
         expect(all).toContain('<meta name="robots" content="noindex, follow">')
         expect(all).not.toContain('rel="canonical"')
         expect(all).toMatch(

@@ -45,6 +45,8 @@ const SWAP = '10 Garden/Seed swap day.md'
 const FROST = '10 Garden/Frost dates explained.md'
 /** A note whose type has a suffix: its display title has no suffix. */
 const BOOK = '20 Library/20.04 Books/The Patient Gardener (Book).md'
+/** A book with a description that its text does not hold. */
+const SEEDS = '20 Library/20.04 Books/Seeds of Time (Book).md'
 const HEADINGS = '50 Field guide/Text/Headings with the same text.md'
 /** The one note that stays in the vault: a link to it is plain text. */
 const NOT_PUBLISHED = '10 Garden/Winter plan (draft).md'
@@ -354,6 +356,35 @@ describe('backlinks of a note page (PAGE-03)', () => {
         )
     })
 
+    // Issue 299 (R213): a sentence that is only the link says nothing.
+    test('a backlink whose links stand alone shows its note type, and no sentence', () => {
+        const shown = backlinksOf('10 Garden/Herb bed/Thyme.md').map((backlink) => [
+            textOf(select('a', backlink) ?? undefined),
+            textOf(select('[data-backlink-type] .badge', backlink) ?? undefined),
+            selectAll('[data-backlink-context]', backlink).length
+        ])
+
+        expect(shown).toEqual([
+            ['Reading list', 'Map of content', 0],
+            ['Herb bed', 'Permanent note', 0]
+        ])
+        const badge = select('[data-backlinks] .badge', pageOf('10 Garden/Herb bed/Thyme.md'))
+        expect(badge?.properties['dataTypeFamily']).toBe('knowledge')
+        // The reader mode hides the type badge of the title band only.
+        expect(badge?.properties['dataTypeBadge']).toBeUndefined()
+    })
+
+    test('a backlink with a sentence shows no note type', () => {
+        const [compost] = backlinksOf(BARREL).slice(-1)
+        expect(selectAll('[data-backlink-context]', compost)).toHaveLength(1)
+        expect(select('[data-backlink-type]', compost)).toBeUndefined()
+    })
+
+    test('a note with ten backlinks or fewer has no fold', () => {
+        expect(backlinksOf(BARREL)).toHaveLength(7)
+        expect(select('[data-backlinks] details', pageOf(BARREL))).toBeUndefined()
+    })
+
     test('names the number of the notes in the title of the section', () => {
         expect(textOf(select('[data-backlinks] h2', pageOf(BARREL)) ?? undefined)).toBe(
             'Notes that link here 7'
@@ -421,9 +452,124 @@ describe('backlinks of a note page (PAGE-03)', () => {
     })
 })
 
+// Issue 299 (R213): "Part of" and "In short", between the title and the text.
+describe('the lead of a note page (PAGE-08, PAGE-09)', () => {
+    const partOf = (vaultPath: string): unknown[] =>
+        selectAll('[data-part-of] dd a', pageOf(vaultPath)).map((link) => [
+            textOf(link),
+            link.properties['href']
+        ])
+
+    test('"Part of" names the maps of content whose text links to the note, the smallest first', () => {
+        // Compost basics links to 2 published notes, Reading list to 4. Garden
+        // index links to the note too: it is no map of content.
+        expect(partOf(BARREL)).toEqual([
+            ['Compost basics', '/10+Garden/Compost+basics'],
+            ['Reading list', '/40+Writing/Reading+list']
+        ])
+        expect(textOf(select('[data-part-of] dt', pageOf(BARREL)) ?? undefined)).toBe('Part of')
+        // A map can be a part of another map, never of itself.
+        expect(partOf('10 Garden/Compost basics.md')).toEqual([
+            ['Reading list', '/40+Writing/Reading+list']
+        ])
+        expect(partOf('40 Writing/Reading list.md')).toEqual([])
+    })
+
+    test('"In short" shows the description of the note', () => {
+        const box = select('[data-in-short]', pageOf(SEEDS)) ?? undefined
+        expect(textOf(select('dt', box) ?? undefined)).toBe('In short')
+        expect(textOf(select('dd', box) ?? undefined)).toBe(
+            'A short history of seed banks, told by the people who keep them.'
+        )
+    })
+
+    test('a note on no map shows no "Part of", and a note with no description no "In short"', () => {
+        expect(select('[data-part-of]', pageOf(SEEDS))).toBeUndefined()
+        expect(select('[data-in-short]', pageOf(BARREL))).toBeUndefined()
+        expect(select('[data-note-lead]', pageOf(ADA))).toBeUndefined()
+        for (const page of pages.values()) {
+            const lead = select('[data-note-lead]', page)
+            if (lead !== undefined) expect(textOf(select('dd', lead) ?? undefined)).not.toBe('')
+        }
+    })
+
+    test('is after the title and before the properties and the text, with no script', () => {
+        for (const path of [BARREL, SEEDS]) {
+            const source = sources.get(path) ?? ''
+            const lead = source.indexOf('data-note-lead')
+            expect(lead).toBeGreaterThan(source.indexOf('data-note-title'))
+            expect(lead).toBeLessThan(source.indexOf('class="note-properties"'))
+            expect(lead).toBeLessThan(source.indexOf('data-note-body'))
+            expect(select('.title-band [data-note-lead]', pageOf(path))).toBeUndefined()
+            expect(select('[data-note-lead] script', pageOf(path))).toBeUndefined()
+        }
+    })
+
+    test('the search reads the description one time: with the properties, not in the lead', () => {
+        const page = pageOf(SEEDS)
+        expect(select('[data-pagefind-body] [data-note-lead]', page)).toBeUndefined()
+        expect(select('[data-note-lead][data-pagefind-body]', page)).toBeUndefined()
+        expect(select('[data-note-lead] [data-pagefind-body]', page)).toBeUndefined()
+        const indexed = selectAll('[data-pagefind-body]', page).map((part) => textOf(part))
+        expect(indexed.join(' ').split('A short history of seed banks')).toHaveLength(2)
+    })
+})
+
+// Issue 299 (R213): one note to read after this one, right after the text.
+describe('"Read next" of a note page', () => {
+    const nextOf = (vaultPath: string): string | undefined => {
+        const link = select('[data-read-next] a', pageOf(vaultPath))
+        return link === undefined ? undefined : String(link.properties['href'])
+    }
+
+    test('is the strongest related note, with its title, its type and the reason', () => {
+        // The one related note of Ada Quillfeather: the other film that names her is a stub.
+        const section = select('[data-read-next]', pageOf(ADA)) ?? undefined
+        expect(nextOf(ADA)).toBe('/20+Library/20.01+Films/The+Quiet+Orchard+(2021)')
+        expect(textOf(select('h2', section) ?? undefined)).toBe('Read next')
+        expect(section?.properties['ariaLabel']).toBe('Read next')
+        expect(textOf(select('.badge', section) ?? undefined)).toBe('Movie')
+        expect(textOf(select('[data-related-why]', section) ?? undefined)).toBe('Links here')
+        expect(selectAll('[data-read-next] a', pageOf(ADA))).toHaveLength(1)
+        // Nothing is left in the list: no section for it.
+        expect(select('[data-related]', pageOf(ADA))).toBeUndefined()
+    })
+
+    test('comes right after the text, before the related notes', () => {
+        const source = sources.get(FILM) ?? ''
+        const next = source.indexOf('data-read-next')
+        expect(next).toBeGreaterThan(source.indexOf('</article>'))
+        expect(next).toBeLessThan(source.indexOf('data-reader-end'))
+        expect(next).toBeLessThan(source.search(/data-related[ >]/u))
+        expect(select('[data-pagefind-body] [data-read-next]', pageOf(FILM))).toBeUndefined()
+    })
+
+    test('on every page: never a map of content, and the list names neither it nor a map of "Part of"', () => {
+        const maps = ['/10+Garden/Compost+basics', '/40+Writing/Reading+list']
+        let withNext = 0
+        for (const [vaultPath, page] of pages) {
+            const next = nextOf(vaultPath)
+            if (next !== undefined) withNext += 1
+            expect(maps, vaultPath).not.toContain(next)
+            const named = [
+                next,
+                ...selectAll('[data-part-of] a', page).map((link) => link.properties['href'])
+            ]
+            for (const link of selectAll('[data-related] a', page)) {
+                expect(named, vaultPath).not.toContain(link.properties['href'])
+            }
+        }
+        expect(withNext).toBeGreaterThan(20)
+    })
+})
+
 describe('related notes of a note page (PAGE-10, R116)', () => {
+    /** "Read next" and the list under it: together, the related notes of the page. */
     const relatedOf = (vaultPath: string): string[][] =>
-        selectAll('[data-related] [data-related-note]', pageOf(vaultPath)).map((item) => {
+        [
+            ...selectAll('[data-read-next] [data-related-note]', pageOf(vaultPath)),
+            ...selectAll('[data-related] [data-related-note]', pageOf(vaultPath))
+        ].map((item) => {
             const link = select('a', item)
             const badge = select('.badge', item)
             return [
@@ -475,16 +621,18 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
     })
 
     test('come after the text and before the ad and the backlinks, with a title', () => {
-        const source = sources.get(ADA) ?? ''
-        const related = source.indexOf('data-related')
+        const source = sources.get(BARREL) ?? ''
+        const related = source.search(/data-related[ >]/u)
         expect(related).toBeGreaterThan(source.indexOf('data-reader-end'))
         expect(related).toBeLessThan(source.indexOf('data-backlinks'))
-        expect(textOf(select('[data-related] h2', pageOf(ADA)) ?? undefined)).toBe('Related notes')
-        const section = select('[data-related]', pageOf(ADA))
+        expect(textOf(select('[data-related] h2', pageOf(BARREL)) ?? undefined)).toBe(
+            'Related notes'
+        )
+        const section = select('[data-related]', pageOf(BARREL))
         const title = String(section?.properties['ariaLabelledBy'])
         expect(section?.properties['ariaLabel']).toBeUndefined()
-        expect(select('[data-related] h2', pageOf(ADA))?.properties['id']).toBe(title)
-        expect(select('[data-pagefind-body] [data-related]', pageOf(ADA))).toBeUndefined()
+        expect(select('[data-related] h2', pageOf(BARREL))?.properties['id']).toBe(title)
+        expect(select('[data-pagefind-body] [data-related]', pageOf(BARREL))).toBeUndefined()
     })
 
     test('on every page: 6 at most, each to the page of another published note, with a label', () => {

@@ -356,11 +356,22 @@ _Avoid_: layout, display mode (the mode is dark or light)
 The path prefix under which every generated page lives, so that a generated page can never collide with a note.
 
 **Backlink**:
-A published note that links to a note. The page of the note names it, with the sentence around its link.
+A published note that links to a note. The page of the note names it, with the sentence around its link, or with its note type when the link stands alone.
 
 **Related note**:
 A published note that the page of a note names after its text, so that the reader can go on: a note that links to it or that it links to, a note with a rare tag in common, or a note linked from the same notes or that links to the same notes. Each says why it is there.
 _Avoid_: similar note, recommendation
+
+**Part of**:
+The maps of content that hold a note: their text links to it. The page of the note names three of them at most, under its title.
+_Avoid_: parent, category
+
+**In short**:
+The description that the author wrote for a note, as the page of the note shows it under its title. It does not show when the text already says it.
+_Avoid_: summary, abstract
+
+**Read next**:
+The one related note that the page of a note offers right after its text: the strongest one that is not a map of content or a folder note.
 
 **Link index**:
 What the build knows about the links between the published notes: for a note, where its links lead, and its backlinks.
@@ -512,7 +523,7 @@ The style sheet of the motion, which a page loads after its first picture, apart
 _Avoid_: second CSS file, animation CSS
 
 **Reader mode**:
-A state of a note page that keeps only the site header, the title, the dates, the text with its images, the outline and the related content (the canvases of a folder note, the related notes, the backlinks), in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
+A state of a note page that keeps only the site header, the title, the dates, the text with its images, the outline and the related content ("Part of", "In short", the canvases of a folder note, "Read next", the related notes, the backlinks), in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
 _Avoid_: focus mode, reading view
 
 **Agent**:

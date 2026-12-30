@@ -6,19 +6,27 @@ import { typeFamilyOf } from '../type-labels.ts'
 // The related notes of a note page (PAGE-10, issue 13, R116): each note with
 // its title, its type badge in the color of its family (R112) and the short
 // label of why it is there. Plain HTML with no script; each card is a link of
-// 44 px at least on a touch screen.
+// 44 px at least on a touch screen. "Read next" (issue 299, R213) is the same
+// card for one note, as wide as the text, in a section of its own right after
+// the text: it has no id, as an id of the frame would take the id of a heading
+// of a note.
 interface Props {
     notes: readonly ShownRelated[]
+    /** True for the section "Read next". */
+    next?: boolean
 }
 
-const { notes } = Astro.props
+const { notes, next = false } = Astro.props
+const section = next
+    ? { 'aria-label': 'Read next', 'data-read-next': '' }
+    : { 'aria-labelledby': RELATED_NOTES_ID, 'data-related': '' }
 ---
 
-<section class='mt-12 max-w-[72ch]' aria-labelledby={RELATED_NOTES_ID} data-related>
-    <h2 id={RELATED_NOTES_ID} class='section-title'>
-        Related notes
+<section class='mt-12 max-w-[72ch]' {...section}>
+    <h2 id={next ? undefined : RELATED_NOTES_ID} class='section-title'>
+        {next ? 'Read next' : 'Related notes'}
     </h2>
-    <ul class='grid gap-3 sm:grid-cols-2'>
+    <ul class:list={['grid gap-3', { 'sm:grid-cols-2': !next }]}>
         {notes.map((note) => (
             <li class='min-w-0' data-related-note={note.signal}>
                 <a class='card-link h-full' href={note.path}>

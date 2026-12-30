@@ -34,7 +34,7 @@ export const TOPICS_ON_HOME = 12
 export const RECENT_ON_HOME = 10
 
 /** The note type of a map of content. */
-const MAPS_OF_CONTENT = 'maps-of-content'
+export const MAPS_OF_CONTENT = 'maps-of-content'
 
 /** A note with the number of published notes that link to it. */
 export interface Linked {

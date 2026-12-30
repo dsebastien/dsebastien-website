@@ -2,8 +2,9 @@
 // issue 100). Three outputs read it: the properties panel, the links of the
 // properties, and the aliases of the title index of the search. A later
 // allow list per property key goes here, so it applies to these three. The
-// meta description (`descriptions.ts`), the title band (`note-header.ts`)
-// and the noindex signal (`noindex.ts`) read their keys directly. The module has no
+// meta description (`descriptions.ts`), "In short" (`note-lead.ts`), the title
+// band (`note-header.ts`) and the noindex signal (`noindex.ts`) read their keys
+// directly. The module has no
 // dependency: the code of the search page loads it too.
 
 /** True when the outputs of the site show the property with this key. */
