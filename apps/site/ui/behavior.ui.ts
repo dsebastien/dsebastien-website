@@ -392,20 +392,28 @@ test.describe('the reader mode', () => {
             await expect(page.locator('#more-sheet')).toBeHidden()
         }
         // The mode holds on another note page from its first paint, and leaves the parts there.
-        await page.goto(PAGES.person)
+        await page.goto(PAGES.short)
         await expect(root).toHaveAttribute('data-reader', 'on')
         await expect(page.locator('[data-properties]')).toBeHidden()
         // The related content stays (decision of the author of 2026-12-11): a
         // reader who reads in the reader mode still wants the notes around this one.
-        await expect(page.locator('[data-related]')).toBeVisible()
-        await expect(page.locator('[data-backlinks]')).toBeVisible()
+        // "Part of" and "Read next" stay too (R213).
+        const around = [
+            '[data-note-lead]',
+            '[data-read-next]',
+            '[data-related]',
+            '[data-backlinks]'
+        ]
+        for (const selector of around) {
+            await expect(page.locator(selector), selector).toBeVisible()
+        }
         // They and the end line take the width of the text.
         const right = (selector: string) =>
             page
                 .locator(selector)
                 .evaluate((node) => Math.round(node.getBoundingClientRect().right))
         const text = await right('.note-text')
-        for (const selector of ['[data-reader-end]', '[data-related]', '[data-backlinks]']) {
+        for (const selector of ['[data-reader-end]', ...around]) {
             expect(Math.abs((await right(selector)) - text), selector).toBeLessThanOrEqual(1)
         }
         await page.locator('[data-note-title]').click()
@@ -1400,6 +1408,68 @@ test.describe('the motion of the site', () => {
     })
 })
 
+// Issue 299 (R213): "Part of" and "In short" are right under the title, "Read
+// next" is right after the text, at every width.
+test.describe('the lead and "Read next" of a note page', () => {
+    /** A book with a description that its text does not hold. */
+    const DESCRIBED = '/20+Library/20.04+Books/Seeds+of+Time+(Book)'
+
+    for (const width of [320, 390, 768, 1280]) {
+        test(`keep their place at ${String(width)} px, and move nothing`, async ({
+            page
+        }, info) => {
+            // Firefox and WebKit report no layout shift: their list stays empty.
+            await page.addInitScript(() => {
+                const shifts: number[] = []
+                Reflect.set(window, 'shifts', shifts)
+                if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift')) return
+                new PerformanceObserver((entries) => {
+                    for (const entry of entries.getEntries()) {
+                        shifts.push(Number(Reflect.get(entry, 'value')))
+                    }
+                }).observe({ type: 'layout-shift', buffered: true })
+            })
+            await page.setViewportSize({ width, height: 900 })
+            for (const [path, part] of [
+                [PAGES.short, '[data-part-of]'],
+                [DESCRIBED, '[data-in-short]']
+            ] as const) {
+                await page.goto(path, { waitUntil: 'load' })
+                await settle(page)
+                await expect(page.locator(part)).toBeVisible()
+                expect(await outsideTheScreen(page), path).toEqual([])
+                const boxOf = async (selector: string) => {
+                    const box = await page.locator(selector).first().boundingBox()
+                    if (box === null) throw new Error(`${selector} has no box on ${path}`)
+                    return box
+                }
+                const band = await boxOf('.title-band')
+                const lead = await boxOf('[data-note-lead]')
+                const text = await boxOf('[data-note-body]')
+                // Only the space of the layout is between the title band and the lead.
+                expect(lead.y - (band.y + band.height)).toBeLessThanOrEqual(33)
+                expect(lead.y + lead.height).toBeLessThan(text.y)
+                expect(Math.abs(lead.x - text.x)).toBeLessThanOrEqual(1)
+                // The book has no related note, so no "Read next".
+                if (path === PAGES.short) {
+                    const next = await boxOf('[data-read-next]')
+                    expect(next.y).toBeGreaterThan(text.y + text.height)
+                }
+                if (!isDesktop(info.project.name)) {
+                    for (const link of await page
+                        .locator(':is([data-part-of], [data-read-next]) a')
+                        .all()) {
+                        expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+                    }
+                }
+                const shifts = await page.evaluate(() => Reflect.get(window, 'shifts') as number[])
+                const total = shifts.reduce((sum, value) => sum + value, 0)
+                expect(total, path).toBeLessThanOrEqual(0.02)
+            }
+        })
+    }
+})
+
 test.describe('the backlinks', () => {
     test('a link of a backlink leads to the note that links here', async ({ page }) => {
         await openPage(page, 'hub', 'dark')
@@ -1409,6 +1479,20 @@ test.describe('the backlinks', () => {
         await link.click()
         await page.waitForURL((url) => url.pathname === new URL(href ?? '/', page.url()).pathname)
         await expect(page.locator(`main a[href="${PAGES.hub}"]`).first()).toBeAttached()
+    })
+
+    // Issue 299 (R213): ten show, the others of the page are in a fold.
+    test('the fold opens with the keyboard and shows the other backlinks', async ({ page }) => {
+        await openPage(page, 'hub', 'dark')
+        const entries = page.locator('[data-backlinks] [data-backlink]')
+        await expect(entries).toHaveCount(50)
+        await expect(entries.nth(9)).toBeVisible()
+        await expect(entries.nth(10)).toBeHidden()
+        const summary = page.locator('[data-backlinks-fold] > summary')
+        await expect(summary).toHaveText(/Show 40 more/u)
+        await summary.focus()
+        await page.keyboard.press('Enter')
+        await expect(entries.nth(49)).toBeVisible()
     })
 
     test('the hub note leads to the page of all its backlinks', async ({ page }) => {
