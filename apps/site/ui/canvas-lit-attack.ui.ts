@@ -925,10 +925,12 @@ test.describe('the groups in the light of the board (issue 306)', () => {
         await expect
             .poll(() => lit(page))
             .toBe('Beds Gate Jars Kale Rake Shelf Store harvest sold at')
-        // Under the pointer, the smaller of two groups; it has no edge, and it is lit with its card.
+        // Under the pointer, the smaller of two groups: it is in the store, so it has its edge too.
         const shelf = page.locator('[data-cv-group]').filter({ hasText: 'Shelf' })
         await shelf.locator(':scope > rect').hover({ position: { x: 6, y: 6 } })
-        await expect.poll(() => lit(page)).toBe('Jars Shelf')
+        await expect.poll(() => lit(page)).toBe('Beans Beds Jars Kale Shelf Store harvest')
+        await page.mouse.move(1, 1)
+        await expect.poll(() => lit(page)).toBe(everything)
         // Jars is in the shelf and in the store: the edge of the store reaches the beds.
         await card(page, 'Jars').hover()
         await expect.poll(() => lit(page)).toBe('Beans Beds Jars Kale Shelf Store harvest')

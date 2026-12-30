@@ -369,9 +369,11 @@ test.describe('the board of a canvas page (issue 167)', () => {
         await page.locator(PICTURE).focus()
         await page.keyboard.press('ArrowLeft')
         await expect.poll(() => shownWidth(page)).toBeGreaterThan(0)
-        expect(await page.locator('[data-cv-board] [style], [data-cv-board][style]').count()).toBe(
-            0
-        )
+        // The veil of a card that was dimmed leaves an empty one (`lit.ts`, through the CSSOM).
+        const styled = '[style]:not([style=""])'
+        expect(
+            await page.locator(`[data-cv-board] ${styled}, [data-cv-board]${styled}`).count()
+        ).toBe(0)
     })
 })
 
