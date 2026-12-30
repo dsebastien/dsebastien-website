@@ -35,7 +35,7 @@ import { pagefindEngine } from './search/full-text.ts'
 import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
 import { indexedPagesOf, writeFullTextIndex } from './search/search-index.ts'
 import { siteSources } from './search/site-sources.ts'
-import { foldedWords, partFileName, type TitleRow } from './search/titles.ts'
+import { foldedWords, isTitleRow, partFileName, type PartRow } from './search/titles.ts'
 import { startServer } from '../server/serve.ts'
 import { startSiteBuild } from './test-build.ts'
 
@@ -854,9 +854,10 @@ describe('the title index (SRCH-02)', () => {
         const paths = new Set<string>()
         const texts = new Set<string>()
         for (const part of parts) {
-            for (const row of (await json(`-/search/titles/${part}`)) as TitleRow[]) {
-                paths.add(row[1])
-                texts.add(row[0])
+            for (const row of (await json(`-/search/titles/${part}`)) as PartRow[]) {
+                // The description of a note (issue 300) is a row of its own.
+                paths.add(isTitleRow(row) ? row[1] : row[0])
+                texts.add(isTitleRow(row) ? row[0] : row[1])
             }
         }
         expect([...paths].sort()).toEqual([...published].map(canonicalPath).sort())

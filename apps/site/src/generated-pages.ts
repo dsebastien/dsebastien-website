@@ -7,6 +7,8 @@ import {
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import {
     byTitle,
+    LETTERS,
+    letterOfTitle,
     childTagsOf,
     INDEXED_LIST_NOTES,
     isIndexedTag,
@@ -40,6 +42,20 @@ export interface ListedNote {
      * its folder hold a canvas.
      */
     readonly canvas?: true
+    /** The description that the note writes, as a card of a list shows it (issue 300). */
+    readonly description?: string | undefined
+    /** The number of published notes that link to the note (issue 300). */
+    readonly backlinks?: number
+}
+
+/** A letter of the bar of a list from A to Z (issue 300). */
+export interface ListLetter {
+    /** `a` to `z`, or `other`. */
+    readonly key: string
+    /** What the bar shows: `A`, or `Other`. */
+    readonly label: string
+    /** The first note of the letter; none for a letter with no note. */
+    readonly first?: { readonly vaultPath: string; readonly path: string }
 }
 
 /** A link of a list page to another list: a nested tag, or a filter of a recent list. */
@@ -92,6 +108,59 @@ export interface NoteList {
     readonly filters: readonly ListLink[]
     /** For a type hub, true when the type is a media type: its hub is in the library. */
     readonly media: boolean
+    /** The most linked notes, on page 1 of a long type hub or tag page (issue 300). */
+    readonly mostLinked?: readonly ListedNote[]
+    /** The bar of the letters, on every page of a long type hub or tag page (issue 300). */
+    readonly letters?: readonly ListLetter[]
+}
+
+/** The number of notes of the block of the most linked notes. */
+export const MOST_LINKED = 12
+
+/** The fewest links to the last note of the block: under it, the top of a list is a tie. */
+export const MOST_LINKED_FLOOR = 10
+
+/** The id of the first note of a letter in its page: the target of the bar. */
+export function letterId(letter: string): string {
+    return `letter-${letter}`
+}
+
+/**
+ * The start of a type hub or a tag page of more than one page (issue 300,
+ * R215): its {@link MOST_LINKED} most linked notes, when the last of them has
+ * {@link MOST_LINKED_FLOOR} links or more, a tie from A to Z, and the bar of
+ * the letters, each with the page and the place of its first note. Nothing for
+ * a list of one page.
+ */
+function startOfList(pages: readonly ListPage[]): Pick<NoteList, 'mostLinked' | 'letters'> {
+    if (pages.length < 2) return {}
+    // The sort is stable: the notes with the same number of links keep the order of the list.
+    const best = pages
+        .flatMap((page) => page.notes)
+        .sort((one, two) => (two.backlinks ?? 0) - (one.backlinks ?? 0))
+        .slice(0, MOST_LINKED)
+    const firsts = new Map<string, { vaultPath: string; path: string }>()
+    for (const page of pages) {
+        for (const note of page.notes) {
+            const letter = letterOfTitle(note.title)
+            if (firsts.has(letter)) continue
+            firsts.set(letter, {
+                vaultPath: note.vaultPath,
+                path: `${page.path}#${letterId(letter)}`
+            })
+        }
+    }
+    return {
+        ...((best.at(-1)?.backlinks ?? 0) >= MOST_LINKED_FLOOR ? { mostLinked: best } : {}),
+        letters: LETTERS.map((key) => {
+            const first = firsts.get(key)
+            return {
+                key,
+                label: key === 'other' ? 'Other' : key.toUpperCase(),
+                ...(first === undefined ? {} : { first })
+            }
+        })
+    }
 }
 
 /** A number as a reader reads it: `4,890`. */
@@ -170,6 +239,14 @@ export function typeHubsOf(notes: readonly ListedNote[]): NoteList[] {
 /** The type hub of one note type: the label that most of its notes have. */
 function hubOf(badge: NoteTypeBadge, listed: readonly ListedNote[]): NoteList & Listed {
     const indexed = listed.length >= INDEXED_LIST_NOTES
+    const pages = listPages(
+        listed,
+        (page) => typeHubPath(badge.name, page),
+        badge.many,
+        (page, pages) =>
+            `${badge.many} of ${SITE_NAME}: ${count(listed.length)} notes from A to Z${pageText(page, pages)}.`,
+        { first: indexed, later: indexed }
+    )
     return {
         title: badge.many,
         vaultPath: badge.name,
@@ -180,14 +257,8 @@ function hubOf(badge: NoteTypeBadge, listed: readonly ListedNote[]): NoteList & 
         indexed,
         media: badge.media,
         filters: [],
-        pages: listPages(
-            listed,
-            (page) => typeHubPath(badge.name, page),
-            badge.many,
-            (page, pages) =>
-                `${badge.many} of ${SITE_NAME}: ${count(listed.length)} notes from A to Z${pageText(page, pages)}.`,
-            { first: indexed, later: indexed }
-        )
+        pages,
+        ...startOfList(pages)
     }
 }
 
@@ -262,6 +333,15 @@ export function tagListsOf(
             path: tagPagePath(child, 1)
         }))
         const indexed = isIndexedTag(tag, listed.length)
+        const pages = listPages(
+            listed,
+            (page) => tagPagePath(tag, page),
+            label,
+            (page, pages) =>
+                `Notes tagged ${label} on ${SITE_NAME}: ${count(listed.length)} notes from A to Z${pageText(page, pages)}.`,
+            { first: indexed, later: indexed },
+            children
+        )
         return {
             kind: 'tag' as const,
             key: tag,
@@ -270,15 +350,8 @@ export function tagListsOf(
             indexed,
             media: false,
             filters: [],
-            pages: listPages(
-                listed,
-                (page) => tagPagePath(tag, page),
-                label,
-                (page, pages) =>
-                    `Notes tagged ${label} on ${SITE_NAME}: ${count(listed.length)} notes from A to Z${pageText(page, pages)}.`,
-                { first: indexed, later: indexed },
-                children
-            )
+            pages,
+            ...startOfList(pages)
         }
     })
 }

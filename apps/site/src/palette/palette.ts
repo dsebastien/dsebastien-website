@@ -82,7 +82,7 @@ interface Row {
     readonly group: Group
     readonly title: string
     readonly badge?: string
-    readonly under?: string
+    readonly under?: string | undefined
     readonly excerpt?: readonly ExcerptPart[]
     readonly keys?: readonly string[]
     /** True for a row that acts in the palette: it stays open, in this tab. */
@@ -499,7 +499,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             group: 'titles',
             title: match.text,
             ...(match.type === undefined ? {} : { badge: match.type }),
-            ...(match.aliasOf === undefined ? {} : { under: `Alias of ${match.aliasOf}` }),
+            under: match.aliasOf === undefined ? match.description : `Alias of ${match.aliasOf}`,
             run: openNote(match.path, match.aliasOf ?? match.text, match.type)
         }))
         if (offered) {
@@ -552,7 +552,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         for (const key of row.keys ?? []) head.append(element(document, 'kbd', 'key', key))
         option.append(head)
         if (row.under !== undefined) {
-            option.append(element(document, 'span', 'palette-option-under', row.under))
+            option.append(element(document, 'span', 'palette-option-under line-clamp-1', row.under))
         }
         if (row.excerpt !== undefined && row.excerpt.length > 0) {
             const line = element(document, 'span', 'palette-option-under')

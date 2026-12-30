@@ -5,6 +5,7 @@ import {
     partFile,
     partOf,
     titleIndexOf,
+    type PartRow,
     type TitleEntry,
     type TitleRow
 } from './titles.ts'
@@ -195,5 +196,64 @@ describe('the part that answers a query', () => {
 
     test('takes the part of the two letters of a longer word whose part is not split', () => {
         expect(partOf('tea', keys)).toEqual({ key: 'te', complete: true })
+    })
+})
+
+describe('the descriptions of the title results (issue 300)', () => {
+    const entry = (title: string, description?: string, aliases: string[] = []): TitleEntry => ({
+        path: `/${title}`,
+        title,
+        aliases,
+        type: 'Concept',
+        description
+    })
+
+    test('are rows of two cells after the titles of a part, one per note', () => {
+        const { parts } = titleIndexOf([
+            entry('Compost', 'What rots.', ['Compost heap']),
+            entry('Cosmos')
+        ])
+        expect(parts.get('co')).toEqual([
+            ['Compost', '/Compost', 'Concept'],
+            ['Compost heap', '/Compost', 'Concept', 'Compost'],
+            ['Cosmos', '/Cosmos', 'Concept'],
+            ['/Compost', 'What rots.']
+        ])
+    })
+
+    test('go with the title and with the alias of their note', () => {
+        const rows: PartRow[] = [...ROWS, ['/10-Garden/Compost', 'What rots.']]
+        const found = matchTitles('compost', rows)
+        expect(found.map((match) => [match.text, match.description])).toEqual([
+            ['Compost', 'What rots.'],
+            ['Compost basics', undefined],
+            ['Hot composting', undefined],
+            ['Cold compost tea', undefined]
+        ])
+        expect(matchTitles('brown', rows)[0]).toMatchObject({
+            aliasOf: 'Compost',
+            description: 'What rots.'
+        })
+    })
+
+    test('never answer a query themselves', () => {
+        expect(matchTitles('rots', [['/Compost', 'rots']])).toEqual([])
+    })
+
+    test('do not move the parts: the split counts the titles only', () => {
+        const titles = Array.from({ length: 40 }, (_item, index) => `Compost ${String(index)}`)
+        const keysOf = (description?: string): unknown =>
+            titleIndexOf(
+                titles.map((title) => entry(title, description)),
+                { partBytes: 2_500 }
+            ).keys
+        expect(keysOf('A long description. '.repeat(5))).toEqual(keysOf())
+    })
+
+    test('go through the filter of the properties panel (business rule 14)', () => {
+        const { parts } = titleIndexOf([entry('Compost', 'What rots.')], {
+            isShown: (key) => key !== 'description'
+        })
+        expect(parts.get('co')).toEqual([['Compost', '/Compost', 'Concept']])
     })
 })

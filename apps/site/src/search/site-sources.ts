@@ -1,6 +1,6 @@
 import type { SearchSources } from './engine.ts'
 import { pagefindEngine } from './full-text.ts'
-import { partFileName, type TitleRow } from './titles.ts'
+import { partFileName, type PartRow } from './titles.ts'
 
 // The sources of the search over the files of the site (decision R63): the
 // keys and the parts of the title index, and the full text of Pagefind. The
@@ -114,9 +114,10 @@ export function titleSources(titles: string, get: Get = hostFetch): TitleSources
                 throw new Error(`the part "${key}" of the title index is not a list`)
             }
             return rows.filter(
-                (row): row is TitleRow =>
+                (row): row is PartRow =>
                     Array.isArray(row) &&
-                    (row.length === 3 || row.length === 4) &&
+                    row.length >= 2 &&
+                    row.length <= 4 &&
                     row.every((cell) => typeof cell === 'string')
             )
         }

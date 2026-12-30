@@ -409,6 +409,13 @@ _Avoid_: overflow menu
 **Type hub**:
 The generated page that lists all published notes of one note type.
 
+**Most linked**:
+The twelve notes of a long type hub or tag page that the most published notes link to, at its start. Absent when their numbers of links do not tell them apart.
+_Avoid_: best notes, popular notes (popular is about visits)
+
+**First letters**:
+The bar of the letters A to Z, then "Other", of a long type hub or tag page: each letter leads to its first note.
+
 **Type label**:
 The name of a note type on the site: a singular one for the badge and the title of a note page, a plural one for its type hub.
 

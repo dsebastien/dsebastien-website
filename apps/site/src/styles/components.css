@@ -1798,6 +1798,12 @@
     @apply card block;
 }
 
+/* The first note of a letter, after a click on the bar of the letters (issue
+   300): in the grid of the cards it can stand in any column. */
+[data-list] > li:target > a {
+    @apply outline-2 -outline-offset-2 outline-focus;
+}
+
 :root[data-list-view='list'] [data-list] > li + li {
     @apply border-t border-border;
 }

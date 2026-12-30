@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { inShortOf, partOfFrom, type MapOfContent } from './note-lead.ts'
+import { inShortOf, listedDescriptionOf, partOfFrom, type MapOfContent } from './note-lead.ts'
 
 // The lead of a note page, under its title (issue 299, R213): "Part of"
 // (PAGE-09) and "In short" (PAGE-08). Invented notes; the expected values are
@@ -178,5 +178,29 @@ describe('"In short": the description of a note (PAGE-08)', () => {
         expect(shown('種の図書館の歴史', text)).toBe('種の図書館の歴史')
         // The start of a long text is 110 words, not all of it.
         expect(shown('毎年、日陰の庭', '種を播く。'.repeat(60), text)).toBe('毎年、日陰の庭')
+    })
+})
+
+describe('the description of a note in a list and in the search (issue 300)', () => {
+    test('is the one that the note writes, with no markup', () => {
+        expect(listedDescriptionOf({ description: 'How **ferns** grow.' }, 'Ferns')).toBe(
+            'How ferns grow.'
+        )
+    })
+
+    test('is none for a note that writes none, marks only, or the words of its title', () => {
+        expect(listedDescriptionOf({}, 'Ferns')).toBeUndefined()
+        expect(listedDescriptionOf({ description: '…' }, 'Ferns')).toBeUndefined()
+        expect(listedDescriptionOf({ description: 'FERNS!' }, 'Ferns')).toBeUndefined()
+    })
+
+    test('keeps 120 characters whole, and cuts a longer one at a word end', () => {
+        // 24 times "fern " is 120 characters, and its last space goes.
+        const whole = `${'fern '.repeat(23)}ferns`
+        expect(whole).toHaveLength(120)
+        expect(listedDescriptionOf({ description: whole }, 'A')).toBe(whole)
+        expect(listedDescriptionOf({ description: `${whole} grow` }, 'A')).toBe(
+            `${'fern '.repeat(23).trim()}…`
+        )
     })
 })

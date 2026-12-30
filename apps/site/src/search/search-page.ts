@@ -58,11 +58,19 @@ function resultRow(
 }
 
 function titleRow(document: Document, match: TitleMatch): HTMLLIElement {
+    const lines = [
+        ...(match.aliasOf === undefined ? [] : [`Alias of ${match.aliasOf}`]),
+        ...(match.description === undefined ? [] : [match.description])
+    ]
     let under: HTMLElement | undefined
-    if (match.aliasOf !== undefined) {
+    if (lines.length > 0) {
         under = document.createElement('span')
-        under.className = 'mt-1 block text-sm text-muted'
-        under.textContent = `Alias of ${match.aliasOf}`
+        for (const text of lines) {
+            const line = document.createElement('span')
+            line.className = 'mt-1 block text-sm break-words text-muted'
+            line.textContent = text
+            under.append(line)
+        }
     }
     return resultRow(document, match.path, match.text, match.type, under)
 }

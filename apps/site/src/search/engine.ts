@@ -1,4 +1,4 @@
-import { matchTitles, partOf, type TitleMatch, type TitleRow } from './titles.ts'
+import { matchTitles, partOf, type PartRow, type TitleMatch } from './titles.ts'
 
 // The search of the site behind one interface (SRCH-04): the titles and the
 // aliases answer first, from the parts of the title index (SRCH-02); the full
@@ -52,7 +52,7 @@ export interface SearchSources {
     part(
         key: string,
         keys?: Readonly<Record<string, boolean>>
-    ): Promise<readonly TitleRow[] | undefined>
+    ): Promise<readonly PartRow[] | undefined>
     /** The library of the full text, loaded. */
     fullText(): Promise<FullTextEngine>
 }
@@ -114,13 +114,13 @@ export function createSearch(sources: SearchSources): Search {
     // share the new read, and a query reads the keys again one time at most.
     let build = {
         keys: once(() => sources.keys()),
-        parts: new Map<string, Promise<readonly TitleRow[] | undefined>>()
+        parts: new Map<string, Promise<readonly PartRow[] | undefined>>()
     }
     const partOfKey = (
         of: typeof build,
         keys: Readonly<Record<string, boolean>>,
         key: string
-    ): Promise<readonly TitleRow[] | undefined> => {
+    ): Promise<readonly PartRow[] | undefined> => {
         let load = of.parts.get(key)
         if (load === undefined) {
             load = sources.part(key, keys).then(

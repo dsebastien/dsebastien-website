@@ -19,6 +19,9 @@ export const PART_OF_ON_PAGE = 3
 /** The longest text of "In short", in characters, the end mark included. */
 export const IN_SHORT_LENGTH = 300
 
+/** The longest description of a card of a list and of a result of the search, in characters (issue 300). */
+export const LISTED_DESCRIPTION_LENGTH = 120
+
 /** A published map of content, as "Part of" reads it. */
 export interface MapOfContent {
     readonly vaultPath: string
@@ -118,6 +121,28 @@ function plainWords(text: string): string {
     return ` ${words} `
 }
 
+/** True for a text that says nothing next to a title: marks only, or the words of the title. */
+function saysNothingNew(text: string, title: string): boolean {
+    const words = plainWords(text)
+    return words.trim() === '' || words === plainWords(title)
+}
+
+/**
+ * The description of a note on a card of a list and in the title results of
+ * the search (issue 300, R215): the one that the note writes, cut at a word end
+ * to {@link LISTED_DESCRIPTION_LENGTH} characters. `undefined` when the note
+ * writes none, or only the words of its title.
+ */
+export function listedDescriptionOf(
+    properties: DescriptionInput['properties'],
+    title: string
+): string | undefined {
+    const whole = wholeDescription(properties)
+    return whole === undefined || saysNothingNew(whole, title)
+        ? undefined
+        : cutDescription(whole, LISTED_DESCRIPTION_LENGTH)
+}
+
 /**
  * "In short": the description of a note as a reader sees it, cut at a word end
  * to {@link IN_SHORT_LENGTH} characters. `undefined` when the note writes none,
@@ -138,9 +163,8 @@ export function inShortOf(
     const whole = wholeDescription(properties)
     if (whole === undefined) return undefined
     const shown = cutDescription(whole, IN_SHORT_LENGTH)
+    if (saysNothingNew(shown, title)) return undefined
     const words = plainWords(shown)
-    // Marks only give no word: there is nothing to read.
-    if (words.trim() === '' || words === plainWords(title)) return undefined
     const text = plainTextOf(html)
     if (plainWords(text).includes(words)) return undefined
     const longer = [...wordsOf(shown)].filter(isLonger)

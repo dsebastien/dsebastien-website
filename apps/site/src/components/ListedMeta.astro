@@ -12,23 +12,34 @@ interface Props {
     note: ListedNote
     /** The word before the date: `dateWordOf()` of `recent.ts`. */
     when: string
+    /** False to leave the badge of the note type out: every note of a type hub has the same one. */
+    withType?: boolean
+    /** True to show the number of notes that link to the note (issue 300). */
+    withLinks?: boolean
     /** More classes of the line. */
     class?: string | undefined
 }
 
-const { note, when, class: more } = Astro.props
+const { note, when, withType = true, withLinks = false, class: more } = Astro.props
+const type = withType ? note.type : undefined
+const links = withLinks ? (note.backlinks ?? 0) : 0
 ---
 
-{(note.type !== undefined || note.date !== undefined || note.canvas) && (
+{(type !== undefined || note.date !== undefined || note.canvas || links > 0) && (
     <span class:list={[more, 'flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted']}>
-        {note.type !== undefined && (
-            <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
-                {note.type.one}
+        {type !== undefined && (
+            <span class='badge' data-type-family={typeFamilyOf(type.name)}>
+                {type.one}
             </span>
         )}
         {note.canvas && (
             <span class='badge' data-canvas-badge>
                 {CANVAS_LABEL}
+            </span>
+        )}
+        {links > 0 && (
+            <span data-listed-links>
+                {links.toLocaleString('en')} {links === 1 ? 'note links' : 'notes link'} here
             </span>
         )}
         {note.date !== undefined && (

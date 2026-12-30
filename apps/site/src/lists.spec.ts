@@ -4,6 +4,7 @@ import {
     byTitle,
     childTagsOf,
     isIndexedTag,
+    letterOfTitle,
     LIST_PAGE_SIZE,
     notesByTag,
     pagesOf,
@@ -42,22 +43,6 @@ describe('the order of a list', () => {
     // as /-/types/movies/page/3 can hold other notes after the next build.
     test('is pinned on hard titles: on a failure, review the new order, as pages of lists can move', () => {
         const expected = [
-            '_under',
-            '-5 degrees',
-            '¡Hola!',
-            '...Ellipsis',
-            '"Quoted"',
-            '(Aside)',
-            '[Bracket]',
-            '#hashtag',
-            '+1 idea',
-            '😀 Smile',
-            '🚀 Launch',
-            '2 tips',
-            '10 tips',
-            '42',
-            '2001',
-            '½ cup',
             'a b',
             'a-b',
             'A.B',
@@ -88,6 +73,23 @@ describe('the order of a list', () => {
             'Ⅻ',
             'Zebra',
             'zebra',
+            // The titles of no letter come last (issue 300).
+            '_under',
+            '-5 degrees',
+            '¡Hola!',
+            '...Ellipsis',
+            '"Quoted"',
+            '(Aside)',
+            '[Bracket]',
+            '#hashtag',
+            '+1 idea',
+            '😀 Smile',
+            '🚀 Launch',
+            '2 tips',
+            '10 tips',
+            '42',
+            '2001',
+            '½ cup',
             'άλφα',
             'Ελλάδα',
             'Ёлка',
@@ -106,6 +108,35 @@ describe('the order of a list', () => {
             (note) => note.title
         )
         expect(titles).toEqual(expected)
+    })
+})
+
+describe('the letter of a title (issue 300)', () => {
+    test('is its first letter, without its accent', () => {
+        expect(['Compost', 'compost', 'École', 'É', 'z'].map(letterOfTitle)).toEqual([
+            'c',
+            'c',
+            'e',
+            'e',
+            'z'
+        ])
+    })
+
+    test('is the letter that it sorts under, for a Latin letter outside A to Z', () => {
+        expect(['Łódź', 'Æther', 'Œuvre', 'Ørsted', 'ßeta', 'Ⅻ'].map(letterOfTitle)).toEqual([
+            'l',
+            'a',
+            'o',
+            'o',
+            's',
+            'x'
+        ])
+    })
+
+    test('is `other` for a digit, a sign, another script and an empty title', () => {
+        expect(
+            ['2 tips', '"Quoted"', '🚀 Launch', 'Ελλάδα', 'Ёлка', '東京', ''].map(letterOfTitle)
+        ).toEqual(Array.from({ length: 7 }, () => 'other'))
     })
 })
 

@@ -61,7 +61,7 @@ import {
 } from './lists.ts'
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
-import { partOfFrom } from './note-lead.ts'
+import { listedDescriptionOf, partOfFrom } from './note-lead.ts'
 import { brokenNoteLines, NoteProperties } from './note-properties.ts'
 import type { BrokenNote } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
@@ -432,7 +432,15 @@ async function read(): Promise<PublishedSite> {
     )
     const listed = (note: PublishedNote, title: string): ListedNote => {
         const header = raw.get(note.vaultPath)
-        return { vaultPath: note.vaultPath, path: note.path, title, type: header?.type }
+        const description = listedDescriptionOf(properties.get(note.vaultPath) ?? {}, title)
+        return {
+            vaultPath: note.vaultPath,
+            path: note.path,
+            title,
+            type: header?.type,
+            ...(description === undefined ? {} : { description }),
+            backlinks: pages.backlinks(note.vaultPath).length
+        }
     }
     // The lists hold the titles of the notes, which do not change the titles of the lists.
     const listsOf = (titleOf: (note: PublishedNote) => string) => {
@@ -923,11 +931,13 @@ async function read(): Promise<PublishedSite> {
         titleIndex: titleIndexOf([
             ...notes.map((note) => {
                 const header = headers.get(note.vaultPath)
+                const title = header?.title ?? note.title
                 return {
                     path: note.path,
-                    title: header?.title ?? note.title,
+                    title,
                     aliases: note.aliases,
-                    type: header?.type?.one ?? ''
+                    type: header?.type?.one ?? '',
+                    description: listedDescriptionOf(properties.get(note.vaultPath) ?? {}, title)
                 }
             }),
             // A canvas with a page by its file name, with the label "Canvas"

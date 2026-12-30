@@ -1,5 +1,5 @@
 ---
-import type { ListPage, NoteList } from '../generated-pages.ts'
+import { letterId, type ListPage, type NoteList } from '../generated-pages.ts'
 import { pageTrail } from '../breadcrumb.ts'
 import Breadcrumb from './Breadcrumb.astro'
 import ListedNotes from './ListedNotes.astro'
@@ -18,6 +18,11 @@ import { dateWordOf } from '../recent.ts'
 // The notes and the switch of their view right above them (issue 227) are
 // `ListedNotes.astro`. Its page names the part `list-view` of the shared
 // script.
+// A type hub or a tag page of more than one page (issue 300, R215) starts its
+// page 1 with its most linked notes, when their links tell them apart, and has
+// on every page the bar of the letters: each leads to the page and the place
+// of its first note, a plain link. The notes of a type hub and of a tag page
+// show the description that they write.
 interface Props {
     list: NoteList
     page: ListPage
@@ -45,6 +50,24 @@ const types = list.filters.length - 1
 // A recent list is ordered, and each page goes on with the numbers of the page
 // before it: note 101 is number 101, not 1 (`order` of `ListedNotes.astro`).
 const when = dateWordOf(list.key)
+const mostLinked = page.number === 1 ? list.mostLinked : undefined
+const withDescription = list.kind === 'type' || list.kind === 'tag'
+const withMeta = list.kind === 'tag' || list.kind === 'recent'
+// Only a letter that starts on this page has its target here.
+const ids = new Map(
+    (list.letters ?? []).flatMap(({ key, first }) =>
+        first?.path === `${page.path}#${letterId(key)}`
+            ? ([[first.vaultPath, letterId(key)]] as const)
+            : []
+    )
+)
+// The name of the list in the middle of a sentence: `All movies`, `All TV shows`.
+const named =
+    list.kind !== 'type'
+        ? 'notes'
+        : /^(?:\p{Lu}{2}|Knowii)/u.test(list.label)
+          ? list.label
+          : `${list.label.charAt(0).toLowerCase()}${list.label.slice(1)}`
 ---
 
 <Breadcrumb trail={pageTrail({ name: list.label, path: page.path }, listParentOf(list))} />
@@ -100,9 +123,44 @@ const when = dateWordOf(list.key)
         </nav>
     </details>
 )}
+{mostLinked !== undefined && (
+    <section class='mt-8' aria-labelledby='most-linked' data-most-linked>
+        <h2 id='most-linked' class='section-title'>
+            Most linked
+        </h2>
+        <ListedNotes notes={mostLinked} withMeta={withMeta} withDescription withLinks />
+    </section>
+)}
+{list.letters !== undefined && (
+    <>
+        <nav class='mt-10' aria-label='First letters' data-list-letters>
+            <ul class='flex flex-wrap gap-2'>
+                {list.letters.map((letter) => (
+                    <li>
+                        {letter.first === undefined ? (
+                            <span class='chip text-muted' data-empty-letter>
+                                {letter.label}
+                            </span>
+                        ) : (
+                            <a class='chip' href={letter.first.path}>
+                                {letter.label}
+                            </a>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </nav>
+        <h2 class='section-title mt-8' data-list-all>
+            All {named} from A to Z
+        </h2>
+    </>
+)}
 <ListedNotes
     notes={page.notes}
-    withMeta={list.kind === 'tag' || list.kind === 'recent'}
+    withMeta={withMeta}
+    withDescription={withDescription}
+    withSwitch={mostLinked === undefined}
+    ids={ids}
     when={when}
     order={list.kind === 'recent' ? { start: page.start, count: list.count } : undefined}
 />

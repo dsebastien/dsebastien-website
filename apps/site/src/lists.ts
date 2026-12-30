@@ -25,20 +25,56 @@ const SYSTEM_TAGS = new Set(['type', 'zone'])
  */
 const COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
+/** The letters of a list from A to Z, in order: `other` holds the titles of no letter. */
+export const LETTERS: readonly string[] = [
+    ...'abcdefghijklmnopqrstuvwxyz'.split(/(?=[a-z])/u),
+    'other'
+]
+
+/**
+ * The letter of a title in a list from A to Z (issue 300): `a` to `z`, or
+ * `other` for a title that starts with a digit, a sign or a letter of another
+ * script. A Latin letter outside A to Z has the letter that it sorts after
+ * (`Łódź` is under L, `Æther` under A), so the order of the titles never
+ * leaves the block of a letter.
+ */
+export function letterOfTitle(title: string): string {
+    const first = /^\p{sc=Latn}/u.exec(title.slice(0, 4).normalize('NFD'))?.[0]
+    if (first === undefined) return 'other'
+    let letter = letterOfFirst.get(first)
+    if (letter === undefined) {
+        letter =
+            LETTERS.findLast((key) => key !== 'other' && COLLATOR.compare(key, first) <= 0) ??
+            'other'
+        letterOfFirst.set(first, letter)
+    }
+    return letter
+}
+
+/** The letter of each first character that a title had: the order of the lists asks for it many times. */
+const letterOfFirst = new Map<string, string>()
+
 /** A note in a list: its title and its vault path, which breaks a tie. */
 export interface Listed {
     readonly title: string
     readonly vaultPath: string
 }
 
-/** The notes from A to Z by their titles, then by their vault paths, the same at each build. */
+/**
+ * The notes from A to Z by their titles, then by their vault paths, the same
+ * at each build. The titles of no letter ({@link letterOfTitle}) come last.
+ */
 export function byTitle<T extends Listed>(notes: readonly T[]): T[] {
-    return [...notes].sort(
-        (one, two) =>
-            COLLATOR.compare(one.title, two.title) ||
-            compareCodePoints(one.title, two.title) ||
-            compareCodePoints(one.vaultPath, two.vaultPath)
-    )
+    return notes
+        .map((note) => ({ note, place: LETTERS.indexOf(letterOfTitle(note.title)) }))
+        .sort(
+            ({ note: one, place }, { note: two, place: other }) =>
+                place - other ||
+                COLLATOR.compare(one.title, two.title) ||
+                compareCodePoints(one.title, two.title) ||
+                compareCodePoints(one.vaultPath, two.vaultPath)
+        )
+        .map(({ note }) => note)
 }
 
 /** The pages of a list, `LIST_PAGE_SIZE` items each. An empty list has one empty page. */
