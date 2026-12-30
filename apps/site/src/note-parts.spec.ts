@@ -53,6 +53,45 @@ const NOT_PUBLISHED = '10 Garden/Winter plan (draft).md'
 /** A note that the test adds to its copy of the vault: dates in the forms of a vault, and links in code. */
 const DATED = '10 Garden/Dated note.md'
 
+/**
+ * The notes of the collections (R214) that the test adds to its copy of the
+ * vault: their note types, their properties and their texts. No note but the
+ * quotes links to the person.
+ */
+const BRAM = '30 People/Bram Thistledown (Person).md'
+const QUOTES = ['Rain', 'Seeds', 'Weeds'].map((name) => `20 Library/20.05 Quotes/${name}.md`)
+const [RAIN = '', SOWING = '', WEEDS = ''] = QUOTES
+const GAMES = ['Beehive', 'Hedgerow', 'Orchard row'].map(
+    (name) => `20 Library/20.06 Games/${name}.md`
+)
+const [BEEHIVE = '', HEDGEROW = '', ORCHARD_ROW = ''] = GAMES
+const COLLECTED: readonly { path: string; type: string; lines: readonly string[] }[] = [
+    { path: BRAM, type: 'persons', lines: ['An invented gardener who says a lot.'] },
+    {
+        path: RAIN,
+        type: 'quotes',
+        lines: ['> Rain is a guest.', '', 'By [[Bram Thistledown (Person)|the gardener]].']
+    },
+    {
+        path: SOWING,
+        type: 'quotes',
+        lines: ['> A seed keeps its own calendar.', '', 'By [[Bram Thistledown (Person)]].']
+    },
+    { path: WEEDS, type: 'quotes', lines: ['> A weed is a plant with no friend.'] },
+    // The first game has two designers, and only the second one has another game.
+    {
+        path: BEEHIVE,
+        type: 'board-games',
+        lines: ['---', 'designers:', '  - Cleo Marsh', '  - Dora Fenwick', '---', '']
+    },
+    {
+        path: HEDGEROW,
+        type: 'board-games',
+        lines: ['---', 'designers: dora fenwick', 'release_date: 2030-05-01', '---', '']
+    },
+    { path: ORCHARD_ROW, type: 'board-games', lines: ['---', 'designers: []', '---', ''] }
+]
+
 let stores: TestStores | undefined
 let outDir: string | undefined
 let exitCode = -1
@@ -112,9 +151,24 @@ beforeAll(async () => {
             ''
         ].join('\n')
     )
+    // The notes of the collections, with their note types: the file of the fixture vault and theirs.
+    const known = JSON.parse(await readFile(FIXTURE_NOTE_TYPES, 'utf8')) as {
+        noteTypes: { name: string; [key: string]: unknown }[]
+        notes: Record<string, string>
+    }
+    for (const { path, type, lines } of COLLECTED) {
+        await mkdir(join(vault, path, '..'), { recursive: true })
+        await writeFile(join(vault, path), `${lines.join('\n')}\n`)
+        known.notes[path] = type
+        if (known.noteTypes.some(({ name }) => name === type)) continue
+        const affixes = { prefix: '', suffix: '', prefixOptional: false, suffixOptional: false }
+        known.noteTypes.push({ name: type, displayName: type, ...affixes })
+    }
+    const noteTypes = join(vault, '..', 'note-types-of-the-collections.json')
+    await writeFile(noteTypes, JSON.stringify(known))
     const contentStore = await makeContentStoreCopy(stores)
     const device = nodeDevice({
-        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+        noteTypes: fileNoteTypes(noteTypes),
         vault,
         contentStore,
         attachmentStorage: stores.attachmentStorage
@@ -544,6 +598,40 @@ describe('"Read next" of a note page', () => {
         expect(select('[data-pagefind-body] [data-read-next]', pageOf(FILM))).toBeUndefined()
     })
 
+    test('is the next note of the collection, before the strongest related note (R214)', () => {
+        const next = (vaultPath: string): string[] => {
+            const section = select('[data-read-next]', pageOf(vaultPath)) ?? undefined
+            return [
+                String(select('a', section)?.properties['href']),
+                textOf(select('.badge', section) ?? undefined),
+                textOf(select('[data-related-why]', section) ?? undefined)
+            ]
+        }
+        // By the release date, then the first one again. A stub counts, and the link of a
+        // property gives its text only: the card holds one link.
+        const why = 'Same director: Ada Quillfeather'
+        expect(next(FILM)).toEqual([canonicalPath(ORCHARD), 'Movie', why])
+        expect(next(ORCHARD)).toEqual([canonicalPath(FILM), 'Movie', why])
+        expect(selectAll('[data-read-next] a', pageOf(ORCHARD))).toHaveLength(1)
+        // A quote: the person that its text links to, by the title of the person note.
+        expect(next(RAIN)).toEqual([canonicalPath(SOWING), 'Quote', 'Also from Bram Thistledown'])
+        expect(next(SOWING)).toEqual([canonicalPath(RAIN), 'Quote', 'Also from Bram Thistledown'])
+        // The first maker with two notes, in any letter case, as the note writes it.
+        expect(next(BEEHIVE)).toEqual([
+            canonicalPath(HEDGEROW),
+            'Board game',
+            'Same designer: Dora Fenwick'
+        ])
+        expect(next(HEDGEROW)[2]).toBe('Same designer: dora fenwick')
+        // No collection: the rule of R213. The person has two quotes that link to it, a tie.
+        expect(nextOf(WEEDS)).toBeUndefined()
+        expect(nextOf(ORCHARD_ROW)).toBeUndefined()
+        expect(nextOf(BRAM)).toBeUndefined()
+        for (const path of [FILM, RAIN, BEEHIVE]) {
+            expect(select('[data-read-next] script', pageOf(path))).toBeUndefined()
+        }
+    })
+
     test('on every page: never a map of content, and the list names neither it nor a map of "Part of"', () => {
         const maps = ['/10+Garden/Compost+basics', '/40+Writing/Reading+list']
         let withNext = 0
@@ -593,7 +681,15 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
                 'Links here'
             ]
         ])
+        // The page of each film names the other one as the next of its collection (R214).
         expect(relatedOf(ORCHARD)).toEqual([
+            [
+                'The Lantern Keeper (2019)',
+                '/20+Library/20.01+Films/The+Lantern+Keeper+(2019)',
+                'Movie',
+                'screen',
+                'Same director: Ada Quillfeather'
+            ],
             [
                 'Ada Quillfeather',
                 '/30+People/Ada+Quillfeather',
@@ -604,18 +700,18 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
         ])
         expect(relatedOf(FILM)).toEqual([
             [
+                'The Quiet Orchard (2021)',
+                '/20+Library/20.01+Films/The+Quiet+Orchard+(2021)',
+                'Movie',
+                'screen',
+                'Same director: Ada Quillfeather'
+            ],
+            [
                 'Ada Quillfeather',
                 '/30+People/Ada+Quillfeather',
                 'Person',
                 'people',
                 'Linked from here'
-            ],
-            [
-                'The Quiet Orchard (2021)',
-                '/20+Library/20.01+Films/The+Quiet+Orchard+(2021)',
-                'Movie',
-                'screen',
-                'Links to the same notes'
             ]
         ])
     })

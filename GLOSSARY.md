@@ -371,7 +371,15 @@ The description that the author wrote for a note, as the page of the note shows 
 _Avoid_: summary, abstract
 
 **Read next**:
-The one related note that the page of a note offers right after its text: the strongest one that is not a map of content or a folder note. When two notes are as strong as each other, there is none.
+The one note that the page of a note offers right after its text: the next note of its collection, when it has one, else the strongest related note that is not a map of content or a folder note. When two related notes are as strong as each other, there is none.
+
+**Collection**:
+The published notes of one note type with the same maker, in the order of their dates, then of their titles: the movies of a director, the quotes of a person. A maker with one note has none.
+_Avoid_: series, set
+
+**Maker**:
+Who made the work of a note: the director of a movie, the designer of a board game, the developer of a video game, the studio of an anime, the author of a book, the person that a quote links to.
+_Avoid_: creator
 
 **Link index**:
 What the build knows about the links between the published notes: for a note, where its links lead, and its backlinks.

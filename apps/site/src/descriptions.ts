@@ -119,7 +119,8 @@ function linkTexts(text: string): string {
     return shownOf(tree).replace(/\s+/gu, ' ').trim()
 }
 
-function textsOf(value: unknown): string[] {
+/** The texts of a property, a text or a list, each as a reader sees it, without the empty ones. */
+export function textsOf(value: unknown): string[] {
     const list = Array.isArray(value) ? value : [value]
     return list
         .filter(
@@ -130,9 +131,14 @@ function textsOf(value: unknown): string[] {
 }
 
 /** The year of a property that holds a date, a year or a text that starts with one. */
-function yearOf(properties: DescriptionInput['properties']): string | undefined {
+export function yearOf(value: unknown): string | undefined {
+    return /^(\d{4})(?:$|[-T ])/u.exec(textsOf(value)[0] ?? '')?.[1]
+}
+
+/** The year of the work: the first property of a year that has one. */
+function yearOfWork(properties: DescriptionInput['properties']): string | undefined {
     for (const key of YEAR_KEYS) {
-        const year = /^(\d{4})(?:$|[-T ])/u.exec(textsOf(properties[key])[0] ?? '')?.[1]
+        const year = yearOf(properties[key])
         if (year !== undefined) {
             return year
         }
@@ -156,7 +162,7 @@ function factsOf(input: DescriptionInput): string | undefined {
     const status = textsOf(input.properties['status'])[0]
     const parts = [
         input.typeLabel,
-        yearOf(input.properties),
+        yearOfWork(input.properties),
         creatorsOf(input.properties),
         rating === undefined ? undefined : `rated ${rating} by Sébastien`,
         status === undefined ? undefined : smallLetters(status)

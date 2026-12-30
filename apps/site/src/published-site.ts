@@ -20,6 +20,7 @@ import {
     type RemovedNote
 } from './content-store.ts'
 import { isCloudBuild, releaseOfBuild } from './build-environment.ts'
+import { nextInCollectionFrom } from './collections.ts'
 import { contentClassOf, type ContentClass } from './content-class.ts'
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
 import {
@@ -79,7 +80,7 @@ import {
     type PostProperties
 } from '../../plugin/src/publishing/originals.ts'
 import { lastUpdateOf, recentListsOf } from './recent.ts'
-import { RelatedNotes, STUB_WORDS, type RelatedNote, type RelatedSignal } from './related.ts'
+import { RelatedNotes, STUB_WORDS, type NextNote } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildVaultStats, STATS_PATH } from './stats.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
@@ -121,12 +122,12 @@ export interface ShownRelated {
     /** Its title, as the lists and the backlinks show it. */
     readonly title: string
     readonly type?: NoteTypeBadge | undefined
-    readonly signal: RelatedSignal
+    readonly signal: NextNote['signal']
     /** The short label of the reason why it is there. */
     readonly why: string
 }
 
-/** The related notes of a note page (R213): "Read next", when one note is the strongest, then the list. */
+/** The related notes of a note page (R213, R214): "Read next", when there is one, then the list. */
 export interface ShownRelatedNotes {
     readonly next?: ShownRelated
     readonly list: readonly ShownRelated[]
@@ -234,7 +235,8 @@ export interface PublishedSite {
     /**
      * "Read next" and the related notes of a published note, strongest first
      * (PAGE-10, R116, R213): the list leaves out the note of "Read next" and
-     * the maps of "Part of".
+     * the maps of "Part of". "Read next" is the next note of the collection of
+     * the note, when it has one (PAGE-11, R214).
      */
     relatedOf(vaultPath: string): ShownRelatedNotes
     /** The maps of content that "Part of" names for a published note (PAGE-09, R213). */
@@ -789,7 +791,24 @@ async function read(): Promise<PublishedSite> {
         )
     }
     let related: RelatedNotes | undefined
-    const shownRelated = (item: RelatedNote): ShownRelated => {
+    // The collections (PAGE-11, R214), made one time, at the first page that asks.
+    const makeCollections = (): ReturnType<typeof nextInCollectionFrom> =>
+        nextInCollectionFrom(
+            notes.map((note) => {
+                const header = headerOf(note.vaultPath)
+                return {
+                    vaultPath: note.vaultPath,
+                    type: header.type?.name,
+                    title: header.title,
+                    names: [header.heading, header.bareName],
+                    properties: properties.get(note.vaultPath) ?? {},
+                    links: new Map(note.links.map((link) => [link.link, link.path])),
+                    textLinks: () => pages.textLinks(note.vaultPath)
+                }
+            })
+        )
+    let nextInCollection: ReturnType<typeof nextInCollectionFrom> | undefined
+    const shownRelated = (item: NextNote): ShownRelated => {
         const header = headerOf(item.vaultPath)
         return {
             path: noteOf(item.vaultPath).path,
@@ -800,9 +819,11 @@ async function read(): Promise<PublishedSite> {
         }
     }
     const relatedOf = (vaultPath: string): ShownRelatedNotes => {
+        nextInCollection ??= makeCollections()
         const { next, related: list } = (related ??= makeRelated()).forPage(
             vaultPath,
-            partOfNote(vaultPath)
+            partOfNote(vaultPath),
+            nextInCollection(vaultPath)
         )
         return {
             ...(next === undefined ? {} : { next: shownRelated(next) }),

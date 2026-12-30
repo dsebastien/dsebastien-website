@@ -35,7 +35,9 @@ import { PART_OF_ON_PAGE } from './note-lead.ts'
 // next, with a place in the list or not. Two notes as strong as each other give
 // none: the order of their paths is no reason to read one of them. The list of
 // the page then leaves it out, with the maps of content that "Part of" names,
-// and the next notes by their totals fill the free places.
+// and the next notes by their totals fill the free places. The next note of a
+// collection (`collections.ts`, issue 304, R214) comes before the strongest
+// one: then the strongest note is a note of the list as the others are.
 //
 // The indexes (the links of each note, the notes that link to it, the notes
 // of each tag) are made one time; the list of a note visits only the notes
@@ -100,10 +102,15 @@ export interface RelatedNote {
     readonly why: string
 }
 
+/** The note of "Read next": the strongest related note (R213), or the next one of a collection (R214). */
+export interface NextNote extends Omit<RelatedNote, 'signal'> {
+    readonly signal: RelatedSignal | 'collection'
+}
+
 /** The related notes as a note page shows them (R213). */
 export interface RelatedOfPage {
-    /** "Read next": none when no note may be next, or when two are the strongest. */
-    readonly next?: RelatedNote
+    /** "Read next": none when no note may be next, or when two are the strongest and the note has no collection. */
+    readonly next?: NextNote
     /** The list under it, strongest first. */
     readonly related: readonly RelatedNote[]
 }
@@ -224,9 +231,15 @@ export class RelatedNotes {
      * the free places.
      *
      * @param leftOut the notes that the page names already: the maps of "Part of", `PART_OF_ON_PAGE` at most
+     * @param collected the next note of the collection of the note, which is "Read next" in place of the strongest (R214)
      */
-    forPage(vaultPath: string, leftOut: readonly string[] = []): RelatedOfPage {
-        const { next, list, spare } = this.#rankedOf(vaultPath)
+    forPage(
+        vaultPath: string,
+        leftOut: readonly string[] = [],
+        collected?: NextNote
+    ): RelatedOfPage {
+        const { next: strongest, list, spare } = this.#rankedOf(vaultPath)
+        const next = collected ?? strongest
         const out = new Set([...leftOut, ...(next === undefined ? [] : [next.vaultPath])])
         const related = [...list, ...spare]
             .filter(({ note }) => !out.has(note.vaultPath))

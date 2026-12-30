@@ -1470,6 +1470,31 @@ test.describe('the lead and "Read next" of a note page', () => {
     }
 })
 
+// Issue 304 (R214): the next film of the same director, with a name of one long
+// word: the card stays on the screen at every width, and it is a target for a finger.
+test('"Read next" names the next note of the collection, and a long name stays in the card', async ({
+    page
+}, info) => {
+    const card = page.locator('[data-read-next] a')
+    const why = page.locator('[data-read-next] [data-related-why]')
+    for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 900 })
+        await page.goto('/20+Library/20.01+Films/The+Lantern+Keeper+(2019)', { waitUntil: 'load' })
+        await settle(page)
+        await expect(why).toHaveText('Same director: Ada Quillfeather')
+        await why.evaluate((node) => {
+            node.textContent = `Same director: ${'Quillfeather'.repeat(12)}`
+        })
+        expect(await outsideTheScreen(page), String(width)).toEqual([])
+        const [outer, inner] = [await card.boundingBox(), await why.boundingBox()]
+        if (outer === null || inner === null) throw new Error('the card has no box')
+        expect(inner.x + inner.width, String(width)).toBeLessThanOrEqual(outer.x + outer.width)
+        if (!isDesktop(info.project.name)) expect(outer.height).toBeGreaterThanOrEqual(44)
+    }
+    await card.click()
+    await expect(page.locator('[data-note-title]')).toHaveText('The Quiet Orchard (2021)')
+})
+
 test.describe('the backlinks', () => {
     test('a link of a backlink leads to the note that links here', async ({ page }) => {
         await openPage(page, 'hub', 'dark')

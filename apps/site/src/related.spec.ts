@@ -4,6 +4,7 @@ import {
     RELATED_ON_PAGE,
     SHARED_LIMIT,
     STUB_WORDS,
+    type NextNote,
     type RelatedSource
 } from './related.ts'
 
@@ -418,5 +419,47 @@ describe('"Read next" and the related notes of a page (R213)', () => {
     test('a page with nothing left out has the list as it was', () => {
         const related = new RelatedNotes(linking(LINKED))
         expect(related.forPage('a.md').related).toEqual(related.of('a.md'))
+    })
+
+    // Issue 304 (R214): the next note of a collection takes the place of the strongest one.
+    const collected = (vaultPath: string): NextNote => ({
+        vaultPath,
+        signal: 'collection',
+        why: 'Same director: Ada Quillfeather'
+    })
+    const withNext = (
+        notes: readonly RelatedSource[],
+        next: string,
+        leftOut: readonly string[] = []
+    ): { next: NextNote | undefined; related: string[] } => {
+        const page = new RelatedNotes(notes).forPage('a.md', leftOut, collected(next))
+        return { next: page.next, related: page.related.map((item) => item.vaultPath) }
+    }
+
+    test('the next note of a collection comes first, and the strongest note goes back to the list', () => {
+        const notes = linking(LINKED, ['b/13.md'])
+        // Without a collection, b/13 is "Read next".
+        expect(pageOf(notes).next).toBe('b/13.md')
+        // The next note is no related note, as a stub is none: nothing leaves the list.
+        expect(withNext(notes, 'q/0.md')).toEqual({
+            next: collected('q/0.md'),
+            related: ['b/13.md', 'b/10.md', 'b/11.md', 'b/12.md', 'b/14.md', 'b/15.md']
+        })
+    })
+
+    test('the list never repeats the next note of a collection, nor a map of "Part of"', () => {
+        const notes = linking(LINKED, ['b/13.md'])
+        expect(withNext(notes, 'b/11.md', ['b/10.md', 'b/12.md', 'b/14.md'])).toEqual({
+            next: collected('b/11.md'),
+            related: ['b/13.md', 'b/15.md', 'b/16.md', 'b/17.md', 'b/18.md', 'b/19.md']
+        })
+        expect(withNext(notes, 'b/13.md').related).toEqual(pageOf(notes).related)
+    })
+
+    test('a note with no related note still has the next one of its collection', () => {
+        expect(withNext([note('a.md'), ...quiet(5)], 'q/3.md')).toEqual({
+            next: collected('q/3.md'),
+            related: []
+        })
     })
 })

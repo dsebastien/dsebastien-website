@@ -8,7 +8,8 @@ import { typeFamilyOf } from '../type-labels.ts'
 // label of why it is there. Plain HTML with no script; each card is a link of
 // 44 px at least on a touch screen. "Read next" (issue 299, R213) is the same
 // card for one note, as wide as the text, in a section of its own right after
-// the text: it has no id, as an id of the frame would take the id of a heading
+// the text, with the next note of the collection when the note has one (issue
+// 304, R214): it has no id, as an id of the frame would take the id of a heading
 // of a note.
 interface Props {
     notes: readonly ShownRelated[]
@@ -37,7 +38,10 @@ const section = next
                                 {note.type.one}
                             </span>
                         )}
-                        <span data-related-why>{note.why}</span>
+                        {/* The name of a maker can be one long word (R214): it breaks inside the card. */}
+                        <span class='min-w-0 break-words' data-related-why>
+                            {note.why}
+                        </span>
                     </span>
                 </a>
             </li>

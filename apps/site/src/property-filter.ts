@@ -1,7 +1,8 @@
 // The filter of the properties of a published note (business rule 14,
-// issue 100). Three outputs read it: the properties panel, the links of the
-// properties, and the aliases of the title index of the search. A later
-// allow list per property key goes here, so it applies to these three. The
+// issue 100). Four outputs read it: the properties panel, the links of the
+// properties, the aliases of the title index of the search, and the
+// collections of "Read next" (`collections.ts`). A later
+// allow list per property key goes here, so it applies to these four. The
 // meta description (`descriptions.ts`), "In short" (`note-lead.ts`), the title
 // band (`note-header.ts`) and the noindex signal (`noindex.ts`) read their keys
 // directly. The module has no
