@@ -232,7 +232,7 @@ describe('attack 1: what a title can hold', () => {
             { title: 'Group', cardOf: () => ({ title: '', html: '' }) }
         )
         const tree = fromHtml(html, { fragment: true })
-        const names = selectAll('[data-cv-picture] > text', tree).map((text) => toText(text))
+        const names = selectAll('[data-cv-group] > text', tree).map((text) => toText(text))
         expect(names).toEqual([label, label])
         expect(selectAll('[data-cv-picture] i', tree)).toHaveLength(0)
     })

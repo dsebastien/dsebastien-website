@@ -39,6 +39,16 @@ function holdsMiddle(group: Box, box: Box): boolean {
     return x >= group.x && x <= group.x + group.width && y >= group.y && y <= group.y + group.height
 }
 
+/** True when a larger group holds the middle of the node: the groups that a node is in. */
+export function holds(group: Box, node: Box): boolean {
+    return group !== node && area(group) > area(node) && holdsMiddle(group, node)
+}
+
+/** The groups in the order in which the board draws them: a group comes over the larger ones (issue 306). */
+export function largestFirst<T extends Box>(groups: readonly T[]): T[] {
+    return groups.toSorted((one, two) => area(two) - area(one))
+}
+
 /**
  * The nodes in the reading order (D12): from the top to the bottom, and in
  * a row from the left to the right; a group comes with the nodes inside it,
@@ -48,9 +58,7 @@ export function readingOrder<T extends CanvasNode>(nodes: readonly T[]): T[] {
     const groups = nodes.filter((node) => node.type === 'group')
     const parentOf = new Map<T, T | undefined>()
     for (const node of nodes) {
-        const holders = groups.filter(
-            (group) => group !== node && area(group) > area(node) && holdsMiddle(group, node)
-        )
+        const holders = groups.filter((group) => holds(group, node))
         holders.sort((one, two) => area(one) - area(two))
         parentOf.set(node, holders[0])
     }

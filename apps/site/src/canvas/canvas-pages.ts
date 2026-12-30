@@ -392,6 +392,8 @@ function embedOf(html: string): string {
             // No list and no script in a note: nothing for the selection (issue 176).
             delete node.properties['ariaDescribedBy']
             delete node.properties['dataCvEnds']
+            delete node.properties['dataCvGroup']
+            delete node.properties['dataCvChip']
             // No list: no address of a card (issue 177).
             if (node.properties['dataCvCard'] !== undefined) node.properties['dataCvCard'] = ''
             node.children = far(node.children)
