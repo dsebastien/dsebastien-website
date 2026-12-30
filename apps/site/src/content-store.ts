@@ -27,7 +27,8 @@ import type { ClassLists } from './content-class.ts'
 // noindex folders (`noindexFolders`, R103), the home topics (`homeTopics`,
 // R153), the note types of the content of other people
 // (`thirdPartyNoteTypes`, R179) and the note types that are all rights
-// reserved (`allRightsReservedNoteTypes`, R182).
+// reserved (`allRightsReservedNoteTypes`, R182). The last file is the one of
+// the home page (`home.json`, R212), with its "start here" notes.
 //
 // The variable CONTENT_STORE names the folder of a copy of the content store.
 // Without it the site has no note, which is the state of the public CI: the
@@ -706,6 +707,60 @@ export async function readHomeTopics(
     store: string | undefined = contentStoreFolder()
 ): Promise<readonly string[]> {
     return (await readConfiguration(store))?.homeTopics ?? []
+}
+
+/** The file of the home page in the content store (R212): written by the author, read only by the build. */
+const HOME_FILE = 'home.json'
+
+/**
+ * The "start here" notes of the home page (R212, issue 297): the list
+ * `startHere` of `home.json` of the content store, the vault paths of notes in
+ * their order. It is no guard, so it is not in the configuration: the
+ * publishing tool never reads the file. An empty list when the build has no
+ * content store, or the store has no such file: the home page then has no
+ * such block.
+ *
+ * @throws when the file is wrong: the build stops, and the message names no
+ *   note, as a build log can be public
+ */
+export async function readStartHere(
+    store: string | undefined = contentStoreFolder()
+): Promise<readonly string[]> {
+    if (store === undefined) {
+        return []
+    }
+    let text: string
+    try {
+        text = await readFile(join(store, HOME_FILE), 'utf8')
+    } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+            return []
+        }
+        throw new Error(`${HOME_FILE} of the content store cannot be read`, { cause: error })
+    }
+    let value: unknown
+    try {
+        value = JSON.parse(text)
+    } catch {
+        throw new Error(`${HOME_FILE} is not JSON`)
+    }
+    const list: unknown =
+        typeof value === 'object' && value !== null && 'startHere' in value
+            ? value.startHere
+            : undefined
+    if (
+        !Array.isArray(list) ||
+        !list.every((path: unknown): path is string => typeof path === 'string')
+    ) {
+        throw new Error(`${HOME_FILE}: "startHere" must be a list of notes`)
+    }
+    if (!list.every((path) => path.endsWith('.md'))) {
+        throw new Error(`${HOME_FILE}: an entry of "startHere" is not the vault path of a note`)
+    }
+    if (new Set(list).size !== list.length) {
+        throw new Error(`${HOME_FILE}: "startHere" names a note two times`)
+    }
+    return list
 }
 
 /**

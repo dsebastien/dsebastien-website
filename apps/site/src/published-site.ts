@@ -10,6 +10,7 @@ import {
     readClassLists,
     readCleanedNote,
     readHomeTopics,
+    readStartHere,
     readNoindexFolders,
     readPublication,
     readStoredCanvas,
@@ -31,7 +32,14 @@ import {
     type ListedNote,
     type NoteList
 } from './generated-pages.ts'
-import { homeTopicsOf, newestDay, type HomeTopic, type SiteStats } from './home.ts'
+import {
+    homeTopicsOf,
+    newestDay,
+    startHereNotes,
+    type HomeTopic,
+    type SiteStats,
+    type StartHereNote
+} from './home.ts'
 import {
     canvasHubOf,
     recentIndexOf,
@@ -195,6 +203,8 @@ export interface PublishedSite {
      * chose (R153), else the most linked maps of content (R62).
      */
     readonly topics: readonly HomeTopic[]
+    /** The "start here" notes of the home page (R212): none without the list of the author. */
+    readonly startHere: readonly StartHereNote[]
     /** What the stats line of the home page counts (R62). */
     readonly stats: SiteStats
     /** The title index of the search: the display titles and the aliases of the notes (SRCH-02, R63). */
@@ -258,6 +268,8 @@ async function read(): Promise<PublishedSite> {
     const noindexFolders = await readNoindexFolders()
     // The topics of the home page that the author chose (R153).
     const homeTopics = await readHomeTopics()
+    // The "start here" notes of the home page that the author chose (R212).
+    const startHere = await readStartHere()
     // The lists of the content classes (R179, R182, issue 274).
     const classLists = await readClassLists()
     // The stats page exists only when the content store has stats (issue 58).
@@ -799,6 +811,18 @@ async function read(): Promise<PublishedSite> {
         typeIndex,
         tagIndex,
         recentIndex,
+        startHere: startHereNotes(startHere, (vaultPath) => {
+            const note = notes.find((one) => one.vaultPath === vaultPath)
+            const header = headers.get(vaultPath)
+            return note === undefined
+                ? undefined
+                : {
+                      path: note.path,
+                      title: header?.title ?? note.title,
+                      type: header?.type?.one,
+                      description: writtenDescription(properties.get(vaultPath) ?? {})
+                  }
+        }),
         topics: homeTopicsOf(
             homeTopics,
             lists.tagLists,

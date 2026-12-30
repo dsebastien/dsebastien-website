@@ -7,6 +7,7 @@ import { rejectionOf } from '@dsebastien-website/testing'
 import {
     readClassLists,
     readHomeTopics,
+    readStartHere,
     readImportRun,
     readNoindexFolders,
     readPublication,
@@ -611,6 +612,42 @@ describe('the noindex folders of a content store', () => {
             expect(message).not.toContain('Shed secret')
             expect(message).not.toContain('Private diary')
             expect(message).not.toContain('ignored_paths')
+        }
+    })
+})
+
+// The "start here" notes (R212, issue 297): the list of home.json, with the
+// vault paths of notes. A wrong file stops the build, and its message names no
+// note.
+describe('the "start here" notes of a content store', () => {
+    test('are the list startHere of home.json, in its order, and empty without it', async () => {
+        expect(await readStartHere()).toEqual([])
+        await contentStore({})
+        expect(await readStartHere()).toEqual([])
+        const startHere = ['10 Garden/Pond.md', 'Compost.md']
+        await Bun.write(join(folder ?? '', 'home.json'), JSON.stringify({ startHere }))
+        expect(await readStartHere()).toEqual(startHere)
+    })
+
+    test('stop the build when the file is wrong, with no note in the message', async () => {
+        await contentStore({})
+        const wrong: [string, string][] = [
+            ['Shed secret', 'home.json is not JSON'],
+            ['{"start": ["Shed secret.md"]}', 'home.json: "startHere" must be a list of notes'],
+            ['{"startHere": "Shed secret.md"}', 'home.json: "startHere" must be a list of notes'],
+            ['{"startHere": ["Shed.md", 3]}', 'home.json: "startHere" must be a list of notes'],
+            [
+                '{"startHere": ["Shed secret"]}',
+                'home.json: an entry of "startHere" is not the vault path of a note'
+            ],
+            [
+                '{"startHere": ["Shed.md", "Shed.md"]}',
+                'home.json: "startHere" names a note two times'
+            ]
+        ]
+        for (const [text, message] of wrong) {
+            await Bun.write(join(folder ?? '', 'home.json'), text)
+            expect(await rejectionOf(readStartHere())).toBe(message)
         }
     })
 })

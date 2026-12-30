@@ -4,6 +4,7 @@ import { tagLevels } from './tags.ts'
 import { otherNotesOf, tagListsOf, typeHubsOf, type ListedNote } from './generated-pages.ts'
 import {
     homeTopicsOf,
+    startHereNotes,
     newestDay,
     statsLine,
     topicsOf,
@@ -267,5 +268,20 @@ describe('the note types of the home page by family (issue 199, R152)', () => {
             'screen'
         ])
         expect(typeFamiliesOf([])).toEqual([])
+    })
+})
+
+// The "start here" notes (R212, issue 297), from home.json of the content
+// store.
+describe('the "start here" notes of the home page', () => {
+    test('keep the order of the list, and leave out a note that is not published', () => {
+        const published = new Map(
+            ['Pond', 'Compost'].map((title) => [`${title}.md`, { path: `/${title}`, title }])
+        )
+        const shown = startHereNotes(['Compost.md', 'Shed.md', 'Pond.md'], (path) =>
+            published.get(path)
+        )
+        expect(shown.map((note) => note.title)).toEqual(['Compost', 'Pond'])
+        expect(startHereNotes([], (path) => published.get(path))).toEqual([])
     })
 })

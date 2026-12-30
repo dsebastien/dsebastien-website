@@ -241,6 +241,18 @@ beforeAll(async () => {
             allRightsReservedNoteTypes: ['recipes', 'movies']
         })
     )
+    // R212 (issue 297): the author also chooses the "start here" notes; one of
+    // them is under a guard, so it is not published.
+    await writeFile(
+        join(contentStore, 'home.json'),
+        JSON.stringify({
+            startHere: [
+                '40 Writing/Reading list.md',
+                '90 Locked Shed/Key.md',
+                '10 Garden/Compost basics.md'
+            ]
+        })
+    )
     classedDir = await mkdtemp(join(cache, 'search-spec-classed-'))
     const second = startSiteBuild(classedDir, {
         env: { CONTENT_STORE: contentStore },
@@ -1133,5 +1145,27 @@ describe('the noindex folders of the configuration', () => {
             `"${OTHER_CASE_FOLDER}" of configuration.json covers no published note: did you mean "20 Library/20.04 Books"?`
         )
         expect(buildErrors).not.toContain(`"${NOINDEX_FOLDER}" of configuration.json`)
+    })
+})
+
+// The "start here" block of the home page (NAV-02, R212, issue 297).
+describe('the "start here" block of a built home page', () => {
+    const homeOf = async (dir: string | undefined): Promise<Root> =>
+        fromHtml(await readFile(join(dir ?? '', 'index.html'), 'utf8'))
+
+    test('shows the published notes of the list, in its order, right after the hero', async () => {
+        expect(classedExit).toBe(0)
+        const home = await homeOf(classedDir)
+        expect(
+            selectAll('[data-start-here] a', home).map((link) => link.properties['href'])
+        ).toEqual(['/40+Writing/Reading+list', '/10+Garden/Compost+basics'])
+        const titles = selectAll('main h2[id]', home).map((title) => title.properties['id'])
+        expect(titles[titles.indexOf('start-here') + 1]).toBe('recent-added')
+    })
+
+    test('is not there without the list, and the hero says who writes', async () => {
+        const home = await homeOf(outDir)
+        expect(select('[data-start-here]', home)).toBeUndefined()
+        expect(select('[data-home-author] a', home)?.properties['href']).toEndWith('/about/')
     })
 })

@@ -288,7 +288,7 @@ The note types (issue 49): the tool asks the Obsidian Starter Kit for the type o
 
 The search (issue 51): the page `/-/search` with results as the reader types, the titles and aliases first from a title index in parts, then the full text from Pagefind, which loads at the first search; a link in the header, a form on the home page and the 404 page; the budget of the first search in CI.
 
-The analytics and the newsletter bar (issue 57): every page sends its page view to Plausible through the proxy of the author, with the settings of the deploy target (none without them), the "not found" page as `/404`; a note page has the newsletter bar, which shows after 30 percent of the note, leaves before the footer and stays closed after a signup or a dismissal; a browser test checks both in the installed Chrome.
+The analytics and the newsletter bar (issue 57): every page sends its page view to Plausible through the proxy of the author, with the settings of the deploy target (none without them), the "not found" page as `/404`; a note page has the newsletter bar, which shows after a scroll of half a screen and 30 percent of the note (never on a note that fits on the screen, issue 297), leaves before the footer and stays closed after a signup or a dismissal; a browser test checks both in the installed Chrome.
 
 The error pages (issue 62): every address of an unpublished note answers 410 with the gone page, a failure answers 500 with a server error page in one file, and an agent that asks for Markdown gets a short text with the status of the answer.
 

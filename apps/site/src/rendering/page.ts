@@ -8,6 +8,7 @@ import { videoOf } from '../link-previews/video.ts'
 import type { PropertyLink } from '../properties.ts'
 import { headingFor, type Heading } from './anchors.ts'
 import { linkContextsOf, type LinkContext } from './backlinks.ts'
+import { withoutEmptySections } from './empty-sections.ts'
 import { decode, MARK } from './mark.ts'
 import { CANVAS_EMBED, isOutsideText, textPartOf } from './outside-text.ts'
 import { addSectionLinks } from './section-links.ts'
@@ -663,7 +664,8 @@ export class SitePages {
      * The body of the page of a published note (issue 47). The H1 at the top
      * of the note leaves the body: the title band shows it, with its id (R58).
      * The first image of the page loads at once with a high priority, and the
-     * others stay lazy (PERF-25). Each heading of the note itself ends with its
+     * others stay lazy (PERF-25). A heading with nothing under it is left out
+     * (issue 297, `empty-sections.ts`). Each heading of the note itself ends with its
      * section link (issue 221, `section-links.ts`), after the outline read it.
      */
     page(vaultPath: string): NotePage {
@@ -672,6 +674,8 @@ export class SitePages {
         if (first !== undefined) {
             tree.children.splice(tree.children.indexOf(first), 1)
         }
+        // Before the outline reads the headings (PAGE-15, issue 297).
+        tree.children = withoutEmptySections(tree.children)
         // The text of the H1 comes from the markup, as for the lists: an embed
         // gives its text, not the image or the note that the page shows.
         const heading = first === undefined ? undefined : this.heading(vaultPath)

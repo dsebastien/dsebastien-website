@@ -3,7 +3,7 @@ import { FOLDERS_PATH, LIBRARY_PATH, TAGS_PATH } from '@dsebastien-website/resol
 import { KNOWII_PRODUCT, productAddress } from '../ads/catalog.ts'
 import { HOME } from '../generated-pages.ts'
 import { RECENT_ON_HOME, statsLine, typeChipOf, typeFamiliesOf } from '../home.ts'
-import { EXIT_POSITION, HOME_POSITION } from '../newsletter/signup.ts'
+import { EXIT_POSITION, HOME_POSITION, MEMBERS_SITE } from '../newsletter/signup.ts'
 import HomeNewsletter from '../components/HomeNewsletter.astro'
 import RecentRows from '../components/RecentRows.astro'
 import NetworkBackground from '../components/NetworkBackground.astro'
@@ -21,7 +21,9 @@ import { SITE_NAME } from '../site.ts'
 // points by note type (the type hubs by family, issue 199, the notes with no
 // type, the library and the folder tree of issue 205: the crawl path from the
 // home page to every note, NAV-07), and the stats line. The "start here" block
-// stays out while no note is featured. The hero has a search form that opens
+// comes right after the hero: the notes that the author chose (`home.json` of
+// the content store, R212, issue 297), and no block without them. The hero says who writes, with a link to the page about the author of
+// the main site (issue 297), and has a search form that opens
 // the search page (R63), and the command palette when scripts run (R101).
 // Under it (next to it from 1024 px), the subscribe block of the newsletter,
 // the one call to action of the home page, with a link to the Knowii community of the store; the exit
@@ -66,6 +68,12 @@ function counted(value: number, one: string, many: string): string {
                     Thousands of connected notes about knowledge management, personal productivity,
                     software and the books, movies and games that I read, watch and play.
                 </p>
+                <p class='mt-3 max-w-2xl text-muted' data-network-quiet data-home-author>
+                    I'm Sébastien Dubois. I write down what I learn, and I share it here.{' '}
+                    <a class='link-control' href={`${MEMBERS_SITE}/about/`}>
+                        About me
+                    </a>
+                </p>
                 <div class='mt-8'>
                     <SearchForm id='home-search' palette />
                 </div>
@@ -74,6 +82,25 @@ function counted(value: number, one: string, many: string): string {
         </div>
     </section>
     <div class='mx-auto w-full max-w-7xl px-4 pb-10 sm:px-6'>
+        {site.startHere.length > 0 && (
+            <section class='pb-12' aria-labelledby='start-here'>
+                <h2 id='start-here' class='section-title'>
+                    Start here
+                </h2>
+                <ul class='grid gap-3 sm:grid-cols-2 lg:grid-cols-4' data-start-here>
+                    {site.startHere.map((note) => (
+                        <li>
+                            <a class='card-link flex h-full flex-col gap-1' href={note.path}>
+                                <span class='font-semibold break-words'>{note.title}</span>
+                                <span class='line-clamp-3 text-sm text-muted'>
+                                    {note.description ?? note.type}
+                                </span>
+                            </a>
+                        </li>
+                    ))}
+                </ul>
+            </section>
+        )}
         {recent.length > 0 && (
             <div class='grid gap-12 pb-12 lg:grid-cols-2'>
                 {recent.map((list) => (

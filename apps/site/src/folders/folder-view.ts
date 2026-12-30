@@ -234,7 +234,10 @@ export async function mountFolderTree(
         const item = document.createElement('li')
         item.setAttribute('role', 'treeitem')
         item.setAttribute('aria-expanded', 'false')
-        item.setAttribute('aria-label', `${node.name}, ${counted(node.count, 'note', 'notes')}`)
+        // The name for a screen reader and for voice control starts with the
+        // visible text: the name of the folder, a space, the count (WCAG
+        // 2.5.3, issue 297). The space of the row is for this text only.
+        item.setAttribute('aria-label', `${node.name} ${counted(node.count, 'note', 'notes')}`)
         item.tabIndex = -1
         const row = document.createElement('div')
         row.className = 'folder-row'
@@ -244,7 +247,7 @@ export async function mountFolderTree(
         const count = document.createElement('span')
         count.className = 'folder-count'
         count.textContent = node.count.toLocaleString('en')
-        row.append(chevron(), name, count)
+        row.append(chevron(), name, ' ', count)
         item.append(row)
         folders.set(item, node)
         return item

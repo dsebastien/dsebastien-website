@@ -6,6 +6,27 @@ import { TYPE_FAMILIES, TYPE_FAMILY_LABELS, type TypeFamily, typeFamilyOf } from
 // The parts of the home page that the build computes (NAV-02, decision R62):
 // the entry points by topic, the entry points by note type and the stats line.
 
+/** A card of the "start here" block of the home page (R212). */
+export interface StartHereNote {
+    readonly path: string
+    readonly title: string
+    /** The note type of the note, as its badge says it. */
+    readonly type?: string | undefined
+    /** The `description` property that the author wrote, never a text that the build made. */
+    readonly description?: string | undefined
+}
+
+/**
+ * The "start here" notes of the home page (NAV-02, R212, issue 297), in the
+ * order of the list of the author. A note that is not published is left out.
+ */
+export function startHereNotes(
+    vaultPaths: readonly string[],
+    noteOf: (vaultPath: string) => StartHereNote | undefined
+): StartHereNote[] {
+    return vaultPaths.flatMap((vaultPath) => noteOf(vaultPath) ?? [])
+}
+
 /** The most maps of content on the home page. */
 export const TOPICS_ON_HOME = 12
 
