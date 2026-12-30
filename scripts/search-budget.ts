@@ -7,7 +7,7 @@ import * as pagefind from 'pagefind'
 import { generateCorpus } from './corpus.ts'
 import { searchProfileOf } from './search-profile.ts'
 import { sourceOf } from '../apps/plugin/src/publishing/clean.ts'
-import { aliasesOf } from '../apps/plugin/src/publishing/frontmatter.ts'
+import { aliasesOf, textProperty } from '../apps/plugin/src/publishing/frontmatter.ts'
 import {
     brotliSize,
     FIRST_SEARCH_BROTLI,
@@ -17,6 +17,7 @@ import {
     LIVE_SEARCH_SIZE,
     type SearchProfile
 } from '../apps/site/src/budgets.ts'
+import { listedDescriptionOf } from '../apps/site/src/note-lead.ts'
 import { createSearch } from '../apps/site/src/search/engine.ts'
 import { capFragments } from '../apps/site/src/search/fragment-cap.ts'
 import { indexedHtml } from '../apps/site/src/search/index-text.ts'
@@ -28,7 +29,7 @@ import {
     partFileName,
     titleIndexOf,
     type TitleEntry,
-    type TitleRow
+    type PartRow
 } from '../apps/site/src/search/titles.ts'
 
 /** The file of the keys of the title index. */
@@ -128,7 +129,7 @@ async function measureQuery(folder: string, query: string, kind: Kind): Promise<
                 ? undefined
                 : ((await read(
                       join(folder, 'titles', `${partFileName(key, hash)}.json`)
-                  )) as TitleRow[])
+                  )) as PartRow[])
         },
         fullText: async () => {
             bytes += wireSize(await readFile(join(fullText, 'pagefind.js')))
@@ -310,7 +311,18 @@ async function main(): Promise<void> {
         // The titles of the invented data have the spread of the live ones; a vault keeps its own.
         const row = vault === undefined ? invented.titles[position] : undefined
         position += 1
-        entries.push(row ?? { path: url, title, aliases: aliasesOf(source).aliases, type: 'Note' })
+        entries.push(
+            row ?? {
+                path: url,
+                title,
+                aliases: aliasesOf(source).aliases,
+                type: 'Note',
+                description: listedDescriptionOf(
+                    { description: textProperty(source, 'description') },
+                    title
+                )
+            }
+        )
         const body = bodyOf(source)
         for (const word of new Set(foldedWords(body))) {
             if (/^\p{L}{4,}$/u.test(word)) counts.set(word, (counts.get(word) ?? 0) + 1)

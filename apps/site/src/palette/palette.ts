@@ -552,7 +552,9 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         for (const key of row.keys ?? []) head.append(element(document, 'kbd', 'key', key))
         option.append(head)
         if (row.under !== undefined) {
-            option.append(element(document, 'span', 'palette-option-under line-clamp-1', row.under))
+            option.append(
+                element(document, 'span', 'palette-option-under palette-option-line', row.under)
+            )
         }
         if (row.excerpt !== undefined && row.excerpt.length > 0) {
             const line = element(document, 'span', 'palette-option-under')

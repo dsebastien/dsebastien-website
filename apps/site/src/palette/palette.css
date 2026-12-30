@@ -80,6 +80,11 @@ html.palette-open {
     @apply mt-1 line-clamp-2 text-sm break-words text-muted;
 }
 
+/* The line under a title: an alias or the description of the note (issue 300). */
+.palette-option-line {
+    @apply line-clamp-1;
+}
+
 .palette-option-under mark {
     @apply bg-transparent font-semibold text-primary;
 }

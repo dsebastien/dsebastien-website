@@ -55,6 +55,20 @@ describe('the sources of the title index', () => {
         expect(asked).toHaveLength(2)
     })
 
+    test('keep the descriptions of a part, and leave out a row that they do not know (issue 300)', async () => {
+        const files = build([
+            { path: '/Compost', title: 'Compost', aliases: [], type: '', description: 'What rots.' }
+        ])
+        const name = [...files.keys()].find((path) => path.startsWith('/t/')) ?? ''
+        const rows = JSON.parse(files.get(name) ?? '[]') as unknown[]
+        files.set(name, JSON.stringify([...rows, ['one cell'], ['a', 'b', 'c', 'd', 'e'], [1, 2]]))
+        host(files)
+        expect(await siteSources('/t', '/f/').part('co')).toEqual([
+            ['Compost', '/Compost', ''],
+            ['/Compost', 'What rots.']
+        ])
+    })
+
     test('read the noindex list from its own file, only when it is asked for (issue 275)', async () => {
         const asked = host(build(ENTRIES))
         const sources = siteSources('/t', '/f/')

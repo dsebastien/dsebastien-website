@@ -21,11 +21,17 @@ const PAGE = `
 
 const TITLES: Record<string, TitleMatch[]> = {
     co: [
-        { text: 'Compost basics', path: '/10+Garden/Compost+basics', type: 'Permanent note' },
+        {
+            text: 'Compost basics',
+            path: '/10+Garden/Compost+basics',
+            type: 'Permanent note',
+            description: 'What rots, and why.'
+        },
         {
             text: 'Compost tea',
             path: '/10+Garden/Compost+tea',
-            aliasOf: 'Liquid fertiliser'
+            aliasOf: 'Liquid fertiliser',
+            description: 'Water for hungry plants.'
         }
     ]
 }
@@ -396,7 +402,13 @@ describe('the results as the reader types (SRCH-01)', () => {
         expect(rows[0]?.querySelector<HTMLElement>('.badge')?.dataset['typeFamily']).toBe(
             'knowledge'
         )
-        expect(rows[1]?.textContent).toContain('Alias of Liquid fertiliser')
+        // One line under a title: the description, or the alias before it (issue 300).
+        const under = (index: number): string[] =>
+            [...(rows[index]?.querySelectorAll('.palette-option-line') ?? [])].map(
+                (line) => line.textContent
+            )
+        expect(under(0)).toEqual(['What rots, and why.'])
+        expect(under(1)).toEqual(['Alias of Liquid fertiliser'])
         expect(rows[2]?.querySelector('mark')?.textContent).toBe('compost')
     })
 
