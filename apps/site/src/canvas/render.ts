@@ -480,31 +480,31 @@ function board(
     const leads = leadsIdsOf(canvas, reading)
     const addresses = addressesOf(canvas, listedOf(canvas, reading))
     // An edge takes no pointer: under it are a card, a group or the ground (issue 306).
-    parts.push('<g pointer-events="none">')
+    const edges: string[] = []
     for (const edge of canvas.edges) {
         const from = byId.get(edge.fromNode)
         const to = byId.get(edge.toNode)
         if (from === undefined || to === undefined) continue
         const path = edgePath(boxOf(from), boxOf(to), edge.fromSide, edge.toSide)
         const paint = stroke(edge.color)
-        parts.push(
+        edges.push(
             `<g data-cv-ends="${numbers([from, to])}"><g${colorClass(edge.color)}><path data-canvas-edge d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
         )
         if ((edge.toEnd ?? 'arrow') === 'arrow') {
-            parts.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
+            edges.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
         }
         if (edge.fromEnd === 'arrow') {
-            parts.push(`<path d="${arrowHead(path.from, path.fromSide)}" fill="${paint}"/>`)
+            edges.push(`<path d="${arrowHead(path.from, path.fromSide)}" fill="${paint}"/>`)
         }
-        parts.push('</g>')
+        edges.push('</g>')
         if (edge.label !== undefined && edge.label !== '') {
-            parts.push(
+            edges.push(
                 `<text x="${String(path.middle.x)}" y="${String(path.middle.y)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${escaped(edge.label)}</text>`
             )
         }
-        parts.push('</g>')
+        edges.push('</g>')
     }
-    parts.push('</g>')
+    if (edges.length > 0) parts.push(`<g pointer-events="none">${edges.join('')}</g>`)
     for (const node of cards) {
         if (node.type === 'withheld') {
             const chip = chipBox(node)

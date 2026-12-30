@@ -888,7 +888,7 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
                                 style('[data-cv-card] foreignObject > div')?.backgroundColor ?? ''
                             ),
                             group: rgba(
-                                style('[data-cv-picture] > rect[stroke-dasharray]')?.stroke ?? ''
+                                style('[data-cv-group] > rect[stroke-dasharray]')?.stroke ?? ''
                             ),
                             edge: rgba(style('[data-canvas-edge]')?.stroke ?? '')
                         }

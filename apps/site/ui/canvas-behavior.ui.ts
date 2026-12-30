@@ -369,11 +369,13 @@ test.describe('the board of a canvas page (issue 167)', () => {
         await page.locator(PICTURE).focus()
         await page.keyboard.press('ArrowLeft')
         await expect.poll(() => shownWidth(page)).toBeGreaterThan(0)
+        // The focus can scroll a group under the pointer, which lights it (issue 306): off the board.
+        if (isDesktop(info)) await page.mouse.move(1, 1)
         // The veil of a card that was dimmed leaves an empty one (`lit.ts`, through the CSSOM).
         const styled = '[style]:not([style=""])'
-        expect(
-            await page.locator(`[data-cv-board] ${styled}, [data-cv-board]${styled}`).count()
-        ).toBe(0)
+        await expect(
+            page.locator(`[data-cv-board] ${styled}, [data-cv-board]${styled}`)
+        ).toHaveCount(0)
     })
 })
 
