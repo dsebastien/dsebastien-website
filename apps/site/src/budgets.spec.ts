@@ -1194,6 +1194,10 @@ describe('the search data of the real size', () => {
         expect(data.titles).toHaveLength(LIVE_SEARCH_SIZE.entries)
         expect(data.noindexPaths).toHaveLength(LIVE_SEARCH_SIZE.noindex)
         expect(new Set(data.noindexPaths).size).toBe(LIVE_SEARCH_SIZE.noindex)
+        const described = data.titles.flatMap((title) => title.description ?? [])
+        expect(described).toHaveLength(LIVE_SEARCH_SIZE.described)
+        const length = described.reduce((sum, text) => sum + text.length, 0) / described.length
+        expect(Math.abs(length - LIVE_SEARCH_SIZE.descriptionLength)).toBeLessThan(6)
         const average =
             data.noindexPaths.reduce((sum, path) => sum + path.length, 0) / data.noindexPaths.length
         expect(Math.abs(average - LIVE_SEARCH_SIZE.noindexPathLength)).toBeLessThan(2)

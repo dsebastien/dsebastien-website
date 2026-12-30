@@ -84,6 +84,9 @@ export const LIVE_SEARCH_SIZE = {
     noindex: 10_516,
     /** The characters of the path of a noindex note, on average. */
     noindexPathLength: 73,
+    /** The notes with a description that the title results show (issue 300), counted on 2026-12-30, and its length on average. */
+    described: 3_617,
+    descriptionLength: 82,
     /** The parts of the title index (the keys of its keys file). */
     titleKeys: 1_811
 } as const
@@ -205,6 +208,8 @@ export interface SearchDataSize {
     readonly entries: number
     readonly noindex: number
     readonly noindexPathLength: number
+    readonly described: number
+    readonly descriptionLength: number
 }
 
 /** The search data of an invented site: the rows of the title index and the noindex paths. */
@@ -241,7 +246,7 @@ const VOWEL_WEIGHTS = [5, 4, 4, 4, 2]
  * Invented search data of a size (issue 275): titles of invented words whose
  * first letters are spread as the live title index spreads them (about the
  * same number of parts and of split parts, `LIVE_SEARCH_SIZE.titleKeys`), a
- * path for each, an alias for most, and the paths of the noindex notes. The
+ * path for each, an alias for most, a description for some, and the paths of the noindex notes. The
  * same seed gives the same data. No word is a real one: the live names stay
  * out of this repository.
  */
@@ -311,6 +316,18 @@ export function inventedSearchData(size: SearchDataSize, seed = 1): InventedSear
             path += `/${phrases[Math.floor(NOINDEX_PHRASES * chance() ** 3)] ?? 'a'}`
         }
         noindexPaths.push(`${path.slice(0, length - number.length)}${number}`)
+    }
+    // The descriptions come last, spread over the notes, so they move no other invented data.
+    const step = size.entries / size.described
+    const written = Array.from({ length: size.described }, (_item, index) => {
+        const length = size.descriptionLength * (0.55 + 0.9 * chance())
+        let text = word()
+        while (text.length < length) text += ` ${word()}`
+        return [Math.floor(index * step), text] as const
+    })
+    for (const [at, description] of written) {
+        const title = titles[at]
+        if (title !== undefined) titles[at] = { ...title, description }
     }
     return { titles, noindexPaths: noindexPaths.sort() }
 }
