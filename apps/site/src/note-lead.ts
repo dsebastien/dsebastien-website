@@ -121,25 +121,28 @@ function plainWords(text: string): string {
 /**
  * "In short": the description of a note as a reader sees it, cut at a word end
  * to {@link IN_SHORT_LENGTH} characters. `undefined` when the note writes none,
- * and when its text already says it: word for word, with the letter case, the
+ * when it has the words of the title only, and when the text of the note
+ * already says it: word for word, with the letter case, the
  * punctuation and the markup ignored, or with three quarters or more of the
  * different longer words of the description in the start of the text, without
  * its headings. A description with no longer word is compared word for word only.
  *
  * @param html the body of the note page
+ * @param title the title that the page shows
  */
 export function inShortOf(
     properties: DescriptionInput['properties'],
-    html: string
+    html: string,
+    title: string
 ): string | undefined {
     const whole = wholeDescription(properties)
     if (whole === undefined) return undefined
     const shown = cutDescription(whole, IN_SHORT_LENGTH)
+    const words = plainWords(shown)
+    // Marks only give no word: there is nothing to read.
+    if (words.trim() === '' || words === plainWords(title)) return undefined
     const text = plainTextOf(html)
-    // Marks only give no word: the text holds them, and there is nothing to read.
-    if (plainWords(shown).trim() === '' || plainWords(text).includes(plainWords(shown))) {
-        return undefined
-    }
+    if (plainWords(text).includes(words)) return undefined
     const longer = [...wordsOf(shown)].filter(isLonger)
     if (longer.length === 0) return shown
     const start = wordsOf(text, START_WORDS)

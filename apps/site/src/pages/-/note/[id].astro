@@ -80,9 +80,9 @@ const properties = propertiesOf(data, (linkPath, fragment) =>
     site.pages.linkOf(note.vaultPath, linkPath, fragment)
 )
 // The lead between the title and the text (issue 299, R213): the maps of
-// content that hold the note, and its description when the text does not say it.
+// content that hold the note, and its description when neither the title nor the text says it.
 const partOf = site.partOf(note.vaultPath)
-const inShort = inShortOf(data, body.html)
+const inShort = inShortOf(data, body.html, header.heading)
 // The note page holds the first backlinks only (PAGE-03, PERF-20, PERF-26):
 // the first ones show, the others are in a fold (R213).
 const backlinks = site.backlinksOf(note.vaultPath)

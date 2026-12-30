@@ -77,7 +77,11 @@ describe('"Part of": the maps of content that hold a note (PAGE-09)', () => {
 describe('"In short": the description of a note (PAGE-08)', () => {
     /** What "In short" shows for a description, above a text. */
     function shown(description: unknown, ...paragraphs: string[]): string | undefined {
-        return inShortOf({ description }, paragraphs.map((text) => `<p>${text}</p>`).join(''))
+        return inShortOf(
+            { description },
+            paragraphs.map((text) => `<p>${text}</p>`).join(''),
+            'Ferns of the village'
+        )
     }
 
     test('shows the description as a reader sees it, with no markup', () => {
@@ -87,7 +91,7 @@ describe('"In short": the description of a note (PAGE-08)', () => {
     })
 
     test('a note with no description has none', () => {
-        expect(inShortOf({}, '<p>A walk.</p>')).toBeUndefined()
+        expect(inShortOf({}, '<p>A walk.</p>', 'Ferns')).toBeUndefined()
         expect(shown('  ', 'A walk.')).toBeUndefined()
         expect(shown(12, 'A walk.')).toBeUndefined()
         // Marks only: nothing to read.
@@ -115,6 +119,14 @@ describe('"In short": the description of a note (PAGE-08)', () => {
         expect(shown('a Fern likes, the shade.', ...text)).toBeUndefined()
         // The same words in another order are not word for word.
         expect(shown('The shade likes a fern.', ...text)).toBe('The shade likes a fern.')
+    })
+
+    test('hides a description that only repeats the title of the page', () => {
+        expect(shown('**Ferns** of the village!')).toBeUndefined()
+        expect(shown('ferns of the [[Village|village]].', 'A walk.')).toBeUndefined()
+        // One more word says more than the title, and a part of it is not the title.
+        expect(shown('Ferns of the old village')).toBe('Ferns of the old village')
+        expect(shown('Ferns')).toBe('Ferns')
     })
 
     test('compares whole words: a part of a word is no word of the text', () => {
@@ -147,9 +159,9 @@ describe('"In short": the description of a note (PAGE-08)', () => {
         expect(shown(description, `${words(107)} shade need ferns`)).toBeUndefined()
         // Word 111 is outside: two of the three longer words are in the start.
         expect(shown(description, `${words(108)} shade need ferns`)).toBe(description)
-        expect(inShortOf({ description }, '<h2>Why ferns need more shade</h2><p>A walk.</p>')).toBe(
-            description
-        )
+        expect(
+            inShortOf({ description }, '<h2>Why ferns need more shade</h2><p>A walk.</p>', 'Ferns')
+        ).toBe(description)
     })
 
     test('a description with no longer word hides only when the text holds it word for word', () => {

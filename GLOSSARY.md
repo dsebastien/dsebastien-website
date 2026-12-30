@@ -367,11 +367,11 @@ The maps of content that hold a note: their text links to it. The page of the no
 _Avoid_: parent, category
 
 **In short**:
-The description that the author wrote for a note, as the page of the note shows it under its title. It does not show when the text already says it.
+The description that the author wrote for a note, as the page of the note shows it under its title. It does not show when the title or the text already says it.
 _Avoid_: summary, abstract
 
 **Read next**:
-The one related note that the page of a note offers right after its text: the strongest one that is not a map of content or a folder note.
+The one related note that the page of a note offers right after its text: the strongest one that is not a map of content or a folder note. When two notes are as strong as each other, there is none.
 
 **Link index**:
 What the build knows about the links between the published notes: for a note, where its links lead, and its backlinks.

@@ -31,9 +31,11 @@ import { PART_OF_ON_PAGE } from './note-lead.ts'
 // itself or a note that is not published. Ties go by the vault paths in the
 // order of their code points, so two builds give the same list.
 //
-// "Read next" (issue 299, R213) is the strongest note of that list that may be
-// next. The list of the page then leaves it out, with the maps of content that
-// "Part of" names, and the next notes by their totals fill the free places.
+// "Read next" (issue 299, R213) is the strongest of all the notes that may be
+// next, with a place in the list or not. Two notes as strong as each other give
+// none: the order of their paths is no reason to read one of them. The list of
+// the page then leaves it out, with the maps of content that "Part of" names,
+// and the next notes by their totals fill the free places.
 //
 // The indexes (the links of each note, the notes that link to it, the notes
 // of each tag) are made one time; the list of a note visits only the notes
@@ -45,6 +47,12 @@ export const RELATED_ON_PAGE = 6
 
 /** The notes that a page leaves out of the list, at most: "Read next" and the maps of "Part of". */
 const LEFT_OUT = 1 + PART_OF_ON_PAGE
+
+/**
+ * Two totals as close as this, in proportion to them, are one total: a sum of
+ * the same weights in another order can differ in its last bits.
+ */
+const SAME_TOTAL = 1e-9
 
 /** A note with fewer words of its own text is a stub: it is never a related note. */
 export const STUB_WORDS = 5
@@ -66,6 +74,8 @@ export interface RelatedSource {
     readonly writtenTags: ReadonlySet<string>
     /** The number of words of its own text (R116), at least up to `STUB_WORDS`. */
     readonly words: number
+    /** False for a note that "Read next" never names: a map of content, a folder note (R213). */
+    readonly mayBeNext: boolean
 }
 
 /** The signals, by their labels, in the order of the floor. */
@@ -92,7 +102,7 @@ export interface RelatedNote {
 
 /** The related notes as a note page shows them (R213). */
 export interface RelatedOfPage {
-    /** "Read next": none when no note of the list may be next. */
+    /** "Read next": none when no note may be next, or when two are the strongest. */
     readonly next?: RelatedNote
     /** The list under it, strongest first. */
     readonly related: readonly RelatedNote[]
@@ -116,6 +126,7 @@ function order(one: Scored, two: Scored): number {
 
 /** The related notes of a note, with the notes that can take a free place of the list. */
 interface Ranked {
+    readonly next: RelatedNote | undefined
     readonly list: readonly RankedNote[]
     /** The strongest notes after the list: enough for `LEFT_OUT` free places. */
     readonly spare: readonly RankedNote[]
@@ -141,6 +152,7 @@ export class RelatedNotes {
     readonly #tagsOf: ReadonlyMap<string, string>[] = []
     readonly #writtenOf: ReadonlySet<string>[] = []
     readonly #stub: Uint8Array
+    readonly #mayBeNext: Uint8Array
     readonly #out: (readonly number[])[] = []
     readonly #in: number[][]
     readonly #byTag = new Map<string, number[]>()
@@ -164,10 +176,12 @@ export class RelatedNotes {
         const count = this.#paths.length
         this.#direct = 1 + Math.log(Math.max(count, 1))
         this.#stub = new Uint8Array(count)
+        this.#mayBeNext = new Uint8Array(count)
         this.#in = Array.from({ length: count }, (): number[] => [])
         this.#paths.forEach((vaultPath, id) => {
             const source = byPath.get(vaultPath)
             this.#stub[id] = (source?.words ?? 0) < STUB_WORDS ? 1 : 0
+            this.#mayBeNext[id] = source?.mayBeNext === true ? 1 : 0
             const tags = source?.tags ?? NO_TAGS
             this.#tagsOf.push(tags)
             this.#writtenOf.push(source?.writtenTags ?? NO_WRITTEN)
@@ -205,20 +219,14 @@ export class RelatedNotes {
 
     /**
      * "Read next" and the related notes of the page of a published note
-     * (R213): the strongest note of the list that may be next, then the list
-     * without it and without the notes of `leftOut`, with the next strongest
-     * notes in the free places.
+     * (R213): the one strongest note that may be next, then the list without
+     * it and without the notes of `leftOut`, with the next strongest notes in
+     * the free places.
      *
-     * @param mayBeNext false for a note that "Read next" never names (a map of content, a folder note)
      * @param leftOut the notes that the page names already: the maps of "Part of", `PART_OF_ON_PAGE` at most
      */
-    forPage(
-        vaultPath: string,
-        mayBeNext: (vaultPath: string) => boolean,
-        leftOut: readonly string[] = []
-    ): RelatedOfPage {
-        const { list, spare } = this.#rankedOf(vaultPath)
-        const next = list.find(({ note }) => mayBeNext(note.vaultPath))?.note
+    forPage(vaultPath: string, leftOut: readonly string[] = []): RelatedOfPage {
+        const { next, list, spare } = this.#rankedOf(vaultPath)
         const out = new Set([...leftOut, ...(next === undefined ? [] : [next.vaultPath])])
         const related = [...list, ...spare]
             .filter(({ note }) => !out.has(note.vaultPath))
@@ -302,7 +310,7 @@ export class RelatedNotes {
                 }
             }
         }
-        const { list, spare } = this.#choose()
+        const { next, list, spare } = this.#choose()
         const ranked = new Map(
             [...list, ...spare]
                 .sort(order)
@@ -310,7 +318,11 @@ export class RelatedNotes {
         )
         const rankedOf = (entries: readonly Scored[]): RankedNote[] =>
             entries.flatMap((entry) => ranked.get(entry) ?? [])
-        const related = { list: rankedOf(list), spare: rankedOf(spare) }
+        const related = {
+            next: next === undefined ? undefined : this.#noteOf(next),
+            list: rankedOf(list),
+            spare: rankedOf(spare)
+        }
         this.#reset()
         return related
     }
@@ -320,16 +332,25 @@ export class RelatedNotes {
      * the highest totals. Only the first notes by total and the best note of
      * each label can get a place, so one pass finds them, with no sort of
      * every touched note. The strongest notes with no place come after them,
-     * for the places that a page frees.
+     * for the places that a page frees. The same pass finds the strongest note
+     * that may be next, and the total of the one after it, for a tie.
      */
-    #choose(): { list: Scored[]; spare: Scored[] } {
+    #choose(): { next: Scored | undefined; list: Scored[]; spare: Scored[] } {
         const best = new Map<RelatedSignal, Scored>()
         const top: Scored[] = []
         const kept = RELATED_ON_PAGE + LEFT_OUT
+        let next: Scored | undefined
+        let second = 0
         for (const id of this.#touched) {
             const total = this.#totalOf(id)
             if (total <= 0) continue
             const entry: Scored = { id, total, signal: this.#signalOf(id) }
+            if (this.#mayBeNext[id] === 1) {
+                if (next === undefined || order(entry, next) < 0) {
+                    second = next?.total ?? 0
+                    next = entry
+                } else second = Math.max(second, total)
+            }
             const known = best.get(entry.signal)
             if (known === undefined || order(entry, known) < 0) best.set(entry.signal, entry)
             const last = top[kept - 1]
@@ -347,7 +368,9 @@ export class RelatedNotes {
         for (const entry of top) {
             if (chosen.size < RELATED_ON_PAGE) chosen.add(entry)
         }
+        const tied = next !== undefined && next.total - second <= next.total * SAME_TOTAL
         return {
+            next: tied ? undefined : next,
             list: [...chosen].sort(order),
             spare: top.filter((entry) => !chosen.has(entry))
         }

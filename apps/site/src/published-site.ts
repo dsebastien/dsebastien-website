@@ -126,7 +126,7 @@ export interface ShownRelated {
     readonly why: string
 }
 
-/** The related notes of a note page (R213): "Read next", when a note of the list can be it, then the list. */
+/** The related notes of a note page (R213): "Read next", when one note is the strongest, then the list. */
 export interface ShownRelatedNotes {
     readonly next?: ShownRelated
     readonly list: readonly ShownRelated[]
@@ -782,7 +782,8 @@ async function read(): Promise<PublishedSite> {
                     links: linksOf.get(note.vaultPath) ?? [],
                     tags,
                     writtenTags: writtenTagsOfNote(property, markup),
-                    words: pages.ownWords(note.vaultPath, STUB_WORDS)
+                    words: pages.ownWords(note.vaultPath, STUB_WORDS),
+                    mayBeNext: !NEVER_NEXT.has(typeOf(note.vaultPath))
                 }
             })
         )
@@ -801,7 +802,6 @@ async function read(): Promise<PublishedSite> {
     const relatedOf = (vaultPath: string): ShownRelatedNotes => {
         const { next, related: list } = (related ??= makeRelated()).forPage(
             vaultPath,
-            (path) => !NEVER_NEXT.has(typeOf(path)),
             partOfNote(vaultPath)
         )
         return {
