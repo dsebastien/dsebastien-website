@@ -132,7 +132,7 @@ function searchOfOutput(): ReturnType<typeof createSearch> {
             const hash = parts[key]
             return hash === undefined
                 ? undefined
-                : ((await json(`-/search/titles/${partFileName(key, hash)}.json`)) as TitleRow[])
+                : ((await json(`-/search/titles/${partFileName(key, hash)}.json`)) as PartRow[])
         },
         fullText: pagefindEngine(pathToFileURL(join(dir, '-', 'search', 'pagefind')).href + '/')
     })
