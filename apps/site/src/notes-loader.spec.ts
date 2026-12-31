@@ -51,6 +51,33 @@ describe('the entry types of the notes', () => {
         }
     })
 
+    // The entry of a note holds its public text alone (issue 6, R217).
+    test('get the public text of a note, without its private properties', async () => {
+        const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]))
+        const info = await types.get('.md')?.getEntryInfo({
+            contents: '---\nrating: 8\nlent_to: Ada\npledged_via:\n- Bo\n---\nText\n',
+            fileUrl: new URL('file:///notes/Lent.md')
+        })
+        expect(info?.body).toBe('---\nrating: 8\n---\nText\n')
+    })
+
+    test('never read a note whose private property cannot be taken out, and the warning quotes nothing of it', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]), {})
+            const info = await types.get('.md')?.getEntryInfo({
+                contents: '---\n- lent_to: Ada\n---\nText\n',
+                fileUrl: new URL('file:///notes/List.md')
+            })
+            expect(info).toEqual({ data: {}, body: '', slug: '', rawData: '' })
+            expect(warn.mock.calls).toHaveLength(1)
+            expect(String(warn.mock.calls[0]?.[0])).toContain('List.md cannot be read')
+            expect(String(warn.mock.calls[0]?.[0])).not.toMatch(/Ada|lent_to/u)
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
     test('a note that can be read is as before', async () => {
         const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]))
         const info = await types.get('.md')?.getEntryInfo({

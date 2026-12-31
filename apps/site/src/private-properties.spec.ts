@@ -1,0 +1,680 @@
+import { describe, expect, test } from 'bun:test'
+import { linkPathsOf } from '../../plugin/src/publishing/links.ts'
+import { PrivatePropertiesError, readProperties } from './note-properties.ts'
+import { PRIVATE_PROPERTIES, publicTextOf, withLinkedAttachments } from './private-properties.ts'
+
+// The public text of a cleaned note (issue 6, R217, business rule 14): the
+// text without its private properties. Every case compares the whole text, in
+// four forms: as it is, with Windows line ends, after a byte order mark, and
+// without its last line end. Every person and every game here is invented.
+
+const KEYS = ['lent_to', 'pledged_via']
+
+/** The text of a note below its properties: it names a private key, and it holds `---` lines. */
+const BODY = [
+    '',
+    '# Beehive',
+    '',
+    'The key lent_to is a word of this text.',
+    '',
+    '```yaml',
+    '---',
+    'lent_to: a line in a block of code',
+    '---',
+    '```',
+    '',
+    'lent_to: a line of the text',
+    '',
+    '---',
+    '',
+    'The end.'
+]
+
+function publicText(text: string): string {
+    return publicTextOf(text, KEYS)
+}
+
+/** A note with these lines as its properties. */
+function note(properties: readonly string[], body: readonly string[] = BODY): string {
+    return [...['---', ...properties, '---'], ...body, ''].join('\n')
+}
+
+/** The forms of a text and of the text that is expected of it. */
+function formsOf(before: string, after: string): [name: string, before: string, after: string][] {
+    const windows = (text: string): string => text.replaceAll('\n', '\r\n')
+    return [
+        ['as it is', before, after],
+        ['with Windows line ends', windows(before), windows(after)],
+        ['after a byte order mark', `\uFEFF${before}`, `\uFEFF${after}`],
+        ['with no last line end', before.replace(/\n$/u, ''), after.replace(/\n$/u, '')]
+    ]
+}
+
+/** Checks the whole public text of a note in each of its forms. */
+function check(before: string, after: string): void {
+    for (const [form, given, wanted] of formsOf(before, after)) {
+        expect(publicText(given), form).toBe(wanted)
+    }
+}
+
+type Case = readonly [name: string, before: readonly string[], after: readonly string[]]
+
+/** One test for each case: the properties of a note, and the properties that are left. */
+function cases(list: readonly Case[]): void {
+    for (const [name, before, after] of list) {
+        test(name, () => {
+            check(note(before), note(after))
+        })
+    }
+}
+
+/** The refusal of a text: its message quotes nothing of the note. */
+function refusalOf(text: string): string {
+    try {
+        publicText(text)
+    } catch (error) {
+        expect(error).toBeInstanceOf(PrivatePropertiesError)
+        return (error as Error).message
+    }
+    throw new Error('the text was not refused')
+}
+
+describe('the private properties of the site', () => {
+    test('are the two of the decision of the author', () => {
+        expect(PRIVATE_PROPERTIES).toEqual(['lent_to', 'pledged_via'])
+    })
+})
+
+describe('a note that names no private property', () => {
+    test('comes back as the same text, also when its properties cannot be read', () => {
+        for (const text of [
+            '',
+            'Text.\n',
+            note(['title: Beehive', 'tags: [a, b]']),
+            note(['a: [one']),
+            note(['a: 1', 'a: 2']),
+            note([]),
+            '---\n---\n---\nText\n',
+            '---\ntitle: never closed\n',
+            '+++\ntitle = "x"\n+++\n\nText.\n'
+        ]) {
+            for (const [form, given] of formsOf(text, text)) {
+                expect(publicText(given), form).toBe(given)
+            }
+        }
+    })
+
+    cases(
+        (
+            [
+                ['a key that only starts the same', ['lent_to_date: 2031-01-02', 'lent_too: x']],
+                ['a key that only ends the same', ['not_lent_to: Ada', 'un-lent_to: Bo']],
+                [
+                    'a key with a hyphen or a space in place of the line',
+                    ['lent-to: a', 'lent to: b']
+                ],
+                ['the key as the value of another property', ['ask: lent_to', 'b: "lent_to: Ada"']],
+                [
+                    'the key in a list of texts',
+                    ['words: [lent_to, "pledged_via"]', 'w:', '- lent_to']
+                ],
+                [
+                    'the key at the start of a line of block text',
+                    [
+                        'summary: |',
+                        '  lent_to: x',
+                        '  # pledged_via: y',
+                        'folded: >-',
+                        '  lent_to: x'
+                    ]
+                ],
+                [
+                    'the key inside text of several lines',
+                    ['quoted: "one', '  lent_to: two"', 'b: 1']
+                ],
+                ['the key in a comment on the line of another property', ['title: x # lent_to']],
+                [
+                    'a comment that names a key that only starts the same',
+                    ['# lent_to_date: x', 'a: 1']
+                ]
+            ] as const
+        ).map(([name, lines]) => [name, lines, lines])
+    )
+})
+
+describe('a private property leaves with its own lines, and every other line stays', () => {
+    cases([
+        [
+            'a text',
+            ['title: Beehive', 'lent_to: Ada Quill', 'rating: 8'],
+            ['title: Beehive', 'rating: 8']
+        ],
+        [
+            'a text in double quotes',
+            ['a: 1', 'lent_to: "Ada: \\"Quill\\" # x"', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        ['a text in single quotes', ['a: 1', "lent_to: 'Ada''s'", 'b: 2'], ['a: 1', 'b: 2']],
+        ['a wikilink', ['a: 1', 'lent_to: "[[Ada Quill]]"', 'b: 2'], ['a: 1', 'b: 2']],
+        ['a wikilink with no quotes', ['a: 1', 'lent_to: [[Ada Quill]]', 'b: 2'], ['a: 1', 'b: 2']],
+        ['no value', ['a: 1', 'lent_to:', 'pledged_via: ', 'b: 2'], ['a: 1', 'b: 2']],
+        [
+            'a list at column 0',
+            ['a: 1', 'lent_to:', '- Ada', '- "[[Bo]]"', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'a list that is indented',
+            ['a: 1', 'lent_to:', '  - Ada', '  - Bo', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        ['a flow list', ['a: 1', 'lent_to: [Ada, "Bo, C"]', 'b: 2'], ['a: 1', 'b: 2']],
+        [
+            'a flow list on several lines',
+            ['a: 1', 'lent_to: [', '  Ada,', '  Bo', '  ]', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        ['a map', ['a: 1', 'lent_to:', '  name: Ada', '  since: 2031', 'b: 2'], ['a: 1', 'b: 2']],
+        [
+            'block text with lines that look like properties and comments',
+            ['a: 1', 'lent_to: |', '  tags: x', '  # x', '', '  - y', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'folded text',
+            ['a: 1', 'lent_to: >-', '    tags: x', '    # x', '  # a comment below it', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'plain text on several lines',
+            ['a: 1', 'lent_to: Ada', '  Quill', '', '  and Bo', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'quoted text on several lines',
+            ['a: 1', 'lent_to: "Ada', '  tags: x', '  # Bo"', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        ['single quoted text on several lines', ["lent_to: 'Ada", '', " b: 1'", 'b: 2'], ['b: 2']],
+        ['the first property', ['lent_to: Ada', 'a: 1', 'b: 2'], ['a: 1', 'b: 2']],
+        ['the last property', ['a: 1', 'b: 2', 'lent_to: Ada'], ['a: 1', 'b: 2']],
+        ['the last property with a list', ['a: 1', 'pledged_via:', '  - Ada'], ['a: 1']],
+        [
+            'both keys next to each other',
+            ['a: 1', 'lent_to: Ada', 'pledged_via:', '- Bo', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        ['both keys apart', ['pledged_via: Bo', 'a: 1', 'lent_to: Ada', 'b: 2'], ['a: 1', 'b: 2']],
+        ['another case', ['a: 1', 'Lent_To: Ada', 'PLEDGED_VIA: Bo', 'b: 2'], ['a: 1', 'b: 2']],
+        ['the same key in two cases', ['lent_to: Ada', 'a: 1', 'LENT_TO: Bo'], ['a: 1']],
+        [
+            'a key in quotes',
+            ['a: 1', '"lent_to": Ada', "'pledged_via' : Bo", 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'a key in double quotes with an escape',
+            [
+                '"lent\\u005fto": Ada',
+                'a: 1',
+                '"\\x6Cent_to2": x',
+                '"\\U00000070ledged\\x5fvia": Bo'
+            ],
+            ['a: 1', '"\\x6Cent_to2": x']
+        ],
+        [
+            'a key with spaces before its colon',
+            ['a: 1', 'lent_to  : Ada', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'a key that is written out',
+            ['a: 1', '? lent_to', ': - Ada', '  - Bo', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        ['a key with a tag', ['a: 1', '!!str lent_to: !!str Ada', 'b: 2'], ['a: 1', 'b: 2']],
+        [
+            'properties that are all indented',
+            ['  a: 1', '  lent_to:', '  - Ada', '  b: 2'],
+            ['  a: 1', '  b: 2']
+        ],
+        [
+            'the forms of the other properties',
+            [
+                "'a' :   1  # one",
+                'b: [x,y ,  z]',
+                'lent_to: Ada',
+                'c: {p: 1,q: 2}',
+                'd: >',
+                '   text',
+                '',
+                "e: 'it''s'",
+                'f: ~'
+            ],
+            [
+                "'a' :   1  # one",
+                'b: [x,y ,  z]',
+                'c: {p: 1,q: 2}',
+                'd: >',
+                '   text',
+                '',
+                "e: 'it''s'",
+                'f: ~'
+            ]
+        ]
+    ])
+
+    test('a property on the last line of a note that ends with its properties', () => {
+        expect(publicText('---\na: 1\nlent_to: Ada\n---')).toBe('---\na: 1\n---')
+        expect(publicText('---\na: 1\nlent_to: Ada\n--- \n')).toBe('---\na: 1\n--- \n')
+    })
+
+    test('a note whose line ends mix keeps each of them', () => {
+        expect(publicText('---\r\na: 1\nlent_to: Ada\r\nb: 2\r\n---\nText\r\n')).toBe(
+            '---\r\na: 1\nb: 2\r\n---\nText\r\n'
+        )
+    })
+
+    test('properties below blank lines, where the site reads them too', () => {
+        check('\n \n---\na: 1\nlent_to: Ada\n---\nText\n', '\n \n---\na: 1\n---\nText\n')
+    })
+})
+
+describe('the comments and the blank lines of the properties', () => {
+    cases([
+        [
+            'a comment on the line leaves',
+            ['a: 1', 'lent_to: Ada # since May', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'a comment on the line of no value leaves',
+            ['a: 1', 'lent_to: # Ada', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'a comment inside the value leaves',
+            ['lent_to: # x', '# y', '  - Ada', '# z', '', '  # Bo', '  - Cleo', '  # w', 'b: 2'],
+            ['b: 2']
+        ],
+        [
+            'an indented comment below the value leaves',
+            ['lent_to: Ada', '', '  # since May', 'b: 2'],
+            ['b: 2']
+        ],
+        ['an indented comment below no value leaves', ['lent_to:', '  # Ada', 'b: 2'], ['b: 2']],
+        [
+            'the comment above stays',
+            ['a: 1', '# of the loans', 'lent_to: Ada', 'b: 2'],
+            ['a: 1', '# of the loans', 'b: 2']
+        ],
+        ['the comment below stays', ['lent_to:', '- Ada', '# of b', 'b: 2'], ['# of b', 'b: 2']],
+        [
+            'the comment below the last property stays',
+            ['a: 1', 'lent_to: Ada', '# the end'],
+            ['a: 1', '# the end']
+        ],
+        [
+            'blank lines stay',
+            ['a: 1', '', 'lent_to: Ada', '', '', 'b: 2', ''],
+            ['a: 1', '', '', '', 'b: 2', '']
+        ],
+        [
+            'a comment line that names a private key leaves, with the comment lines right below it',
+            [
+                '# lent_to:',
+                '#   - Ada',
+                '# - Bo',
+                '',
+                '# of a',
+                'a: 1',
+                '  # we "Lent_To": Bo',
+                'b: 2',
+                '#pledged_via'
+            ],
+            ['', '# of a', 'a: 1', 'b: 2']
+        ],
+        [
+            'a comment that names a private key above its property',
+            ['# of a', '', '# lent_to: old', 'lent_to: Ada', '# of b', 'b: 1'],
+            ['# of a', '', '# of b', 'b: 1']
+        ],
+        [
+            'an indented comment below a comment that stays',
+            ['lent_to: Ada # x', '# of b', '  # of b too', 'b: 1'],
+            ['# of b', '  # of b too', 'b: 1']
+        ],
+        [
+            'a comment inside another property that names a private key leaves',
+            [
+                'tags:',
+                '  - one',
+                '  # lent_to: Ada',
+                '  - two',
+                'more: [',
+                '  x,',
+                '  # pledged_via',
+                '  y ]'
+            ],
+            ['tags:', '  - one', '  - two', 'more: [', '  x,', '  y ]']
+        ]
+    ])
+})
+
+describe('properties of which nothing is left', () => {
+    test('leave with their two lines', () => {
+        check(note(['lent_to: Ada']), [...BODY, ''].join('\n'))
+        check(note(['lent_to: Ada', '', 'pledged_via:', '- Bo', '']), [...BODY, ''].join('\n'))
+        check(note(['# lent_to: Ada']), [...BODY, ''].join('\n'))
+        check(note(['{ "lent_to": "Ada" }']), [...BODY, ''].join('\n'))
+        check(note(['# lent_to', '{ "lent_to": "Ada" } # x']), [...BODY, ''].join('\n'))
+        check('\n---\nlent_to: Ada\n---\nText\n', '\nText\n')
+        expect(publicText('---\nlent_to: Ada\n---')).toBe('')
+    })
+
+    test('keep their two lines around a comment that stays', () => {
+        check(note(['# of the loans', 'lent_to: Ada']), note(['# of the loans']))
+    })
+
+    test('keep their two lines when the text below would be read as properties', () => {
+        for (const text of [
+            '---\nrating: 8\n---\nText\n',
+            '\n\n---\nText\n---\nMore\n',
+            '---\nText\n----\nMore\n',
+            '+++\nrating = 8\n+++\n\nText\n'
+        ]) {
+            check(`---\nlent_to: Ada\n---\n${text}`, `---\n---\n${text}`)
+            check(`---\nlent_to: Ada\n\n---\n${text}`, `---\n\n---\n${text}`)
+        }
+    })
+
+    test('leave with their two lines when one line `---` of the text opens nothing', () => {
+        check('---\nlent_to: Ada\n---\n---\n\nText\n', '---\n\nText\n')
+        check('---\nlent_to: Ada\n---\nTitle\n---\nText\n', 'Title\n---\nText\n')
+    })
+})
+
+/** One test for each case: the properties of a note, and the values that are left. Ada and Bo are private. */
+function valueCases(
+    list: readonly (readonly [
+        name: string,
+        before: readonly string[],
+        values: Readonly<Record<string, unknown>>
+    ])[]
+): void {
+    for (const [name, before, values] of list) {
+        test(name, () => {
+            const below = [...BODY, ''].join('\n')
+            for (const [form, given, body] of formsOf(note(before), below)) {
+                const open = publicText(given)
+                const end = body.replace(/^\uFEFF/u, '')
+                expect(readProperties(open), form).toEqual(values)
+                expect(open.endsWith(`---${given.includes('\r') ? '\r' : ''}\n${end}`), form).toBe(
+                    true
+                )
+                expect(open.slice(0, -end.length), form).not.toMatch(
+                    /Ada|Bo|[Ll]ent|LENT|[Pp]ledged/u
+                )
+                expect(open.includes('\r') && /[^\r]\n/u.test(open), form).toBe(false)
+            }
+        })
+    }
+}
+
+// These notes are rare: their properties are written again from their public
+// values, so their form and their comments go.
+describe('a private key that is no property at the top of the block form', () => {
+    test('has the other properties written again', () => {
+        check(
+            note([
+                "q: 'x' # of q",
+                'loan:',
+                '  lent_to: Ada',
+                '  since: "2031-05-01"',
+                'tags: [a,b]'
+            ]),
+            note(['q: x', 'loan:', '  since: 2031-05-01', 'tags:', '  - a', '  - b'])
+        )
+        check(note(['  a: 1', '  b: {Lent_To: Ada}']), note(['a: 1', 'b: {}']))
+    })
+
+    valueCases([
+        ['in the flow form', ['{ "lent_to": "Ada", "tags": [], "a": 1 }'], { tags: [], a: 1 }],
+        [
+            'in the flow form on several lines',
+            ['{', '"a": 1, # x', '"lent_to": Ada,', '"b": 2', '}'],
+            { a: 1, b: 2 }
+        ],
+        ['in the flow form with an escape', ['{"a": 1, "lent\\u005fto": {"b": "Bo"}}'], { a: 1 }],
+        ['in the flow form with no value', ['{a: 1, lent_to}'], { a: 1 }],
+        ['alone in a map', ['a: 1', 'loan:', '  lent_to: Ada'], { a: 1, loan: {} }],
+        ['in a flow map', ['loan: {LENT_TO: Ada, b: [x,y]}'], { loan: { b: ['x', 'y'] } }],
+        [
+            'as the first key and as a later key of an item of a list',
+            ['copies:', '- lent_to: Ada', '  box: old', '- box: new', '  pledged_via:', '  - Bo'],
+            { copies: [{ box: 'old' }, { box: 'new' }] }
+        ],
+        [
+            'at every depth',
+            [
+                'a:',
+                '  b:',
+                '    lent_to: Ada # x',
+                '    d:',
+                '    - pledged_via: Bo',
+                '      e: |',
+                '        text',
+                'f: 1'
+            ],
+            { a: { b: { d: [{ e: 'text\n' }] } }, f: 1 }
+        ],
+        ['in a merge key', ['a: { <<: { lent_to: Ada, c: 1 }, b: 2 }'], { a: { c: 1, b: 2 } }]
+    ])
+})
+
+describe('an anchor that a private property has a part in', () => {
+    test('keeps the value of the other property', () => {
+        const values = (lines: readonly string[]): unknown =>
+            readProperties(publicText(note(lines)))
+        expect(values(['lent_to: &who Cleo', 'by: *who', 'b: 1'])).toEqual({ by: 'Cleo', b: 1 })
+        expect(values(['lent_to: [Ada, &two Cleo]', 'by: *two', 'to: *two'])).toEqual({
+            by: 'Cleo',
+            to: 'Cleo'
+        })
+        expect(values(['lent_to: &base', '  x: 1', '  y: 2', '<<: *base', 'z: 3'])).toEqual({
+            x: 1,
+            y: 2,
+            z: 3
+        })
+        expect(values(['a: &who Cleo', 'lent_to: &who Ada', 'b: *who'])).toEqual({
+            a: 'Cleo',
+            b: 'Ada'
+        })
+        expect(values(['loan:', '  lent_to: &who Cleo', 'to: *who'])).toEqual({
+            loan: {},
+            to: 'Cleo'
+        })
+        expect(values(['name: &key lent_to', '*key : Ada'])).toEqual({ name: 'lent_to' })
+    })
+
+    test('brings no private key in through an alias or a merge key', () => {
+        const lines = ['base: &base { lent_to: Ada, x: 1 }', '<<: *base', 'copy: *base']
+        const open = publicText(note(lines))
+        expect(readProperties(open)).toEqual({ base: { x: 1 }, x: 1, copy: { x: 1 } })
+        expect(open).not.toMatch(/Ada/u)
+    })
+
+    test('leaves the other lines as they are when no other property uses it', () => {
+        check(note(['lent_to: &who Ada', 'a: &x [1,2]', 'b: *x']), note(['a: &x [1,2]', 'b: *x']))
+    })
+})
+
+// Almost every private property is one plain line, which leaves with no
+// parser. An escape in another property sends a note to the parser: both ways
+// give the same text, and each condition of the plain way has its case here.
+describe('a private property on one plain line', () => {
+    const ESCAPE = 'z: "\\\\"'
+
+    cases([
+        ['no value', ['a: 1', 'lent_to:', 'b: 2'], ['a: 1', 'b: 2']],
+        ['no value but spaces', ['lent_to:  ', 'Pledged_Via: \t', 'b: 2'], ['b: 2']],
+        ['a wikilink', ['a: 1', 'lent_to: "[[Ada Quill|A]]"  ', 'b: 2'], ['a: 1', 'b: 2']],
+        [
+            'single quotes',
+            ['a: |', '  text', '', "lent_to: 'Ada: # \"'", 'b: 2'],
+            ['a: |', '  text', '', 'b: 2']
+        ],
+        [
+            'a plain text',
+            ['lent_to: Élodie Quill, 2 weeks', 'b_c-d: 2', '# x'],
+            ['b_c-d: 2', '# x']
+        ],
+        [
+            'both, and an empty property above',
+            ['a:', 'lent_to: Ada', 'pledged_via: Bo', 'b:'],
+            ['a:', 'b:']
+        ]
+    ])
+
+    for (const [name, lines] of [
+        ['plain lines', ['a: [x,y]', 'lent_to: "[[Ada]]"', 'b:', '- 1', 'pledged_via:', 'c: 1']],
+        [
+            'the first and the last line',
+            ['lent_to: Ada', 'a: 1 # x', '', '# y', 'b: 2', 'pledged_via: Bo']
+        ],
+        ['every line', ['lent_to: Ada', 'pledged_via: "Bo"']]
+    ] as const) {
+        test(`gives the same text as the parser: ${name}`, () => {
+            const parsed = publicText(note([ESCAPE, ...lines])).replace(`${ESCAPE}\n`, '')
+            const plain = publicText(note(lines))
+            expect(plain).not.toMatch(/Ada|Bo|pledged/u)
+            expect(plain === [...BODY, ''].join('\n') ? note([]) : plain).toBe(parsed)
+        })
+    }
+
+    cases([
+        ['an escape elsewhere', [ESCAPE, 'lent_to: Ada', '"pledged\\x5fvia": Bo'], [ESCAPE]],
+        [
+            'a line that starts a flow map',
+            ['!!map', 'a: 1', 'lent_to: Ada', 'b: 1'],
+            ['!!map', 'a: 1', 'b: 1']
+        ],
+        ['a name in another line', ['a: lent_to', 'lent_to: Ada', 'b: 1'], ['a: lent_to', 'b: 1']],
+        [
+            'a name that is indented',
+            ['a: |', '  lent_to: x', 'lent_to: Ada', 'b: 1'],
+            ['a: |', '  lent_to: x', 'b: 1']
+        ],
+        ['a quote inside double quotes', ['lent_to: "Ada\\""', 'b: 1'], ['b: 1']],
+        ['a quote inside single quotes', ["lent_to: 'Ada''s'", 'b: 1'], ['b: 1']],
+        ['quotes that close on a later line', ['lent_to: "Ada', '  Bo"', 'b: 1'], ['b: 1']],
+        ['a plain text with a comment', ['lent_to: Ada # x', 'b: 1'], ['b: 1']],
+        [
+            'a value of an alias',
+            ['a: &who Cleo', 'lent_to: *who', 'b: 1'],
+            ['a: &who Cleo', 'b: 1']
+        ],
+        ['a value of an anchor', ['lent_to: &who Ada', 'b: 1'], ['b: 1']],
+        ['a value of a list', ['lent_to: [Ada]', 'b: 1'], ['b: 1']],
+        ['a list below it', ['lent_to:', '- Ada', 'b: 1'], ['b: 1']],
+        ['an indented line below it', ['lent_to: Ada', '  Bo', 'b: 1'], ['b: 1']],
+        ['a comment below it', ['lent_to: Ada', '# of b', 'b: 1'], ['# of b', 'b: 1']],
+        ['a blank line below it', ['lent_to: Ada', '', '  # x', 'b: 1'], ['b: 1']],
+        ['a key in quotes below it', ['lent_to: Ada', '"b": 1'], ['"b": 1']]
+    ])
+
+    test('leaves also when another line cannot be read: the reader of the properties then refuses the note', () => {
+        const open = publicText(note(['lent_to: Ada', 'a: 1', 'a: 2', 'lent_to: Bo']))
+        expect(open).toBe(note(['a: 1', 'a: 2']))
+        expect(() => readProperties(open)).toThrow('unique')
+    })
+})
+
+describe('a note that names a private property and that cannot be read', () => {
+    test('is refused, with a message that quotes nothing of the note', () => {
+        for (const [name, text] of Object.entries({
+            'broken YAML': note(['a: [one', 'lent_to: [Ada Quill]']),
+            'a key two times': note(['lent_to: Ada Quill', 'lent_to: Bo # x']),
+            'another key two times': note(['a: 1', 'lent_to: # Ada Quill', 'a: 2']),
+            'an alias with no anchor': note(['lent_to: [Ada Quill]', 'a: *none']),
+            'a set': note(['a: !!set { lent_to, Ada Quill }']),
+            'a map inside itself': note(['lent_to: [Ada Quill]', 'a: &a [*a]']),
+            'a line that is no property': note(['a: 1', 'lent_to', 'Ada Quill']),
+            'properties that are a list': note(['- lent_to: Ada Quill']),
+            'properties that are a text': note(['lent_to = Ada Quill']),
+            'a private key inside a key': note(['? { lent_to: Ada Quill }', ': 1']),
+            'a line `---` with more text': note(['a: 1', '---b: 2', 'lent_to: Ada Quill']),
+            'a value that starts with `---`': note(['lent_to: |', '  x', '--- Ada Quill', 'b: 1']),
+            'an opening line with more text': '--- lent_to: Ada Quill\n---\nText\n',
+            'an opening line of four hyphens': '----\nlent_to: Ada Quill\n---\nText\n',
+            'properties that a line `+++` closes': '---\nlent_to: Ada Quill\n+++\nText\n',
+            'properties that are never closed': '---\na: 1\nlent_to: Ada Quill\n\nText\n',
+            'properties after two byte order marks': `\uFEFF\uFEFF${note(['lent_to: Ada Quill'])}`,
+            'a block between `+++` lines': '+++\nlent_to = "Ada Quill"\n+++\n\nText\n'
+        })) {
+            const message = refusalOf(text)
+            expect(message, name).not.toMatch(/Ada|Quill|lent/iu)
+        }
+    })
+
+    test('a block between `+++` lines that names no private key stays, also when the text names one', () => {
+        const text = '+++\nrating = 8\n+++\n\nlent_to: a line of the text\n'
+        check(text, text)
+    })
+})
+
+describe('the public text of a note', () => {
+    test('has the properties of the note without the private ones, and is its own public text', () => {
+        const text = note([
+            'a: 0x10',
+            'lent_to: &w [Ada]',
+            'when: 2031-03-09',
+            'b: *w',
+            'c: { d: { Lent_To: x } }'
+        ])
+        const open = publicText(text)
+        expect(readProperties(open)).toEqual({
+            a: 16,
+            when: '2031-03-09',
+            b: ['Ada'],
+            c: { d: {} }
+        })
+        expect(publicText(open)).toBe(open)
+    })
+
+    test('takes any list of keys, and none leaves every note as it is', () => {
+        const text = note(['a: 1', 'Storage.Place: shed', 'lent_to: Ada'])
+        expect(publicTextOf(text, ['storage.place'])).toBe(note(['a: 1', 'lent_to: Ada']))
+        expect(publicTextOf(text, ['storage_place'])).toBe(text)
+        expect(publicTextOf(text, [])).toBe(text)
+    })
+})
+
+describe('the attachments of a note with a private property', () => {
+    const published = {
+        vaultPath: 'Games/Beehive.md',
+        attachments: ['both.png', 'hidden.png', 'Media/written.png'].map((link) => ({
+            link,
+            url: `/-/attachments/${link}`
+        }))
+    }
+
+    test('are the ones that its public text still links to', () => {
+        const text = publicText(
+            note(
+                ['lent_to: ["[[hidden.png]]", "[[both.png]]"]', 'cover: "[[both.png]]"'],
+                ['![A photo](Media/written.png)']
+            )
+        )
+        const shown = withLinkedAttachments(published, new Set(linkPathsOf(text)))
+        expect(shown.vaultPath).toBe(published.vaultPath)
+        expect(shown.attachments.map((file) => file.link)).toEqual([
+            'both.png',
+            'Media/written.png'
+        ])
+    })
+
+    test('are the ones of the manifest for a note that had no private property', () => {
+        expect(withLinkedAttachments(published, undefined)).toBe(published)
+    })
+})

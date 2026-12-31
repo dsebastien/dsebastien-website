@@ -9,6 +9,7 @@ import { backlinkList, BACKLINKS_ON_PAGE, type ShownBacklink } from './backlink-
 import {
     readClassLists,
     readCleanedNote,
+    readPublicNote,
     readHomeTopics,
     readStartHere,
     readNoindexFolders,
@@ -65,7 +66,9 @@ import { listedDescriptionOf, partOfFrom } from './note-lead.ts'
 import { brokenNoteLines, NoteProperties } from './note-properties.ts'
 import type { BrokenNote } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
+import { withLinkedAttachments } from './private-properties.ts'
 import { propertyLinksOf } from './properties.ts'
+import { linkPathsOf } from '../../plugin/src/publishing/links.ts'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import {
     isInNoindexFolder,
@@ -313,23 +316,30 @@ async function read(): Promise<PublishedSite> {
     // as the text of the vault (`note-properties.ts`), not from the collection.
     // A note keeps its properties while its digest does not change (issue 93).
     // Each read of a cleaned note also keeps what its post on the main site
-    // reads of its properties (issue 55).
+    // reads of its properties (issue 55), and the link paths of a note that had
+    // private properties (issue 6).
     const properties = await keptProperties.read(
         published.map((note) => {
             const digest = entries.get(note.vaultPath)?.digest
             return { vaultPath: note.vaultPath, ...(digest === undefined ? {} : { digest }) }
         }),
         async (vaultPath) => {
-            const source = await readCleanedNote(vaultPath)
-            keptPosts.set(vaultPath, postPropertiesOf(source))
-            return source
+            const { text, hadPrivate } = await readPublicNote(vaultPath)
+            keptPosts.set(vaultPath, postPropertiesOf(text))
+            if (hadPrivate) keptLinkPaths.set(vaultPath, new Set(linkPathsOf(text)))
+            else keptLinkPaths.delete(vaultPath)
+            return text
         }
     )
     // A note whose properties cannot be read is left out: its page goes
     // offline until it is fixed, and the rest of the site is built (issue 224).
     const broken = new Set(keptProperties.broken.map((one) => one.vaultPath))
     await reportBrokenNotes(keptProperties.broken)
-    const notes = published.filter((note) => !broken.has(note.vaultPath))
+    // The manifest lists the attachments of every property: one that only a
+    // private property links is no attachment of the note on the site (issue 6).
+    const notes = published
+        .filter((note) => !broken.has(note.vaultPath))
+        .map((note) => withLinkedAttachments(note, keptLinkPaths.get(note.vaultPath)))
     const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
     // The notes that also exist on the main site, by the rule of the tool (issue 55).
     const onMainSite = new Set(
@@ -1030,6 +1040,8 @@ let site: Promise<PublishedSite> | undefined
 const keptProperties = new NoteProperties()
 /** What the post on the main site of each note read of its properties, kept with them (issue 55). */
 const keptPosts = new Map<string, PostProperties>()
+/** The link paths of the public text of each note that had private properties, kept with them (issue 6). */
+const keptLinkPaths = new Map<string, ReadonlySet<string>>()
 /** The noindex folders that the build already warned about: the dev server reads the site at each question. */
 const warnedFolders = new Set<string>()
 /** The notes whose properties cannot be read that the build already named: the dev server reads the site at each question. */

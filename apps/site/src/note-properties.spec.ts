@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
+import { rejectionOf } from '@dsebastien-website/testing'
 import { noteHeader } from './note-header.ts'
-import { brokenNoteLines, NoteProperties, readProperties } from './note-properties.ts'
+import {
+    brokenNoteLines,
+    NoteProperties,
+    PrivatePropertiesError,
+    readProperties
+} from './note-properties.ts'
 import { propertiesOf } from './properties.ts'
 
 // The properties of a cleaned note, as the build reads them (issue 48, first
@@ -245,6 +251,34 @@ describe('properties of the notes of a site, kept between two reads', () => {
         const third = source(texts)
         await notes.read([{ vaultPath: 'B.md', digest: 'b1' }], third.read)
         expect(third.reads).toEqual(['B.md'])
+    })
+
+    // A private property that cannot be taken out (issue 6): the page is left
+    // out, never shown with it. A file that cannot be read stops the build.
+    test('leaves out a note whose reader refuses its private properties, and stops on any other error of the reader', async () => {
+        const notes = new NoteProperties()
+        const reader = (vaultPath: string): Promise<string> =>
+            vaultPath === 'Private.md'
+                ? Promise.reject(new PrivatePropertiesError())
+                : Promise.resolve(note('status: one'))
+        const read = await notes.read(
+            [{ vaultPath: 'Private.md', digest: 'x' }, { vaultPath: 'Fine.md' }],
+            reader
+        )
+
+        expect([...read.keys()]).toEqual(['Fine.md'])
+        expect(notes.broken).toEqual([
+            {
+                vaultPath: 'Private.md',
+                reason: 'the note names a private property, and its properties cannot be read without it',
+                warning:
+                    'The page of "Private.md" is offline: its properties cannot be read. Fix the note, then publish it again.'
+            }
+        ])
+        const missing = (): Promise<string> => Promise.reject(new Error('no such file'))
+        expect(await rejectionOf(notes.read([{ vaultPath: 'Gone.md' }], missing))).toContain(
+            'no such file'
+        )
     })
 
     test('leaves out a note whose properties cannot be read, and names it with one plain line (issue 224)', async () => {

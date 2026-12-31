@@ -18,6 +18,7 @@ import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
 import { isNoteType, type NoteType } from '../../plugin/src/publishing/note-types.ts'
 import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/originals.ts'
 import type { ClassLists } from './content-class.ts'
+import { PRIVATE_PROPERTIES, publicTextOf } from './private-properties.ts'
 
 // The content store as the build reads it (BUILD-01 of the spec). The build
 // never reads the vault: the content store holds the cleaned notes and the
@@ -604,9 +605,30 @@ export async function readStoredCanvas(vaultPath: string): Promise<string> {
     return await readFile(join(store, 'canvases', vaultPath), 'utf8')
 }
 
-/** The text of the cleaned note of a published note, as the content store holds it. */
+/** The public text of a cleaned note. */
+export interface PublicNote {
+    readonly text: string
+    /** True when private properties left the text: the lists of the manifest can still hold what they link to. */
+    readonly hadPrivate: boolean
+}
+
+/**
+ * The public text of the cleaned note of a published note (issue 6, R217):
+ * without its private properties, which only the content store and the vault
+ * hold. It is the one read of a cleaned note, so no output can get them.
+ *
+ * @throws PrivatePropertiesError when a private property cannot be taken out:
+ * the page of the note is left out (`NoteProperties`)
+ */
+export async function readPublicNote(vaultPath: string): Promise<PublicNote> {
+    const stored = await readFile(join(notesFolder(), vaultPath), 'utf8')
+    const text = publicTextOf(stored, PRIVATE_PROPERTIES)
+    return { text, hadPrivate: text !== stored }
+}
+
+/** The text of the cleaned note of a published note, without its private properties (`readPublicNote()`). */
 export async function readCleanedNote(vaultPath: string): Promise<string> {
-    return await readFile(join(notesFolder(), vaultPath), 'utf8')
+    return (await readPublicNote(vaultPath)).text
 }
 
 /**
