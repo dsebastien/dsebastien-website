@@ -1642,6 +1642,19 @@ describe('the Settings tab and the count line (issue 243)', () => {
             expect(refusal()).toBe('')
         })
 
+        // The text of an error of a run that reads like a command never reaches the author (rule 23).
+        test('a name on the list that reads like a command gets the sentence of the card, and no run starts', async () => {
+            const { center } = await openView({
+                settings: { ...SETTINGS, privateProperties: ['git log', 'exit code'] }
+            })
+            for (const name of ['git log', 'Exit Code']) {
+                write(name)
+                add()
+                expect(refusal()).toBe(`The property "${name}" is hidden already.`)
+            }
+            expect(center.hidden).toEqual([])
+        })
+
         test('the typed name and the refusal stay through a render, and a name that is on the list now is no draft', async () => {
             const { center } = await openView({ settings: SETTINGS })
             write('title')

@@ -579,6 +579,11 @@
     unicode-bidi: isolate;
 }
 
+/* A long name of the author breaks in a dialog: it has no space to break at. */
+.modal-content .vault-publish-name {
+    overflow-wrap: anywhere;
+}
+
 /* The output of the deploy (issue 32): on demand, with its long lines kept. */
 .vault-publish-output {
     max-height: 24em;
