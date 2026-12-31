@@ -295,6 +295,9 @@ function pathTextOf(tool: EditAction): string {
         case 'reserved':
         case 'unreserved':
             return 'the canonical name of the note type'
+        case 'hide':
+        case 'show':
+            return 'the name of the property'
         case 'deny':
         case 'allow':
         case 'noindex':
@@ -319,6 +322,11 @@ export function toolCallOf(name: string, args: unknown): ToolCall {
     if (name === 'reserved' || name === 'unreserved') {
         throw new UnknownTool(
             `Unknown tool: ${name}. The all-rights-reserved note types are set by the author in the publication center of Obsidian, never by an agent`
+        )
+    }
+    if (name === 'hide' || name === 'show') {
+        throw new UnknownTool(
+            `Unknown tool: ${name}. The hidden properties are set by the author in the publication center of Obsidian, never by an agent`
         )
     }
     if (!isToolName(name)) {

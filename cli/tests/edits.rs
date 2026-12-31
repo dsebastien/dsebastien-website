@@ -958,6 +958,44 @@ fn a_number_with_a_fraction_or_an_exponent_in_the_configuration_stops_a_deny() {
     );
 }
 
+/// R218: the program keeps the list of the private properties as the file has
+/// it, an empty one also, and gives a file with no list none. It has no command
+/// for the two edits of the list: only the author makes them.
+#[test]
+fn an_edit_keeps_the_private_properties_and_no_command_changes_them() {
+    let setup = set_up();
+    for list in [
+        "",
+        ", \"privateProperties\": []",
+        ", \"privateProperties\": [\"Shelf mark\", \"lent_to\"]",
+    ] {
+        setup.commit_file(
+            "configuration.json",
+            &format!("{{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"]{list}}}\n"),
+        );
+        let written: Value = serde_json::from_str(&read(&setup.copy.join("configuration.json")))
+            .expect("the configuration is JSON");
+
+        let output = setup.edit("noindex", FOLDER);
+
+        assert!(output.status.success(), "{}", errors_of(&output));
+        let after: Value = serde_json::from_str(&read(&setup.copy.join("configuration.json")))
+            .expect("the configuration is JSON");
+        assert_eq!(after["noindexFolders"], json!([FOLDER]));
+        assert_eq!(
+            after.get("privateProperties"),
+            written.get("privateProperties")
+        );
+    }
+    for action in ["hide", "show"] {
+        let before = setup.state();
+        let output = setup.edit(action, "lent_to");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(errors_of(&output).contains("unrecognized subcommand"));
+        assert_eq!(setup.state(), before);
+    }
+}
+
 /// R114: the command line program applies a noindex and an index at once,
 /// keeps the other keys of the configuration, and refuses a key that the tool
 /// does not know before any write (issue 162).

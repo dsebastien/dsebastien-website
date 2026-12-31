@@ -201,7 +201,9 @@ function differenceCounts(difference: StoreDifference): string {
         difference.excludedNoteTypesAdded,
         difference.excludedNoteTypesRemoved,
         difference.noindexAdded,
-        difference.noindexRemoved
+        difference.noindexRemoved,
+        difference.privatePropertiesAdded,
+        difference.privatePropertiesRemoved
     ].reduce((count, list) => count + list.length, 0)
     const from =
         difference.base === 'none'

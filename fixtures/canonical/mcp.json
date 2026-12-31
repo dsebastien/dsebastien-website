@@ -525,6 +525,42 @@
             }
         },
         {
+            "name": "an agent cannot hide a property",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 9005,
+                "method": "tools/call",
+                "params": { "name": "hide", "arguments": { "path": "rating" } }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 9005,
+                "error": {
+                    "code": -32602,
+                    "message": "Unknown tool: hide. The hidden properties are set by the author in the publication center of Obsidian, never by an agent"
+                }
+            }
+        },
+        {
+            "name": "an agent cannot show a property",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 9006,
+                "method": "tools/call",
+                "params": { "name": "show", "arguments": { "path": "lent_to" } }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 9006,
+                "error": {
+                    "code": -32602,
+                    "message": "Unknown tool: show. The hidden properties are set by the author in the publication center of Obsidian, never by an agent"
+                }
+            }
+        },
+        {
             "name": "status with no arguments",
             "request": {
                 "jsonrpc": "2.0",

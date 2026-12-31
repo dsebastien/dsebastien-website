@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::canonical::to_canonical_json;
-use crate::configuration::{is_topic_tag, is_vault_path};
+use crate::configuration::{is_property_name, is_topic_tag, is_vault_path};
 use crate::glob::is_name_pattern;
 use crate::hash::sha256_hex;
 use crate::json::parse_json;
@@ -30,10 +30,12 @@ pub const EDITS_FILE: &str = "edits.json";
 /// excluded note types (R176): guards too. `thirdparty` and `unthirdparty`
 /// edit the third-party note types (R179): they change the content class of
 /// the pages of the next deploy only, and so do `reserved` and `unreserved`,
-/// the edits of the all-rights-reserved note types (R182). The command line
-/// program has no command for these four: the cards of the publication center
-/// write them, and the program reads and checks them in the log.
-pub const ACTIONS: [&str; 17] = [
+/// the edits of the all-rights-reserved note types (R182). `hide` and `show`
+/// edit the private properties (R218): they change what the pages of the next
+/// deploy show. The command line program has no command for these six: the
+/// cards of the publication center write them, and the program reads and
+/// checks them in the log.
+pub const ACTIONS: [&str; 19] = [
     "deny",
     "allow",
     "ignore",
@@ -51,6 +53,8 @@ pub const ACTIONS: [&str; 17] = [
     "unthirdparty",
     "reserved",
     "unreserved",
+    "hide",
+    "show",
 ];
 
 /// The actions as a text for a message: `deny, allow and ignore`, or `deny,
@@ -117,6 +121,13 @@ pub fn is_third_party_edit(action: &str) -> bool {
 /// removes it.
 pub fn is_reserved_edit(action: &str) -> bool {
     action == "reserved" || action == "unreserved"
+}
+
+/// True when the action edits the list `privateProperties` of the
+/// configuration (R218): `hide` adds the name of a property at its end, `show`
+/// removes it.
+pub fn is_property_edit(action: &str) -> bool {
+    action == "hide" || action == "show"
 }
 
 /// True when the action names a note, not a folder.
@@ -385,6 +396,12 @@ fn removes_of(value: Option<&Value>, action: &str, state: &str) -> Result<Vec<St
                 .to_owned(),
         );
     }
+    // Nor does a change of the private properties (R218).
+    if is_property_edit(action) {
+        return Err(
+            "has a list \"removes\", which an edit of the private properties never has".to_owned(),
+        );
+    }
     if state != "proposed" && state != "confirmed" {
         return Err(
             "has a list \"removes\", which only a proposal and a confirmation have".to_owned(),
@@ -456,6 +473,9 @@ fn path_refusal(action: &str, path: &str) -> Option<&'static str> {
         // An edit of the excluded note types or of a list of a content class
         // names a note type (R176, R179, R182).
         (!is_canonical_name(path)).then_some("has a path that is not the name of a note type")
+    } else if is_property_edit(action) {
+        // An edit of the private properties names a property (R218).
+        (!is_property_name(path)).then_some("has a path that is not the name of a property")
     } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
         // An ignore and an unignore guard a note, or a canvas by the list of
         // ignored paths (R129).
@@ -1169,5 +1189,44 @@ mod tests {
         }
         assert!(is_reserved_edit("reserved") && is_reserved_edit("unreserved"));
         assert!(!is_reserved_edit("thirdparty") && !is_third_party_edit("reserved"));
+    }
+
+    #[test]
+    fn the_edits_of_the_private_properties_are_read_as_decision_r218_says() {
+        let at = |action, path, removes| {
+            Event::new(EventFacts {
+                face: "plugin",
+                removes,
+                ..facts(action, path, "applied", "2031-06-01T12:00:00Z")
+            })
+            .expect("the event has an id")
+        };
+        let log = log_of(
+            vec![
+                at("hide", "Lent to: \"x\"", Vec::new()),
+                at("show", "tags", Vec::new()),
+                at("hide", "a/b", Vec::new()),
+            ],
+            0,
+        );
+        let text = log.text().expect("the log has a canonical form");
+        assert_eq!(parse_edits(Some(&text)), Ok(log));
+        let value = |event: &Event| event_value(event).expect("data");
+        assert!(
+            refusal(&text_with(&[value(&at("hide", "lent_to:", Vec::new()))], 0))
+                .contains("has a path that is not the name of a property")
+        );
+        let with_removes = at("show", "lent_to", vec!["Notes/One.md".to_owned()]);
+        assert!(
+            refusal(&text_with(&[value(&with_removes)], 0)).contains(
+                "has a list \"removes\", which an edit of the private properties never has"
+            )
+        );
+        for face in ["mcp-server", "command-line", "plugin"] {
+            assert!(!is_always_proposed("hide", face));
+            assert!(!is_always_proposed("show", face));
+        }
+        assert!(is_property_edit("hide") && is_property_edit("show"));
+        assert!(!is_property_edit("ignore") && !is_reserved_edit("hide"));
     }
 }

@@ -27,7 +27,8 @@ use crate::device::{
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, actions_text, edit_output, event_value,
-    is_always_proposed, is_noindex_edit, is_pattern_edit, is_topic_edit, is_type_edit, parse_edits,
+    is_always_proposed, is_noindex_edit, is_pattern_edit, is_property_edit, is_topic_edit,
+    is_type_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
@@ -4123,6 +4124,11 @@ pub fn guards(device: &Device) -> Result<String, String> {
     canonical(&report)
 }
 
+/// Why an agent and the command line program cannot change the private
+/// properties (R218): a `show` puts the values of a property on every page that
+/// has it, so only the card of the publication center writes the two edits.
+const PROPERTIES_BY_THE_AUTHOR: &str = "the hidden properties are set by the author in the publication center of Obsidian, never by an agent or the command line program";
+
 /// True when a part of the path is a name that is not part of the vault:
 /// hidden, or not valid Unicode.
 fn is_outside_vault(path: &str) -> bool {
@@ -4152,6 +4158,9 @@ pub fn edit(device: &Device, action: &str, path: &str, run: &Run) -> Result<Stri
             "\"{action}\" is not an edit of the guards: the edits are {}",
             actions_text("and")
         ));
+    }
+    if is_property_edit(action) {
+        return Err(PROPERTIES_BY_THE_AUTHOR.to_owned());
     }
     let holder = json!({
         "command": "edit",

@@ -3,6 +3,7 @@ import { CONFIGURATION_FILE, parseConfiguration } from './configuration.ts'
 import { sha256Hex } from './hash.ts'
 import { parseJson } from './json.ts'
 import { MANIFEST_FOLDER, NOTES_FOLDER } from './manifest.ts'
+import { foldedForm } from './names.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 
 // The seal of the content store (decision R104, `documentation/Canonical
@@ -255,6 +256,9 @@ export type StoreDifference = {
     /** The note types that left the list `excludedNoteTypes` (the guards are looser) and the ones that came in (R176). */
     readonly excludedNoteTypesRemoved: readonly string[]
     readonly excludedNoteTypesAdded: readonly string[]
+    /** The private properties that left the list (the site shows them) and the ones that came in (R218), each one time in any letter case and Unicode form. */
+    readonly privatePropertiesRemoved: readonly string[]
+    readonly privatePropertiesAdded: readonly string[]
     /** The other files that differ (`configuration.json`, the logs, the cleaned notes), with their change. */
     readonly files: readonly { readonly path: string; readonly change: string }[]
 }
@@ -390,7 +394,7 @@ interface EntryFacts {
     readonly path: string
 }
 
-/** The two lists of a configuration, or `undefined` when it cannot be read. */
+/** The lists of a configuration that a difference names, or `undefined` when it cannot be read. */
 function configurationOf(
     file: TreeFile | undefined,
     text: string | undefined
@@ -400,15 +404,14 @@ function configurationOf(
           noindexFolders: readonly string[]
           namePatterns: readonly string[]
           excludedNoteTypes: readonly string[]
+          privateProperties: readonly string[]
       }
     | undefined {
-    if (file === undefined) {
-        return { denyList: [], noindexFolders: [], namePatterns: [], excludedNoteTypes: [] }
-    }
-    if (text === undefined) {
+    if (file !== undefined && text === undefined) {
         return undefined
     }
     try {
+        // No file: empty lists, and the private properties of the start (R218).
         return parseConfiguration(text)
     } catch {
         return undefined
@@ -423,6 +426,12 @@ function isManifestFile(path: string): boolean {
 /** The folders of `one` that `two` does not have, sorted. */
 function missingFrom(one: readonly string[], two: readonly string[]): string[] {
     return sortByCodePoint(one.filter((folder) => !two.includes(folder)))
+}
+
+/** The properties of `one` that `two` does not have in any letter case and Unicode form, sorted. */
+function propertiesMissingFrom(one: readonly string[], two: readonly string[]): string[] {
+    const known = two.map(foldedForm)
+    return sortByCodePoint(one.filter((name) => !known.includes(foldedForm(name))))
 }
 
 /**
@@ -480,6 +489,8 @@ export async function differenceOf(
     let namePatternsAdded: readonly string[] = []
     let excludedNoteTypesRemoved: readonly string[] = []
     let excludedNoteTypesAdded: readonly string[] = []
+    let privatePropertiesRemoved: readonly string[] = []
+    let privatePropertiesAdded: readonly string[] = []
     for (const { path, change, one, two } of changes) {
         if (isManifestFile(path)) {
             const old = entryFacts(one, textOf(one))
@@ -508,6 +519,14 @@ export async function differenceOf(
             namePatternsAdded = missingFrom(now.namePatterns, old.namePatterns)
             excludedNoteTypesRemoved = missingFrom(old.excludedNoteTypes, now.excludedNoteTypes)
             excludedNoteTypesAdded = missingFrom(now.excludedNoteTypes, old.excludedNoteTypes)
+            privatePropertiesRemoved = propertiesMissingFrom(
+                old.privateProperties,
+                now.privateProperties
+            )
+            privatePropertiesAdded = propertiesMissingFrom(
+                now.privateProperties,
+                old.privateProperties
+            )
         }
         files.push({ path, change })
     }
@@ -524,6 +543,8 @@ export async function differenceOf(
         namePatternsAdded,
         excludedNoteTypesRemoved,
         excludedNoteTypesAdded,
+        privatePropertiesRemoved,
+        privatePropertiesAdded,
         files
     }
 }
@@ -607,6 +628,16 @@ export function differenceText(difference: StoreDifference): string {
     }
     if (difference.noindexAdded.length > 0) {
         parts.push(`folders added to the noindex folders: ${foldersText(difference.noindexAdded)}`)
+    }
+    if (difference.privatePropertiesRemoved.length > 0) {
+        parts.push(
+            `properties that left the private properties, so the site shows them: ${foldersText(difference.privatePropertiesRemoved)}`
+        )
+    }
+    if (difference.privatePropertiesAdded.length > 0) {
+        parts.push(
+            `properties added to the private properties: ${foldersText(difference.privatePropertiesAdded)}`
+        )
     }
     const notes = difference.files.filter((file) => file.path.startsWith(`${NOTES_FOLDER}/`))
     const others = difference.files.filter((file) => !file.path.startsWith(`${NOTES_FOLDER}/`))

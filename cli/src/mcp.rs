@@ -285,9 +285,9 @@ fn paths_of(tool: &str, arguments: &Map<String, Value>) -> Result<Vec<String>, R
 }
 
 /// The refusal of a name that is no tool. The two edits of the third-party
-/// note types (R179) and the two of the all-rights-reserved note types (R182)
-/// are no tool: only the author ticks them, in the cards of the publication
-/// center, and the answer says so.
+/// note types (R179), the two of the all-rights-reserved note types (R182) and
+/// the two of the private properties (R218) are no tool: only the author makes
+/// them, in the cards of the publication center, and the answer says so.
 fn unknown_tool(name: &str) -> Refusal {
     if name == "thirdparty" || name == "unthirdparty" {
         Refusal::UnknownTool(format!(
@@ -296,6 +296,10 @@ fn unknown_tool(name: &str) -> Refusal {
     } else if name == "reserved" || name == "unreserved" {
         Refusal::UnknownTool(format!(
             "Unknown tool: {name}. The all-rights-reserved note types are set by the author in the publication center of Obsidian, never by an agent"
+        ))
+    } else if name == "hide" || name == "show" {
+        Refusal::UnknownTool(format!(
+            "Unknown tool: {name}. The hidden properties are set by the author in the publication center of Obsidian, never by an agent"
         ))
     } else {
         Refusal::UnknownTool(format!("Unknown tool: {name}"))

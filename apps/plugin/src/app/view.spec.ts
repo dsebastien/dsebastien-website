@@ -1310,7 +1310,8 @@ const SETTINGS = {
     namePatterns: [],
     excludedNoteTypes: [],
     thirdPartyNoteTypes: [],
-    allRightsReservedNoteTypes: []
+    allRightsReservedNoteTypes: [],
+    privateProperties: ['lent_to', 'pledged_via']
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -1363,7 +1364,8 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 namePatterns: [],
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
-                allRightsReservedNoteTypes: []
+                allRightsReservedNoteTypes: [],
+                privateProperties: ['lent_to', 'pledged_via']
             }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
@@ -2862,7 +2864,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 namePatterns: [],
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
-                allRightsReservedNoteTypes: []
+                allRightsReservedNoteTypes: [],
+                privateProperties: ['lent_to', 'pledged_via']
             }
         })
 
@@ -2912,7 +2915,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 namePatterns: [],
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
-                allRightsReservedNoteTypes: []
+                allRightsReservedNoteTypes: [],
+                privateProperties: ['lent_to', 'pledged_via']
             }
         })
 

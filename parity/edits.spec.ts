@@ -817,12 +817,13 @@ describe.concurrent('parity of the edits of the excluded note types (R176)', () 
     }, 300_000)
 })
 
-// R179, R182: the third-party and the all-rights-reserved note types. Only the
+// R179, R182: the third-party and the all-rights-reserved note types, and
+// R218: the private properties. Only the
 // card of the publication center writes their edits (face `plugin`); the Rust
 // program has no command for them, but it must read the log that holds them
 // and the keys of the configuration, and say the same as the TypeScript side.
-describe('parity of a content store with the lists of the content classes (R179, R182)', () => {
-    test('both read the same edits.json with the four actions and the same configuration', async () => {
+describe('parity of a content store with the lists that only the author sets (R179, R182, R218)', () => {
+    test('both read the same edits.json with the six actions and the same configuration', async () => {
         await using stores = await makeTestStores()
         const vault = await copyFixtureVault(stores)
         const copy = await makeContentStoreCopy(stores)
@@ -841,7 +842,9 @@ describe('parity of a content store with the lists of the content classes (R179,
             ['unthirdparty', 'verses', '2031-04-02T08:02:00Z'],
             ['reserved', 'manuals', '2031-04-02T08:03:00Z'],
             ['reserved', 'quotes', '2031-04-02T08:04:00Z'],
-            ['unreserved', 'manuals', '2031-04-02T08:05:00Z']
+            ['unreserved', 'manuals', '2031-04-02T08:05:00Z'],
+            ['hide', 'Shelf mark', '2031-04-02T08:06:00Z'],
+            ['show', 'lent_to', '2031-04-02T08:07:00Z']
         ] as const
         for (const [action, path, time] of steps) {
             const review = await reviewStoreSetting(device, { action, path })
@@ -850,7 +853,8 @@ describe('parity of a content store with the lists of the content classes (R179,
         const configuration = await readFile(join(copy, 'configuration.json'), 'utf8')
         expect(JSON.parse(configuration)).toMatchObject({
             thirdPartyNoteTypes: ['quotes'],
-            allRightsReservedNoteTypes: ['quotes']
+            allRightsReservedNoteTypes: ['quotes'],
+            privateProperties: ['pledged_via', 'Shelf mark']
         })
         const log = JSON.parse(await readFile(join(copy, 'edits.json'), 'utf8')) as {
             edits: { action: string; state: string }[]
@@ -861,7 +865,9 @@ describe('parity of a content store with the lists of the content classes (R179,
             'unthirdparty applied',
             'reserved applied',
             'reserved applied',
-            'unreserved applied'
+            'unreserved applied',
+            'hide applied',
+            'show applied'
         ])
         // Each side reads the same files: the guards list the events, and the
         // list is no guard, so it is no part of the report.
@@ -883,8 +889,19 @@ describe('parity of a content store with the lists of the content classes (R179,
             'unthirdparty',
             'reserved',
             'reserved',
-            'unreserved'
+            'unreserved',
+            'hide',
+            'show'
         ])
+        expect(JSON.parse(fromRust.guards)).not.toHaveProperty('privateProperties')
+        // An edit of another list keeps the list, in the same bytes on both sides.
+        await rust.edit('topic', 'garden', '2031-04-02T08:08:00Z')
+        const kept = JSON.parse(await readFile(join(copy, 'configuration.json'), 'utf8')) as object
+        expect(kept).toEqual({
+            ...(JSON.parse(configuration) as object),
+            homeTopics: ['garden']
+        })
+        expect(await typescript.guards()).toBe(await rust.guards())
     }, 300_000)
 })
 

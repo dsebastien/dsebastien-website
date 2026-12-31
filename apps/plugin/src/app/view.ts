@@ -228,7 +228,9 @@ const ACTION_TEXT: Record<EditAction, string> = {
     thirdparty: 'Mark the notes of the note type as the content of other people',
     unthirdparty: 'Mark the notes of the note type as my own text',
     reserved: 'Mark the notes of the note type as all rights reserved',
-    unreserved: 'Put the notes of the note type under my license again'
+    unreserved: 'Put the notes of the note type under my license again',
+    hide: 'Hide the property on the site',
+    show: 'Show the property on the site again'
 }
 
 /** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */

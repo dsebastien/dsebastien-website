@@ -20,6 +20,7 @@ use crate::configuration::{CONFIGURATION_FILE, Configuration, parse_configuratio
 use crate::hash::{content_hash, sha256_hex};
 use crate::json::parse_json;
 use crate::manifest::{MANIFEST_FOLDER, NOTES_FOLDER};
+use crate::names::folded_form;
 use crate::order::sort_by_code_point;
 
 /// The name of the seal key, in the environment or in the `.env` file at the
@@ -399,6 +400,11 @@ pub struct StoreDifference {
     /// looser) and the ones that came in (R176).
     pub excluded_note_types_removed: Vec<String>,
     pub excluded_note_types_added: Vec<String>,
+    /// The private properties that left the list (the site shows them) and the
+    /// ones that came in (R218), each one time in any letter case and Unicode
+    /// form.
+    pub private_properties_removed: Vec<String>,
+    pub private_properties_added: Vec<String>,
     pub files: Vec<FileChange>,
 }
 
@@ -588,6 +594,19 @@ fn missing_from(one: &[String], two: &[String]) -> Vec<String> {
     missing
 }
 
+/// The properties of `one` that `two` does not have in any letter case and
+/// Unicode form, sorted.
+fn properties_missing_from(one: &[String], two: &[String]) -> Vec<String> {
+    let known: BTreeSet<String> = two.iter().map(|name| folded_form(name)).collect();
+    let mut missing: Vec<String> = one
+        .iter()
+        .filter(|name| !known.contains(&folded_form(name)))
+        .cloned()
+        .collect();
+    sort_by_code_point(&mut missing);
+    missing
+}
+
 /// A function that gives the texts of objects of git, by object id.
 pub type Reader<'a> = &'a dyn Fn(&[String]) -> Result<BTreeMap<String, String>, String>;
 
@@ -677,6 +696,8 @@ pub fn difference_of(
         name_patterns_added: Vec::new(),
         excluded_note_types_removed: Vec::new(),
         excluded_note_types_added: Vec::new(),
+        private_properties_removed: Vec::new(),
+        private_properties_added: Vec::new(),
         files: Vec::new(),
     };
     for Change {
@@ -716,6 +737,10 @@ pub fn difference_of(
                     missing_from(&old.excluded_note_types, &now.excluded_note_types);
                 difference.excluded_note_types_added =
                     missing_from(&now.excluded_note_types, &old.excluded_note_types);
+                difference.private_properties_removed =
+                    properties_missing_from(&old.private_properties, &now.private_properties);
+                difference.private_properties_added =
+                    properties_missing_from(&now.private_properties, &old.private_properties);
             } else {
                 change = format!("{change}, cannot be read");
             }
@@ -767,9 +792,9 @@ fn with_more(shown: &[String], more: usize) -> String {
     }
 }
 
-/// The parts of the text of a difference for the lists that left or joined a
-/// list of the guards: folders, name patterns, excluded note types and noindex
-/// folders.
+/// The parts of the text of a difference for the entries that left or joined a
+/// list of the configuration: folders, name patterns, excluded note types,
+/// noindex folders and private properties.
 fn list_changes(difference: &StoreDifference) -> Vec<String> {
     let mut parts = Vec::new();
     for (list, what) in [
@@ -804,6 +829,14 @@ fn list_changes(difference: &StoreDifference) -> Vec<String> {
         (
             &difference.noindex_added,
             "folders added to the noindex folders",
+        ),
+        (
+            &difference.private_properties_removed,
+            "properties that left the private properties, so the site shows them",
+        ),
+        (
+            &difference.private_properties_added,
+            "properties added to the private properties",
         ),
     ] {
         if !list.is_empty() {

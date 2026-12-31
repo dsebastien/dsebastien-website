@@ -256,7 +256,8 @@ describe('the settings of the content store in the publication center (R114)', (
             namePatterns: [],
             excludedNoteTypes: [],
             thirdPartyNoteTypes: [],
-            allRightsReservedNoteTypes: []
+            allRightsReservedNoteTypes: [],
+            privateProperties: ['lent_to', 'pledged_via']
         })
     }, 120_000)
 
@@ -416,7 +417,8 @@ describe('the settings of the content store in the publication center (R114)', (
             namePatterns: [],
             excludedNoteTypes: [],
             thirdPartyNoteTypes: [],
-            allRightsReservedNoteTypes: []
+            allRightsReservedNoteTypes: [],
+            privateProperties: ['lent_to', 'pledged_via']
         })
     }, 120_000)
 
