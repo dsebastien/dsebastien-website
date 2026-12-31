@@ -93,6 +93,7 @@ describe('a note that names no private property', () => {
             note(['title: Beehive', 'tags: [a, b]']),
             note(['a: [one']),
             note(['a: 1', 'a: 2']),
+            note(['"\\UFFFFFFFF": 1']),
             note([]),
             '---\n---\n---\nText\n',
             '---\ntitle: never closed\n',
@@ -109,6 +110,10 @@ describe('a note that names no private property', () => {
             [
                 ['a key that only starts the same', ['lent_to_date: 2031-01-02', 'lent_too: x']],
                 ['a key that only ends the same', ['not_lent_to: Ada', 'un-lent_to: Bo']],
+                [
+                    'a key with one more letter of any script',
+                    ['élent_to: Ada', 'lent_toé: Bo', 'lent_to-é: x']
+                ],
                 [
                     'a key with a hyphen or a space in place of the line',
                     ['lent-to: a', 'lent to: b']
@@ -132,10 +137,15 @@ describe('a note that names no private property', () => {
                     'the key inside text of several lines',
                     ['quoted: "one', '  lent_to: two"', 'b: 1']
                 ],
-                ['the key in a comment on the line of another property', ['title: x # lent_to']],
                 [
-                    'a comment that names a key that only starts the same',
-                    ['# lent_to_date: x', 'a: 1']
+                    'a comment that names a longer name',
+                    [
+                        '# lent_to_date: x',
+                        '# lent_to-é: x',
+                        '# lent_toé: x',
+                        '# élent_to: x',
+                        'a: 1'
+                    ]
                 ]
             ] as const
         ).map(([name, lines]) => [name, lines, lines])
@@ -228,6 +238,26 @@ describe('a private property leaves with its own lines, and every other line sta
             ['a: 1', 'b: 2']
         ],
         [
+            'a key with a sign or a space too many around it',
+            [
+                'lent_to:: Ada',
+                '-lent_to: Ada',
+                'a: 1',
+                "lent_to': Ada",
+                '\u200Blent_to: Ada',
+                'pledged_via\u200B: Bo',
+                '"lent_to ": Ada',
+                'b: 2',
+                "' [Pledged_Via]': Bo"
+            ],
+            ['a: 1', 'b: 2']
+        ],
+        [
+            'a key in double quotes on two lines',
+            ['a: 1', '? "lent_\\', '  to"', ': Ada', 'b: 2'],
+            ['a: 1', 'b: 2']
+        ],
+        [
             'a key that is written out',
             ['a: 1', '? lent_to', ': - Ada', '  - Bo', 'b: 2'],
             ['a: 1', 'b: 2']
@@ -308,11 +338,21 @@ describe('the comments and the blank lines of the properties', () => {
             ['a: 1', '# of the loans', 'lent_to: Ada', 'b: 2'],
             ['a: 1', '# of the loans', 'b: 2']
         ],
-        ['the comment below stays', ['lent_to:', '- Ada', '# of b', 'b: 2'], ['# of b', 'b: 2']],
         [
-            'the comment below the last property stays',
-            ['a: 1', 'lent_to: Ada', '# the end'],
-            ['a: 1', '# the end']
+            'the comment lines right below leave, at any indent',
+            ['lent_to:', '- Bo', '# - Ada', '  # - Cleo', '# since May', 'b: 2'],
+            ['b: 2']
+        ],
+        ['a comment right below no value leaves', ['lent_to:', '# Ada', 'b: 2'], ['b: 2']],
+        [
+            'the comment below a blank line stays',
+            ['lent_to:', '- Ada', '# - Bo', '', '# of b', 'b: 2'],
+            ['', '# of b', 'b: 2']
+        ],
+        [
+            'a comment right below the last property leaves, and one below a blank line stays',
+            ['a: 1', 'lent_to: Ada', '# Bo', '', '# the end'],
+            ['a: 1', '', '# the end']
         ],
         [
             'blank lines stay',
@@ -336,13 +376,13 @@ describe('the comments and the blank lines of the properties', () => {
         ],
         [
             'a comment that names a private key above its property',
-            ['# of a', '', '# lent_to: old', 'lent_to: Ada', '# of b', 'b: 1'],
-            ['# of a', '', '# of b', 'b: 1']
+            ['# of a', '', '# lent_to: old', 'lent_to: Ada', '', '# of b', 'b: 1'],
+            ['# of a', '', '', '# of b', 'b: 1']
         ],
         [
-            'an indented comment below a comment that stays',
-            ['lent_to: Ada # x', '# of b', '  # of b too', 'b: 1'],
-            ['# of b', '  # of b too', 'b: 1']
+            'a comment that names a private key with a sign too many',
+            ['# -lent_to: Ada', '', '# un-lent_to: x', 'a: 1'],
+            ['', '# un-lent_to: x', 'a: 1']
         ],
         [
             'a comment inside another property that names a private key leaves',
@@ -381,7 +421,8 @@ describe('properties of which nothing is left', () => {
             '---\nrating: 8\n---\nText\n',
             '\n\n---\nText\n---\nMore\n',
             '---\nText\n----\nMore\n',
-            '+++\nrating = 8\n+++\n\nText\n'
+            '+++\nrating = 8\n+++\n\nText\n',
+            '\uFEFF\uFEFF---\nText\n---\nMore\n'
         ]) {
             check(`---\nlent_to: Ada\n---\n${text}`, `---\n---\n${text}`)
             check(`---\nlent_to: Ada\n\n---\n${text}`, `---\n\n---\n${text}`)
@@ -422,7 +463,7 @@ function valueCases(
 }
 
 // These notes are rare: their properties are written again from their public
-// values, so their form and their comments go.
+// values, so their form and their comments go. Each text is in double quotes.
 describe('a private key that is no property at the top of the block form', () => {
     test('has the other properties written again', () => {
         check(
@@ -431,9 +472,22 @@ describe('a private key that is no property at the top of the block form', () =>
                 'loan:',
                 '  lent_to: Ada',
                 '  since: "2031-05-01"',
+                'yes: "yes"',
+                'isbn: "0306406152"',
+                'version: 1.10',
                 'tags: [a,b]'
             ]),
-            note(['q: x', 'loan:', '  since: 2031-05-01', 'tags:', '  - a', '  - b'])
+            note([
+                'q: "x"',
+                'loan:',
+                '  since: "2031-05-01"',
+                'yes: "yes"',
+                'isbn: "0306406152"',
+                'version: 1.1',
+                'tags:',
+                '  - "a"',
+                '  - "b"'
+            ])
         )
         check(note(['  a: 1', '  b: {Lent_To: Ada}']), note(['a: 1', 'b: {}']))
     })
@@ -470,6 +524,62 @@ describe('a private key that is no property at the top of the block form', () =>
         ],
         ['in a merge key', ['a: { <<: { lent_to: Ada, c: 1 }, b: 2 }'], { a: { c: 1, b: 2 } }]
     ])
+})
+
+// The site reads no value of these, but the text of the properties holds them.
+describe('a private key that no value of the properties shows', () => {
+    valueCases([
+        [
+            'in a comment at the end of a line',
+            ['title: x # lent_to: Ada', 'b: 1'],
+            { title: 'x', b: 1 }
+        ],
+        [
+            'in a comment at the end of a line, next to a private property',
+            ['title: x # pledged_via Bo', 'lent_to: Ada', 'b: 1'],
+            { title: 'x', b: 1 }
+        ],
+        [
+            'in a merge key, behind a key of the map',
+            ['x: { <<: { k: { lent_to: Ada } }, k: 1 }'],
+            { x: { k: 1 } }
+        ],
+        ['in the first of two keys of one name', ['1: { lent_to: Ada }', '"1": z'], { 1: 'z' }],
+        [
+            'in a list below a key that is written out',
+            ['? h', '- lent_to: Ada', 'b: 2'],
+            { h: null, b: 2 }
+        ]
+    ])
+
+    test('leaves also behind a lone carriage return in a comment', () => {
+        check(note(['a: 1 # x\rlent_to: Ada', 'b: 2']), note(['a: 1', 'b: 2']))
+    })
+
+    test('leaves also when a public value names it', () => {
+        check(note(['words: [lent_to] # lent_to: Ada']), note(['words:', '  - "lent_to"']))
+        // An alias repeats the value, and the letter of an escape stands before the name.
+        check(
+            note(['a: &x lent_to', 'b: *x', 'c: 1 # lent_to: Ada']),
+            note(['a: "lent_to"', 'b: "lent_to"', 'c: 1'])
+        )
+        check(note(['a: "x\\nlent_to"', 'c: 1 # lent_to: Ada']), note(['a: "x\\nlent_to"', 'c: 1']))
+    })
+
+    test('is no reason to write public values that name it again', () => {
+        const open = [
+            'a: |',
+            '  x',
+            '  lent_to: y',
+            'b: "x',
+            '',
+            '  pledged_via"',
+            '# of c',
+            'c: lent_to',
+            'd: "\\\\ x\\nlent_to"'
+        ]
+        check(note([...open, 'lent_to: [Ada]']), note(open))
+    })
 })
 
 describe('an anchor that a private property has a part in', () => {
@@ -578,7 +688,7 @@ describe('a private property on one plain line', () => {
         ['a value of a list', ['lent_to: [Ada]', 'b: 1'], ['b: 1']],
         ['a list below it', ['lent_to:', '- Ada', 'b: 1'], ['b: 1']],
         ['an indented line below it', ['lent_to: Ada', '  Bo', 'b: 1'], ['b: 1']],
-        ['a comment below it', ['lent_to: Ada', '# of b', 'b: 1'], ['# of b', 'b: 1']],
+        ['a comment below it', ['lent_to: Ada', '# Bo', 'b: 1'], ['b: 1']],
         ['a blank line below it', ['lent_to: Ada', '', '  # x', 'b: 1'], ['b: 1']],
         ['a key in quotes below it', ['lent_to: Ada', '"b": 1'], ['"b": 1']]
     ])
@@ -598,6 +708,7 @@ describe('a note that names a private property and that cannot be read', () => {
             'another key two times': note(['a: 1', 'lent_to: # Ada Quill', 'a: 2']),
             'an alias with no anchor': note(['lent_to: [Ada Quill]', 'a: *none']),
             'a set': note(['a: !!set { lent_to, Ada Quill }']),
+            'an alias in place of a key': note(['a: 1', '*lent_to: Ada Quill', 'b: 1']),
             'a map inside itself': note(['lent_to: [Ada Quill]', 'a: &a [*a]']),
             'a line that is no property': note(['a: 1', 'lent_to', 'Ada Quill']),
             'properties that are a list': note(['- lent_to: Ada Quill']),
@@ -609,6 +720,10 @@ describe('a note that names a private property and that cannot be read', () => {
             'an opening line of four hyphens': '----\nlent_to: Ada Quill\n---\nText\n',
             'properties that a line `+++` closes': '---\nlent_to: Ada Quill\n+++\nText\n',
             'properties that are never closed': '---\na: 1\nlent_to: Ada Quill\n\nText\n',
+            'properties that are never closed, with Windows line ends':
+                '---\r\na: 1\r\nlent_to: Ada Quill\r\n\r\nText\r\n',
+            'lines that end with a lone carriage return': '---\rlent_to: Ada Quill\r---\rText.\r',
+            'an escape that is no letter': note(['"\\UFFFFFFFF": 1', 'lent_to: Ada Quill']),
             'properties after two byte order marks': `\uFEFF\uFEFF${note(['lent_to: Ada Quill'])}`,
             'a block between `+++` lines': '+++\nlent_to = "Ada Quill"\n+++\n\nText\n'
         })) {
@@ -647,6 +762,12 @@ describe('the public text of a note', () => {
         expect(publicTextOf(text, ['storage.place'])).toBe(note(['a: 1', 'lent_to: Ada']))
         expect(publicTextOf(text, ['storage_place'])).toBe(text)
         expect(publicTextOf(text, [])).toBe(text)
+    })
+
+    test('reads the names of the list as the ones of a note, and a name of signs only as it is', () => {
+        const text = note(['★: 1', 'rating:: 8', '☆: 2'], ['Text.'])
+        expect(publicTextOf(text, [' Rating:'])).toBe(note(['★: 1', '☆: 2'], ['Text.']))
+        expect(publicTextOf(text, ['★'])).toBe(note(['rating:: 8', '☆: 2'], ['Text.']))
     })
 })
 

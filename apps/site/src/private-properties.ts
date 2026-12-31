@@ -9,7 +9,7 @@ import {
     parseDocument,
     Parser,
     visit,
-    type Pair,
+    type Alias,
     type YAMLMap
 } from 'yaml'
 import { marksOf } from '../../plugin/src/publishing/frontmatter.ts'
@@ -25,7 +25,8 @@ import { PrivatePropertiesError, readProperties, YAML_OPTIONS } from './note-pro
 // Almost every private property is one line of a plain form, which leaves with
 // no parser (`withoutRegularLines()`: a build reads thousands of them). Any
 // other note goes through the YAML parser (`parsedText()`), and its result is
-// read again: it must have the properties of the note without the private ones.
+// read again: it must have the properties of the note without the private ones,
+// and name a private key nowhere else than in their values.
 // A note that names a private key and that cannot be read this way is refused
 // (`PrivatePropertiesError`), never given as it is.
 //
@@ -39,6 +40,19 @@ function asciiLower(text: string): string {
     return text.replace(/[A-Z]/gu, (letter) => letter.toLowerCase())
 }
 
+/** The signs and the spaces around a name. */
+const AROUND = /^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu
+
+/**
+ * The name of a property without the signs and the spaces around it: with one
+ * sign too many (`lent_to::`), a private property is still private. A name of
+ * signs only stays.
+ */
+function bareName(name: string): string {
+    const bare = name.replace(AROUND, '')
+    return asciiLower(bare === '' ? name.trim() : bare)
+}
+
 /** The names of the private properties, and the questions about them. */
 class PrivateKeys {
     readonly #names: ReadonlySet<string>
@@ -46,14 +60,18 @@ class PrivateKeys {
     readonly #asWord: RegExp
 
     constructor(keys: readonly string[]) {
-        this.#names = new Set(keys.map(asciiLower))
-        const names = keys.map((key) => RegExp.escape(key)).join('|')
+        this.#names = new Set(keys.map(bareName))
+        const names = [...this.#names].map((name) => RegExp.escape(name)).join('|')
         this.#anywhere = new RegExp(names, 'iu')
-        this.#asWord = new RegExp(`(?<![\\w-])(?:${names})(?![\\w-])`, 'iu')
+        // A letter before the name makes a longer name, but not the one of an escape (`\nlent_to`).
+        this.#asWord = new RegExp(
+            `(?:(?<=\\\\.)|(?<![\\p{L}\\p{N}_]-*))(?:${names})(?!-*[\\p{L}\\p{N}_])`,
+            'giu'
+        )
     }
 
     has(name: string | undefined): boolean {
-        return name !== undefined && this.#names.has(asciiLower(name.trim()))
+        return name !== undefined && this.#names.has(bareName(name))
     }
 
     /** True when the YAML holds a private name anywhere, also behind the escapes of a text in double quotes. */
@@ -61,9 +79,9 @@ class PrivateKeys {
         return this.#anywhere.test(yaml.includes('\\') ? unescaped(yaml) : yaml)
     }
 
-    /** True when a comment names a private property, and not only a longer name that holds it. */
-    areNamedIn(comment: string): boolean {
-        return this.#asWord.test(comment)
+    /** How often a text names a private property, and not only a longer name that holds it. */
+    countIn(text: string): number {
+        return [...unescaped(text).matchAll(this.#asWord)].length
     }
 }
 
@@ -93,8 +111,8 @@ const OPENING = /^(?:\uFEFF?|\s*\n)(?:---|\+\+\+)/u
 /** Lines from one that is only `---` to the next one that is. */
 const FENCED = /---[ \t]*\r?\n(?:[\s\S]*?\n)??(?=---[ \t]*\r?(?:\n|$))/uy
 
-/** A line that is only `---`. */
-const FENCE = /---[ \t\r]*(?:\n|$)/uy
+/** A line that is only `---`, also when a lone carriage return ends it. */
+const FENCE = /---[ \t]*(?:[\r\n]|$)/uy
 
 function matchAt(pattern: RegExp, text: string, at: number): string | undefined {
     pattern.lastIndex = at
@@ -154,7 +172,7 @@ function withYaml(text: string, block: Block, yaml: string): string {
 
 /** A property on one line at column 0: no value, a text in quotes with no escape, or a plain text. */
 const REGULAR_LINE =
-    /^([^\s:"'#]+):(?:[ \t]+(?:"[^"\\]*"|'[^']*'|[\p{L}\p{N}](?:(?!:[ \t]|[ \t]#)[^\r])*)?)?[ \t]*\r?$/u
+    /^([\p{L}\p{N}_][^\s:"'#]*):(?:[ \t]+(?:"[^"\\]*"|'[^']*'|[\p{L}\p{N}](?:(?!:[ \t]|[ \t]#)[^\r])*)?)?[ \t]*\r?$/u
 
 /** A line at column 0 that starts a property. */
 const KEY_LINE = /^\w[\w-]*:(?:[ \t\r]|$)/u
@@ -203,22 +221,14 @@ function commentsOf(yaml: string): number[] {
     return found
 }
 
-/** The start of a property: its key, or what stands before the key (`?`, an anchor, a tag). */
-function startOf(pair: Pair): number {
-    const before = pair.srcToken?.start.find(
-        ({ type }) => type !== 'space' && type !== 'newline' && type !== 'comment'
-    )
-    return before?.offset ?? (isScalar(pair.key) ? pair.key.range?.[0] : undefined) ?? 0
-}
-
 /**
  * The YAML without the lines of the private properties at its top, and
- * without the comment lines that name one (with the comment lines right below
- * them). A property ends above the blank lines and the comments that stand
- * before the next one: those stay, but for a comment that is indented more
- * than the key.
+ * without the comment lines that name one. The comment lines right below
+ * either leave with it, as they can go on with it. The blank lines before the
+ * next property stay, and so do the comments below them, but for a comment
+ * that is indented more than the key: it belongs to the value.
  */
-function withoutLines(yaml: string, map: YAMLMap | null, keys: PrivateKeys): string {
+function withoutLines(yaml: string, map: YAMLMap.Parsed | null, keys: PrivateKeys): string {
     const lines = yaml.split(/(?<=\n)/u)
     const lineOf = (at: number): number => yaml.slice(0, at).split('\n').length - 1
     const indentOf = (line: number): number => lines[line]?.search(/\S/u) ?? 0
@@ -229,21 +239,21 @@ function withoutLines(yaml: string, map: YAMLMap | null, keys: PrivateKeys): str
     )
     const leaving = new Set<number>()
     for (const named of comments) {
-        if (!keys.areNamedIn(lines[named] ?? '')) continue
+        if (keys.countIn(lines[named] ?? '') === 0) continue
         for (let line = named; comments.has(line); line += 1) leaving.add(line)
     }
     const pairs = map === null || map.flow === true ? [] : map.items
     for (const [index, pair] of pairs.entries()) {
         if (!isScalar(pair.key) || !keys.has(String(pair.key.value))) continue
         const next = pairs[index + 1]
-        const first = lineOf(startOf(pair))
-        let last = (next === undefined ? lines.length : lineOf(startOf(next))) - 1
+        const first = lineOf(pair.key.range[0])
+        const end = next === undefined ? lines.length : lineOf(next.key.range[0])
+        let last = end - 1
         while (last > first && (indentOf(last) === -1 || comments.has(last))) last -= 1
-        // An indented comment below the value belongs to it.
-        for (let line = last + 1; line < lines.length; line += 1) {
-            const isInside = comments.has(line) && indentOf(line) > indentOf(first)
-            if (isInside) last = line
-            else if (indentOf(line) !== -1) break
+        for (let line = last + 1; line < end; line += 1) {
+            const isRightBelow = line === last + 1
+            const isInside = indentOf(line) > indentOf(first)
+            if (comments.has(line) && (isRightBelow || isInside)) last = line
         }
         for (let line = first; line <= last; line += 1) leaving.add(line)
     }
@@ -265,12 +275,20 @@ function publicValue(value: unknown, keys: PrivateKeys): unknown {
     )
 }
 
-/** These properties in YAML, with the line ends of the note. The form and the comments of the note are lost. */
+/**
+ * These properties in YAML, with the line ends of the note. The form and the
+ * comments of the note are lost, also the form of a number (`1.10` is `1.1`).
+ * Each text is in double quotes, so no reader takes one for another value.
+ */
 function yamlOf(properties: unknown, yaml: string): string {
     const lineEnd = /\r?\n/u.exec(yaml)?.[0] ?? '\n'
     const text = isDeepStrictEqual(properties, {})
         ? ''
-        : new Document(properties, YAML_OPTIONS).toString({ lineWidth: 0 })
+        : new Document(properties, YAML_OPTIONS).toString({
+              lineWidth: 0,
+              defaultStringType: 'QUOTE_DOUBLE',
+              defaultKeyType: 'PLAIN'
+          })
     return `\n${text}`.replaceAll('\n', lineEnd)
 }
 
@@ -287,26 +305,35 @@ function hasProperties(text: string, properties: unknown): boolean {
  * the top leaves with its lines, and every other line stays byte for byte.
  * When that does not give the public properties (a private key inside another
  * property, the flow form, an anchor of a private value that another property
- * uses), the properties are written again from their public values.
+ * uses), or when a private key is still named outside of their values (a
+ * comment at the end of a line, a pair that the reader does not show), the
+ * properties are written again from their public values.
  */
 function parsedText(text: string, block: Block, keys: PrivateKeys): string {
     const yaml = text.slice(block.start, block.end)
-    const document = parseDocument(yaml, { ...YAML_OPTIONS, keepSourceTokens: true })
+    const document = parseDocument(yaml, YAML_OPTIONS)
     const { contents } = document
-    let isClear = document.errors.length === 0 && (contents === null || isMap(contents))
+    let isClear = contents === null || isMap(contents)
+    const aliases: Alias[] = []
     visit(document, {
         // A list or a map as a key is a text for the reader, which could hold a private key.
         Pair: (_place, { key }) => {
             if (isCollection(isAlias(key) ? key.resolve(document) : key)) isClear = false
+        },
+        Alias: (_place, alias) => {
+            aliases.push(alias)
         }
     })
     if (!isClear) throw new PrivatePropertiesError()
     const expected = publicValue(readProperties(text), keys)
-    const map = isMap(contents) ? contents : null
-    for (const make of [() => withoutLines(yaml, map, keys), () => yamlOf(expected, yaml)]) {
-        const result = withYaml(text, block, make())
-        if (hasProperties(result, expected)) return result
-    }
+    // The public values can name a private key too. An alias repeats a value,
+    // so the numbers cannot be compared then, and no name may be left.
+    const allowed = aliases.length > 0 ? 0 : keys.countIn(JSON.stringify(expected))
+    const lines = withoutLines(yaml, isMap(contents) ? contents : null, keys)
+    const result = withYaml(text, block, lines)
+    if (keys.countIn(lines) <= allowed && hasProperties(result, expected)) return result
+    const written = withYaml(text, block, yamlOf(expected, yaml))
+    if (hasProperties(written, expected)) return written
     throw new PrivatePropertiesError()
 }
 
