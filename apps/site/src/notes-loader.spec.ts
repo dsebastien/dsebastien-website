@@ -1,5 +1,10 @@
-import { describe, expect, spyOn, test } from 'bun:test'
-import { tolerantEntryTypes } from './notes-loader.ts'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { LoaderContext } from 'astro/loaders'
+import { notesLoader, tolerantEntryTypes } from './notes-loader.ts'
 
 // The content collection of the notes (issue 224): a cleaned note whose
 // properties cannot be read never stops the whole build. Its entry has no
@@ -85,6 +90,97 @@ describe('the entry types of the notes', () => {
             fileUrl: new URL('file:///notes/Fine.md')
         })
         expect(info).toEqual({ data: { title: 'A' }, body: 'Text', slug: '', rawData: '' })
+    })
+})
+
+// Astro keeps the entries of the collection between two builds, and reads a
+// note again only when its file changed. A note that one build refused can be
+// read by a later one with no change of its file: another list of private
+// properties, or another version of the reader (issue 6).
+describe('the loader of the notes, over two builds that share the store of Astro', () => {
+    let folder: string
+    beforeAll(async () => {
+        folder = await mkdtemp(join(tmpdir(), 'notes-loader-'))
+        await writeFile(join(folder, 'Fine.md'), '---\nrating: 8\n---\nText of a fine note.\n')
+        await writeFile(join(folder, 'Refused.md'), '---\nrating: 7\n---\nText of the note.\n')
+        await writeFile(join(folder, 'Empty.md'), '---\nrating: 6\n---\n')
+    })
+    afterAll(async () => {
+        await rm(folder, { recursive: true, force: true })
+    })
+
+    /** The store of one collection, as Astro gives it to a loader: an empty body is not kept. */
+    function storeOfAstro() {
+        const entries = new Map<string, Record<string, unknown>>()
+        return {
+            entries,
+            store: {
+                keys: () => [...entries.keys()],
+                get: (id: string) => entries.get(id),
+                entries: () => [...entries],
+                delete: (id: string) => entries.delete(id),
+                set: ({ body, ...entry }: Record<string, unknown>) => {
+                    entries.set(String(entry['id']), body === '' ? entry : { ...entry, body })
+                    return true
+                }
+            }
+        }
+    }
+
+    /** One build: the names of the files that it read, after one load of the real loader of Astro. */
+    async function build(store: object, refused: readonly string[]): Promise<string[]> {
+        const rendered: string[] = []
+        const type = {
+            extensions: ['.md'],
+            getEntryInfo: ({ contents, fileUrl }: { contents: string; fileUrl: URL }) =>
+                refused.some((name) => fileUrl.pathname.endsWith(name))
+                    ? Promise.reject(new Error('refused'))
+                    : Promise.resolve({
+                          data: {},
+                          body: contents.split('---\n')[2] ?? '',
+                          slug: '',
+                          rawData: ''
+                      }),
+            getRenderFunction: () =>
+                Promise.resolve(({ id, body }: { id: string; body: string }) => {
+                    rendered.push(id)
+                    return Promise.resolve({ html: `<p>${body.trim()}</p>` })
+                })
+        }
+        const root = pathToFileURL(`${folder}/`)
+        const context = {
+            collection: 'notes',
+            config: { root, srcDir: root },
+            logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+            store,
+            parseData: ({ data }: { data: unknown }) => Promise.resolve(data),
+            generateDigest: (text: string) => String(Bun.hash(text)),
+            entryTypes: new Map([['.md', type]])
+        }
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await notesLoader(root).load(context as unknown as LoaderContext)
+        } finally {
+            warn.mockRestore()
+        }
+        return rendered.sort()
+    }
+
+    test('a note that was refused gets its text when a later build can read it', async () => {
+        const { entries, store } = storeOfAstro()
+        await build(store, ['Refused.md'])
+        expect(entries.get('Refused.md')?.['rendered']).toEqual({ html: '<p></p>' })
+        await build(store, [])
+        expect(entries.get('Refused.md')?.['rendered']).toEqual({
+            html: '<p>Text of the note.</p>'
+        })
+    })
+
+    test('a note that has its text is not rendered again', async () => {
+        const { store } = storeOfAstro()
+        expect(await build(store, ['Refused.md'])).toEqual(['Empty.md', 'Fine.md', 'Refused.md'])
+        expect(await build(store, [])).toEqual(['Empty.md', 'Refused.md'])
+        expect(await build(store, [])).toEqual(['Empty.md'])
     })
 })
 
