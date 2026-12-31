@@ -350,6 +350,11 @@ describe('the comments and the blank lines of the properties', () => {
             ['', '# of b', 'b: 2']
         ],
         [
+            'the comments below a blank line stay, also with an indented one among them',
+            ['lent_to: Ada', '', '# of b', '  # more of b', 'b: 1'],
+            ['', '# of b', '  # more of b', 'b: 1']
+        ],
+        [
             'a comment right below the last property leaves, and one below a blank line stays',
             ['a: 1', 'lent_to: Ada', '# Bo', '', '# the end'],
             ['a: 1', '', '# the end']
@@ -564,6 +569,13 @@ describe('a private key that no value of the properties shows', () => {
             note(['a: "lent_to"', 'b: "lent_to"', 'c: 1'])
         )
         check(note(['a: "x\\nlent_to"', 'c: 1 # lent_to: Ada']), note(['a: "x\\nlent_to"', 'c: 1']))
+    })
+
+    test('leaves also when a public value names it below a line that ends with a backslash', () => {
+        const value = ['p: |', '  C:\\dir\\', '  lent_to']
+        const written = 'p: "C:\\\\dir\\\\\\nlent_to\\n"'
+        check(note([...value, 't: x # lent_to: Ada']), note([written, 't: "x"']))
+        check(note([...value, '? h', '- lent_to: Ada']), note([written, 'h: null']))
     })
 
     test('is no reason to write public values that name it again', () => {
