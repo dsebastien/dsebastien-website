@@ -388,8 +388,8 @@ What the build knows about the links between the published notes: for a note, wh
 The folding block of a note page that shows the properties of the note.
 
 **Private property**:
-A property of a note that is in no output of the site: not its name, not its value, not what it links to. The vault and the content store keep it. The author sets the list in the configuration of the content store; it starts with `lent_to` and `pledged_via`.
-_Avoid_: hidden property (it is not on the page and hidden, it is not there), ignore property (that one keeps the whole note from the site)
+A property of a note that is in no output of the site: not its name, not its value, not what it links to. The vault and the content store keep it. The author sets the list in the configuration of the content store; it starts with `lent_to` and `pledged_via`. The card of the publication center that shows and changes the list has the plain title "Hidden properties".
+_Avoid_: hidden property outside that card (the property is not on the page and hidden, it is not there), ignore property (that one keeps the whole note from the site)
 
 **Outline**:
 The list of the headings of a note on its page, each one a link to its heading.

@@ -551,6 +551,20 @@ class FakeCenter {
         this.reserved.push({ action, name })
         return Promise.resolve()
     }
+    /** The properties that the author hides, in order (R218). */
+    readonly hidden: string[] = []
+    hideProperty(name: string): Promise<void> {
+        this.hidden.push(name)
+        return Promise.resolve()
+    }
+    /** The reviews that `reviewSetting` gives back for the dialog, by path: none by default. */
+    readonly settingReviews = new Map<string, unknown>()
+    /** The reviews that the author confirmed in a dialog, in order. */
+    readonly changed: unknown[] = []
+    changeSetting(review: unknown): Promise<void> {
+        this.changed.push(review)
+        return Promise.resolve()
+    }
     /** The note types that the last check has, with their counts (R176). */
     typeCounts: { type: { name: string; displayName: string }; count: number }[] = []
     noteTypeCounts(): { type: { name: string; displayName: string }; count: number }[] {
@@ -569,9 +583,9 @@ class FakeCenter {
     }
     /** The requests of the dialog of a change of a setting, in order. */
     readonly reviewed: { action: string; path: string }[] = []
-    reviewSetting(request: { action: string; path: string }): Promise<undefined> {
+    reviewSetting(request: { action: string; path: string }): Promise<unknown> {
         this.reviewed.push(request)
-        return Promise.resolve(undefined)
+        return Promise.resolve(this.settingReviews.get(request.path))
     }
     /** The exclusions of notes that the dialogs asked: the review, then the apply (issue 225). */
     readonly excluded: { action: string; paths: readonly string[] }[] = []
@@ -1372,7 +1386,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         // The settings are still in their tab, with their add buttons.
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-add').length
-        ).toBe(5)
+        ).toBe(6)
     })
 
     test('before the first check, with no settings read, there is no line', async () => {
@@ -1395,6 +1409,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             'Note types',
             'Content of other people',
             'All rights reserved',
+            'Hidden properties',
             'Not indexed',
             'Ignored canvases',
             'Topics of the home page'
@@ -1407,6 +1422,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             undefined,
             undefined,
             undefined,
+            '+ Add a property',
             '+ Add a folder',
             '+ Add a canvas',
             '+ Add a tag'
@@ -1418,7 +1434,8 @@ describe('the Settings tab and the count line (issue 243)', () => {
             )
         ).toEqual(['Garden/Herbs', 'Shed/Private'])
         const remove = page.querySelectorAll('.vault-publish-card-remove')
-        expect(remove.length).toBe(4)
+        // A deny, a noindex, a canvas and the two properties of the start.
+        expect(remove.length).toBe(6)
         expect(remove[0]?.getAttribute('aria-label')).toContain('Garden/Herbs')
         expect(remove[0]?.getAttribute('aria-label')).toContain('Never published')
     })
@@ -1438,7 +1455,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 '.vault-publish-page-settings .vault-publish-card button'
             )
         )
-        expect(buttons.length).toBe(9)
+        expect(buttons.length).toBe(12)
         expect(buttons.every((button) => button.disabled)).toBe(true)
     })
 
@@ -1515,6 +1532,238 @@ describe('the Settings tab and the count line (issue 243)', () => {
             suggest.inputEl.closest('.vault-publish-topics')
         ) as unknown as { getSuggestions(query: string): string[] } | undefined
         expect(field?.getSuggestions('')).toEqual(['Vélo'])
+    })
+
+    // R218, issue 6: the properties that the site shows nowhere.
+    describe('the card of the hidden properties', () => {
+        const card = (): HTMLElement => one('.vault-publish-properties')
+        const plain = (text: string | null | undefined): string =>
+            (text ?? '').replace(/[\u2066-\u2069]/gu, '')
+        const names = (): (string | null)[] =>
+            Array.from(card().querySelectorAll('.vault-publish-card-path')).map(
+                (path) => path.textContent
+            )
+        const field = (): HTMLInputElement =>
+            card().querySelector('input') as unknown as HTMLInputElement
+        const write = (text: string): void => {
+            field().value = text
+            field().dispatchEvent(new window.Event('input') as unknown as Event)
+        }
+        const add = (): void => {
+            card().querySelector<HTMLButtonElement>('.vault-publish-card-add')?.click()
+        }
+        const enter = (more: Record<string, unknown> = {}): void => {
+            field().dispatchEvent(
+                new window.KeyboardEvent('keydown', { key: 'Enter', ...more }) as unknown as Event
+            )
+        }
+        const refusal = (): string => plain(one('.vault-publish-property-note').textContent)
+        const completion = (query: string): string[] => {
+            const found = suggests.findLast((suggest) =>
+                suggest.inputEl.closest('.vault-publish-properties')
+            ) as unknown as { getSuggestions(query: string): string[] }
+            return found.getSuggestions(query)
+        }
+
+        test('says in plain words what the list does and when a change shows, and lists the names for the eye', async () => {
+            await openView({
+                settings: {
+                    ...SETTINGS,
+                    privateProperties: ['pledged_via', 'Shelf mark', 'lent_to']
+                }
+            })
+            expect(card().querySelector('.vault-publish-card-title')?.textContent).toBe(
+                'Hidden properties'
+            )
+            const text = card().querySelector('.vault-publish-card-text')?.textContent ?? ''
+            expect(text).toContain('stay in the notes of your vault')
+            expect(text).toContain('goes live at the next deploy')
+            expect(text).toContain('Publish starts one, also when this is the only change')
+            expect(text).not.toContain('content store')
+            expect(names()).toEqual(['lent_to', 'pledged_via', 'Shelf mark'])
+            expect(card().querySelector('.vault-publish-chip')?.textContent).toBe('3')
+            expect(field().getAttribute('aria-label')).toBe('A property to hide')
+        })
+
+        test('before the first change it shows the two properties of the start', async () => {
+            await openView({ settings: SETTINGS })
+            expect(names()).toEqual(['lent_to', 'pledged_via'])
+            expect(card().querySelector('.vault-publish-card-empty')).toBeNull()
+        })
+
+        test('an empty list says that nothing is hidden', async () => {
+            await openView({ settings: { ...SETTINGS, privateProperties: [] } })
+            expect(names()).toEqual([])
+            expect(card().querySelector('.vault-publish-card-empty')?.textContent).toBe(
+                'Nothing is hidden: the site can show every property of a published note.'
+            )
+        })
+
+        test('the button and Enter hide the property at once, with no spaces around its name and no dialog', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            write('  Shelf mark ')
+            add()
+            write('price')
+            enter()
+            // An Enter that ends the writing of a letter (an input method) is no Enter of the author.
+            enter({ isComposing: true })
+            expect(center.hidden).toEqual(['Shelf mark', 'price'])
+            expect(center.reviewed).toEqual([])
+            expect(openedModal).toBeUndefined()
+            expect(refusal()).toBe('')
+        })
+
+        test.each([
+            ['', 'Write the name of a property.'],
+            ['   ', 'Write the name of a property.'],
+            ['price:', 'Write the name without the colon at its start or its end.'],
+            [
+                'pri\u200Bce',
+                'This name has a character that does not show. Write it again by hand.'
+            ],
+            ['TAGS', 'The site needs the property "TAGS", so it cannot be hidden.'],
+            ['Lent_To', 'The property "Lent_To" is hidden already.']
+        ])('refuses "%s" at the field with one sentence, and writes nothing', async (name, why) => {
+            const { center } = await openView({ settings: SETTINGS })
+            for (const press of [add, enter]) {
+                write(name)
+                expect(refusal()).toBe('')
+                press()
+                expect(refusal()).toBe(why)
+            }
+            expect(one('.vault-publish-property-note').getAttribute('aria-live')).toBe('polite')
+            expect(center.hidden).toEqual([])
+            // The next letter takes the sentence away.
+            write(`${name}x`)
+            expect(refusal()).toBe('')
+        })
+
+        test('the typed name and the refusal stay through a render, and a name that is on the list now is no draft', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            write('title')
+            add()
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            expect(field().value).toBe('title')
+            expect(refusal()).toBe('The site needs the property "title", so it cannot be hidden.')
+            write('Price')
+            center.set({
+                settings: { ...SETTINGS, privateProperties: ['lent_to', 'pledged_via', 'Price'] }
+            })
+            await nextFrame()
+            expect(field().value).toBe('')
+            expect(names()).toEqual(['lent_to', 'pledged_via', 'Price'])
+        })
+
+        test('a saved name that no note has says so at the field until the next key, and a name that a note has does not', async () => {
+            CHIP_CACHE.set('Garden/Beds.md', { frontmatter: { Price: 4 } })
+            const { center } = await openView({ settings: SETTINGS })
+            const save = async (name: string): Promise<void> => {
+                write(name)
+                add()
+                // Not before it is saved.
+                expect(refusal()).toBe('')
+                const list = center.state.settings?.privateProperties ?? []
+                center.set({ settings: { ...SETTINGS, privateProperties: [...list, name] } })
+                await nextFrame()
+                expect(field().value).toBe('')
+            }
+            await save('price')
+            expect(refusal()).toBe('')
+            await save('lent to')
+            const text =
+                'Saved. No note of your vault has the property "lent to" now: check how it is written.'
+            expect(refusal()).toBe(text)
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            expect(refusal()).toBe(text)
+            write('s')
+            expect(refusal()).toBe('')
+            await save('lent-to')
+            expect(refusal()).toContain('"lent-to"')
+            card().querySelector<HTMLButtonElement>('.vault-publish-card-remove')?.click()
+            expect(refusal()).toBe('')
+            expect(fileReads).toBe(0)
+        })
+
+        test('a remove asks first in plain words, and only the confirmation changes the list', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            const review = {
+                action: 'show',
+                path: 'lent_to',
+                removes: [],
+                affects: [],
+                opens: [],
+                candidates: 0,
+                inside: [],
+                linkingCandidates: []
+            }
+            center.settingReviews.set('lent_to', review)
+            const remove = (): HTMLButtonElement | undefined =>
+                Array.from(card().querySelectorAll('button')).find(
+                    (one) =>
+                        plain(one.getAttribute('aria-label')) ===
+                        'Remove lent_to from Hidden properties'
+                )
+            remove()?.click()
+            await settled()
+            expect(center.reviewed).toEqual([{ action: 'show', path: 'lent_to' }])
+            expect(openedModal?.title).toBe('Show this property on the site?')
+            const text = openedModal?.contentEl.textContent ?? ''
+            expect(text).toContain('Property lent_to')
+            expect(text).toContain(
+                'From the next deploy on, the site shows this property and its value on every published note that has it.'
+            )
+            expect(text).not.toContain('content store')
+            // Closed with no confirmation: nothing changed, and the log says so.
+            openedModal?.close()
+            expect(center.changed).toEqual([])
+            expect(center.cancelled).toEqual([review])
+
+            remove()?.click()
+            await settled()
+            const confirm = openedModal?.contentEl.querySelector('button')
+            expect(confirm?.textContent).toBe('Show it on the site')
+            confirm?.click()
+            expect(center.changed).toEqual([review])
+        })
+
+        test('nothing can be changed while the center works', async () => {
+            await openView({ settings: SETTINGS, activity: 'checking' })
+            const controls = [...card().querySelectorAll('button'), field()]
+            expect(controls.length).toBe(4)
+            expect(controls.every((control) => control.disabled)).toBe(true)
+        })
+
+        test('the field completes the property names of the vault, each one time, without the hidden ones and the ones that the site needs', async () => {
+            CHIP_CACHE.set('Garden/Beds.md', {
+                frontmatter: { Lent_To: 'Rowan', tags: ['bed'], Résumé: 'x', added_by: 'y', by: 1 }
+            })
+            CHIP_CACHE.set('Garden/Mint.md', {
+                frontmatter: {
+                    'Shelf mark': 'x',
+                    're\u0301sume\u0301': 'x',
+                    'Title': 'x',
+                    'odd:': 'x'
+                }
+            })
+            await openView({ settings: SETTINGS })
+            expect(completion('')).toEqual(['added_by', 'by', 'Résumé', 'Shelf mark'])
+            // The whole name goes first: Enter takes the first one.
+            expect(completion('BY')).toEqual(['by', 'added_by'])
+            // No file is read: the metadata cache of Obsidian only.
+            expect(fileReads).toBe(0)
+        })
+
+        test('a choice of the completion hides that property', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            const found = suggests.findLast((suggest) =>
+                suggest.inputEl.closest('.vault-publish-properties')
+            ) as unknown as { selectSuggestion(text: string): void }
+            write('she')
+            found.selectSuggestion('Shelf mark')
+            expect(center.hidden).toEqual(['Shelf mark'])
+        })
     })
 
     // R176: the note types, one row for each type that the last check has.
@@ -1962,7 +2211,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-remove')
                 .length
-        ).toBe(2)
+        ).toBe(4)
         expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
     })
 
@@ -1979,7 +2228,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(8)
+        ).toBe(9)
     })
 })
 

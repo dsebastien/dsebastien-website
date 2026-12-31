@@ -6891,6 +6891,16 @@ export class PublicationCenter {
         await this.#reviewThenChange({ action, path: name })
     }
 
+    /**
+     * Hides a property on the site (R218): the name joins the private
+     * properties at once, with no dialog, as it takes nothing away but what
+     * the author names. To show a property again has a dialog, so it goes
+     * through `reviewSetting` and `changeSetting`. Live at the next deploy.
+     */
+    async hideProperty(name: string): Promise<void> {
+        await this.#reviewThenChange({ action: 'hide', path: name })
+    }
+
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */
     async rejectProposal(proposal: EditEvent): Promise<void> {
         await this.#decide(proposal, 'Reject', (device, run, options) =>

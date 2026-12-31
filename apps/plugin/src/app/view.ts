@@ -32,6 +32,7 @@ import type { DiffLine } from '../publishing/line-diff.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import type { PublicationQueue } from '../publishing/queue.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
+import { isNeededProperty, isPropertyName } from '../publishing/configuration.ts'
 import { foldedForm } from '../publishing/names.ts'
 import { chipLabel, parsePropertyChip, sameChip, tagName, tagsOf } from '../publishing/chips.ts'
 import type { Chip, ChipFacts } from '../publishing/chips.ts'
@@ -335,6 +336,29 @@ export function confirmSetting(
     })
 }
 
+/**
+ * Why a name cannot join the hidden properties (R218), in plain words, or
+ * `undefined` when it can. The tool checks the same rules again before it
+ * writes; `hidden` holds the folded forms of the list.
+ */
+function whyNotHidden(name: string, hidden: ReadonlySet<string>): string | undefined {
+    if (name === '') {
+        return 'Write the name of a property.'
+    }
+    if (name.startsWith(':') || name.endsWith(':')) {
+        return 'Write the name without the colon at its start or its end.'
+    }
+    if (!isPropertyName(name)) {
+        return 'This name has a character that does not show. Write it again by hand.'
+    }
+    if (isNeededProperty(name)) {
+        return `The site needs the property "${isolated(name)}", so it cannot be hidden.`
+    }
+    return hidden.has(foldedForm(name))
+        ? `The property "${isolated(name)}" is hidden already.`
+        : undefined
+}
+
 /** The wait before the preview of a name pattern, in milliseconds (issue 262). */
 const PATTERN_DELAY = 150
 
@@ -488,6 +512,14 @@ export class PublicationCenterView extends ItemView {
     #names: Map<string, readonly string[]> | undefined
     /** What the author typed in the field of the name patterns: it stays through a render (issue 262). */
     #patternDraft = ''
+    /**
+     * The card of the hidden properties (R218): the name that the author
+     * types, the sentence at the field, and the one that shows when the typed
+     * name is saved. They stay through a render.
+     */
+    #propertyDraft = ''
+    #propertyNote = ''
+    #propertySaved = ''
     /** The line of the counts of the settings in Publish: it opens the Settings tab. */
     #settingsLine!: HTMLElement
     /** What the Log tab showed at its last render: the same history keeps its text, so a selection stays. */
@@ -2541,6 +2573,7 @@ export class PublicationCenterView extends ItemView {
             settings.thirdPartyNoteTypes,
             busy
         )
+        this.#renderHiddenProperties(box, settings.privateProperties, busy)
         card({
             title: 'Not indexed',
             text: 'Their notes stay published; the next deploy asks search engines not to index them.',
@@ -2946,6 +2979,137 @@ export class PublicationCenterView extends ItemView {
                 void card.change(ticked, name)
             })
         }
+    }
+
+    /**
+     * The hidden properties (R218), in a card of the Settings tab: the
+     * properties that the site shows nowhere, each with a button to remove it,
+     * and a field that completes the property names of the vault, with its Add
+     * button. A name that cannot be hidden gets one sentence at the field, and
+     * so does a saved name that no note has: it can be a slip of the pen, and
+     * then it hides nothing. To hide a property is saved at once; to show it
+     * again asks the author first, because the values are then on the site at
+     * the next deploy.
+     */
+    #renderHiddenProperties(box: HTMLElement, names: readonly string[], busy: boolean): void {
+        const { center } = this.host
+        const title = 'Hidden properties'
+        const element = box.createDiv({ cls: 'vault-publish-card vault-publish-properties' })
+        const head = element.createDiv({ cls: 'vault-publish-card-head' })
+        head.createSpan({ cls: 'vault-publish-card-title', text: title })
+        head.createSpan({ cls: 'vault-publish-chip', text: names.length.toLocaleString() })
+        element.createDiv({
+            cls: 'vault-publish-card-text',
+            text: 'These properties stay in the notes of your vault, and the site shows them nowhere: not on the page, not in the Markdown file, not in links, lists or the search. A change is saved at once and goes live at the next deploy: Publish starts one, also when this is the only change.'
+        })
+        const hidden = new Set(names.map(foldedForm))
+        // A name that the list holds now is no draft any more.
+        if (hidden.has(foldedForm(this.#propertyDraft.trim()))) {
+            this.#propertyDraft = ''
+            this.#propertyNote = this.#propertySaved
+        }
+        const adding = element.createDiv({ cls: 'vault-publish-topic-add' })
+        const input = adding.createEl('input', {
+            type: 'text',
+            placeholder: 'Property',
+            attr: { 'aria-label': 'A property to hide', 'data-focus': 'property input' }
+        })
+        input.value = this.#propertyDraft
+        input.disabled = busy
+        const button = adding.createEl('button', {
+            cls: 'vault-publish-card-add',
+            text: '+ Add a property',
+            attr: { 'data-focus': 'hide\n' }
+        })
+        button.disabled = busy
+        const note = element.createDiv({
+            cls: 'vault-publish-card-text vault-publish-property-note',
+            text: this.#propertyNote,
+            attr: { 'aria-live': 'polite' }
+        })
+        const say = (text: string): void => {
+            this.#propertyNote = text
+            this.#propertySaved = ''
+            note.setText(text)
+        }
+        input.addEventListener('input', () => {
+            this.#propertyDraft = input.value
+            say('')
+        })
+        // The property names of the vault are read once, when the author types.
+        let read: ReadonlyMap<string, string> | undefined
+        const known = (): ReadonlyMap<string, string> => (read ??= this.#vaultProperties())
+        const add = (): void => {
+            this.#propertyDraft = input.value
+            const name = input.value.trim()
+            const why = whyNotHidden(name, hidden)
+            say(why ?? '')
+            if (why === undefined) {
+                this.#propertySaved = known().has(foldedForm(name))
+                    ? ''
+                    : `Saved. No note of your vault has the property "${isolated(name)}" now: check how it is written.`
+                void center.hideProperty(name)
+            }
+        }
+        // The completion offers only the names that can be added.
+        const offered = (): string[] =>
+            [...known().values()].filter((name) => whyNotHidden(name, hidden) === undefined)
+        new TextSuggest(this.app, input, offered, add)
+        input.addEventListener('keydown', (event) => {
+            // An open completion takes the Enter itself; an input method ends a letter with one.
+            if (event.key === 'Enter' && !event.isComposing) {
+                add()
+            }
+        })
+        button.addEventListener('click', add)
+        if (names.length === 0) {
+            element.createDiv({
+                cls: 'vault-publish-card-empty',
+                text: 'Nothing is hidden: the site can show every property of a published note.'
+            })
+        }
+        for (const name of sortedForView(names)) {
+            const row = element.createDiv({ cls: 'vault-publish-card-row' })
+            row.createSpan({
+                cls: 'vault-publish-card-path',
+                attr: { dir: 'auto', title: name }
+            }).createSpan({ cls: 'vault-publish-card-leaf', text: name })
+            const remove = row.createEl('button', {
+                cls: 'clickable-icon vault-publish-card-remove',
+                attr: {
+                    'aria-label': `Remove ${isolated(name)} from ${title}`,
+                    'data-focus': `show\n${name}`
+                }
+            })
+            setIcon(remove, 'x')
+            remove.disabled = busy
+            remove.addEventListener('click', () => {
+                say('')
+                this.#changeSetting('show', name)
+            })
+        }
+    }
+
+    /**
+     * The names of the properties of the vault, from the metadata cache of
+     * Obsidian (no file is read), by their folded form: one name for each.
+     */
+    #vaultProperties(): Map<string, string> {
+        const written = new Set<string>()
+        for (const file of this.app.vault.getMarkdownFiles()) {
+            const properties = this.app.metadataCache.getFileCache(file)?.frontmatter
+            for (const name of Object.keys(properties ?? {})) {
+                written.add(name)
+            }
+        }
+        const names = new Map<string, string>()
+        for (const name of written) {
+            const folded = foldedForm(name)
+            if (!names.has(folded)) {
+                names.set(folded, name)
+            }
+        }
+        return names
     }
 
     /**
@@ -4060,6 +4224,15 @@ export class ConfirmProposalModal extends Modal {
                 text: this.review.path,
                 attr: { dir: 'auto' }
             })
+        } else if (action === 'show') {
+            // A property: plain words, no mention of the content store (rule 23).
+            this.setTitle('Show this property on the site?')
+            const line = contentEl.createEl('p', { text: 'Property ' })
+            line.createSpan({
+                cls: 'vault-publish-name',
+                text: this.review.path,
+                attr: { dir: 'auto' }
+            })
         } else {
             this.setTitle('Change this setting of the content store?')
             const line = contentEl.createEl('p', {
@@ -4108,6 +4281,10 @@ export class ConfirmProposalModal extends Modal {
         } else if (action === 'untype') {
             contentEl.createEl('p', {
                 text: 'The notes of this type can be published again: they show in the list New, and a new note is published only when a plan includes it. Nothing is published now.'
+            })
+        } else if (action === 'show') {
+            contentEl.createEl('p', {
+                text: 'From the next deploy on, the site shows this property and its value on every published note that has it.'
             })
         } else if (action === 'unpattern') {
             contentEl.createEl('p', {
@@ -4170,7 +4347,9 @@ export class ConfirmProposalModal extends Modal {
                           ? `Confirm: ${removes.length.toLocaleString()} ${removes.length === 1 ? 'entry leaves' : 'entries leave'}`
                           : affects.length > 0
                             ? `Confirm: ${affects.length.toLocaleString()} ${affects.length === 1 ? 'note loses' : 'notes lose'} an attachment`
-                            : 'Confirm'
+                            : action === 'show'
+                              ? 'Show it on the site'
+                              : 'Confirm'
                 )
                 .setCta()
                 .onClick(() => {

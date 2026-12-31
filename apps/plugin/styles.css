@@ -799,6 +799,15 @@
     justify-content: space-between;
 }
 
+/* What the card of the hidden properties says at its field (R218): a long name of the author breaks, and no line shows with nothing to say. */
+.vault-publish-property-note {
+    overflow-wrap: anywhere;
+}
+
+.vault-publish-property-note:empty {
+    margin-block: 0;
+}
+
 /* "This publication" (issue 231): one row per ticked note, then the step that runs. */
 .vault-publish-publication-rows {
     max-height: 12em;

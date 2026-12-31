@@ -21,7 +21,10 @@ import type { FileTree } from './fact-index.ts'
 import {
     NOTE,
     SECOND,
+    deployEnd,
+    fakeDeploy,
     git,
+    live,
     quietCheckDone,
     renameNote,
     setUp,
@@ -313,6 +316,89 @@ describe('the settings of the content store in the publication center (R114)', (
         await center.changeHomeTopic('raise', 'pond')
         expect(center.state.error).toContain('"pond" is already the first of the home topics')
         expect(center.state.settings?.homeTopics).toEqual(['pond'])
+    }, 120_000)
+
+    // R218, issue 6: the private properties. A file with no list has the list of the start.
+    test('the author hides a property and shows it again, each in one commit, and the last one leaves an empty list', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, copy } = await setUp(stores)
+        await center.check()
+        const listOfFile = async (): Promise<unknown> =>
+            (
+                JSON.parse(await readFile(join(copy, 'configuration.json'), 'utf8')) as {
+                    privateProperties?: unknown
+                }
+            ).privateProperties
+        expect(await listOfFile()).toBeUndefined()
+
+        await center.hideProperty('Shelf mark')
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.privateProperties).toEqual([
+            'lent_to',
+            'pledged_via',
+            'Shelf mark'
+        ])
+        expect(await listOfFile()).toEqual(['lent_to', 'pledged_via', 'Shelf mark'])
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain(
+            'Edit: hide (applied)\n\nDevice: garden-shed\nFace: plugin\n'
+        )
+        expect(center.state.log.map((line) => line.text)).toContain(
+            'Settings done: hide "Shelf mark" (applied)'
+        )
+
+        for (const [name, left] of [
+            ['lent_to', ['pledged_via', 'Shelf mark']],
+            ['Shelf mark', ['pledged_via']],
+            ['pledged_via', []]
+        ] as const) {
+            const review = await center.reviewSetting({ action: 'show', path: name })
+            if (review === undefined) throw new Error(center.state.error)
+            // The dialog shows this review: nothing changed yet.
+            expect(center.state.settings?.privateProperties).toContain(name)
+            expect([review.removes, review.affects]).toEqual([[], []])
+            await center.changeSetting(review)
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.settings?.privateProperties).toEqual([...left])
+            expect(await listOfFile()).toEqual([...left])
+        }
+        expect(center.label()).toBe('Publish: 4 edits of the guards')
+    }, 120_000)
+
+    test('after a change of the hidden properties alone, Publish deploys the site with it', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        const { center, copy } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        await center.hideProperty('Shelf mark')
+        // The change itself starts no deploy.
+        expect(fake.runs).toEqual([])
+        expect(center.label()).toBe('Publish: 1 edit of the guards')
+
+        await center.publish()
+        await deployEnd(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(center.label()).toBe('Nothing to publish')
+        expect(
+            JSON.parse(await readFile(join(copy, 'configuration.json'), 'utf8')) as unknown
+        ).toHaveProperty('privateProperties', ['lent_to', 'pledged_via', 'Shelf mark'])
+    }, 120_000)
+
+    test('a property that the site needs, or that is hidden already, changes nothing, and the error says why', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, copy } = await setUp(stores)
+        await center.check()
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+
+        await center.hideProperty('Tags')
+        expect(center.state.error).toContain(
+            'the site needs the property "Tags", so it cannot be hidden'
+        )
+        await center.hideProperty('LENT_TO')
+        expect(center.state.error).toContain('"LENT_TO" is already in the private properties')
+        expect(center.state.settings?.privateProperties).toEqual(['lent_to', 'pledged_via'])
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
     }, 120_000)
 
     test('the author adds a noindex folder and removes it, each in one commit, and the view shows the lists of now', async () => {
