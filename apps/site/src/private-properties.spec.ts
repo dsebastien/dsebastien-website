@@ -700,7 +700,15 @@ describe('a private property on one plain line', () => {
     ])
 
     test('leaves also when another line cannot be read: the reader of the properties then refuses the note', () => {
-        const open = publicText(note(['lent_to: Ada', 'a: 1', 'a: 2', 'lent_to: Bo']))
+        // Also with a value that starts with a star or another picture: no parser reads the note.
+        const lines = [
+            'lent_to: Ada',
+            'a: 1',
+            'pledged_via: \u2605\u2605\u2606',
+            'a: 2',
+            'lent_to: Bo'
+        ]
+        const open = publicText(note(lines))
         expect(open).toBe(note(['a: 1', 'a: 2']))
         expect(() => readProperties(open)).toThrow('unique')
     })
@@ -904,6 +912,48 @@ describe('the names of the list', () => {
                 expect(readProperties(comment), line).toEqual({ x: 1, ...values })
                 expect(comment, line).not.toContain('Ada')
             }
+        })
+    }
+
+    // A public value that names a property of the list is no reason to write the note again.
+    for (const name of ['sale price', "price's", 'price/unit']) {
+        test(`leave a note with no private property as it is, also with a name such as "${name}" on the list`, () => {
+            const open = note(['title: The price of tea # c', 'rating: 4.50', "x: 'it''s'"])
+            expect(publicTextOf(open, [name, 'price'])).toBe(open)
+        })
+    }
+
+    const kept: readonly [title: string, list: string[], lines: string[], values: unknown][] = [
+        [
+            'with a no-break space that YAML writes as an escape',
+            ['a\u00a0b'],
+            ['"a\\_b": Ada', 'z: 1'],
+            { z: 1 }
+        ],
+        [
+            'that is a number which the note writes in another form',
+            ['2031'],
+            ['2031.0: Ada', 'z: 2031'],
+            { z: 2031 }
+        ],
+        [
+            'in a comment, when a public value names it with an escape',
+            ['lent_to'],
+            ['z: "\\x6cent_to"', 'y: 1 # lent_to: Ada'],
+            { z: 'lent_to', y: 1 }
+        ],
+        [
+            'in a comment, when a name of the list is a quote',
+            ['lent_to', '"'],
+            ['a: \u2605 # lent_to: Ada'],
+            { a: '\u2605' }
+        ]
+    ]
+    for (const [title, list, lines, values] of kept) {
+        test(`hide a property ${title}`, () => {
+            const open = publicTextOf(note(lines), list)
+            expect(open).not.toContain('Ada')
+            expect(readProperties(open)).toEqual(values as Record<string, unknown>)
         })
     }
 

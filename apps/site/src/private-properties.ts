@@ -72,7 +72,11 @@ function foldedText(text: string): string {
 
 /** The names of the private properties, and the questions about them. */
 class PrivateKeys {
-    /** True when YAML can write one of the names in more than one way: a count of a name is not sure then. */
+    /**
+     * True when a name holds a double quote or a backslash. `JSON.stringify()`
+     * adds these signs to the public values, so the count of a name in them is
+     * not sure then (`parsedText()`).
+     */
     readonly haveForms: boolean
     readonly #name: RegExp
     readonly #anywhere: RegExp
@@ -80,7 +84,7 @@ class PrivateKeys {
 
     constructor(keys: readonly string[]) {
         const folded = keys.map(foldedForm)
-        this.haveForms = folded.some((name) => WITH_FORMS.test(name))
+        this.haveForms = folded.some((name) => /["\\]/u.test(name))
         // With a sign too many around it (`lent_to::`), a private property is still private.
         const names = folded.map((name) => {
             const around = WITH_LETTER.test(name) ? '[^\\p{L}\\p{N}_]*' : '\\s*'
@@ -211,9 +215,13 @@ function withYaml(text: string, block: Block, yaml: string): string {
     return `${text.slice(0, block.start)}${yaml}${text.slice(block.end)}`
 }
 
-/** A property on one line at column 0: no value, a text in quotes with no escape, or a plain text. */
+/**
+ * A property on one line at column 0: no value, a text in quotes with no
+ * escape, or a plain text. A plain text starts with a letter, a number or a
+ * picture such as a star, which is no sign of YAML.
+ */
 const REGULAR_LINE =
-    /^([\p{L}\p{N}_][^\s:"'#]*):(?:[ \t]+(?:"[^"\\]*"|'[^']*'|[\p{L}\p{N}](?:(?!:[ \t]|[ \t]#)[^\r])*)?)?[ \t]*\r?$/u
+    /^([\p{L}\p{N}_][^\s:"'#]*):(?:[ \t]+(?:"[^"\\]*"|'[^']*'|[\p{L}\p{N}\p{So}](?:(?!:[ \t]|[ \t]#)[^\r])*)?)?[ \t]*\r?$/u
 
 /** A line at column 0 that starts a property. */
 const KEY_LINE = /^\w[\w-]*:(?:[ \t\r]|$)/u
