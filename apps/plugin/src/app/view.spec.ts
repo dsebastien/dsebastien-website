@@ -1336,7 +1336,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(publish.querySelector('.vault-publish-card')).toBeNull()
         expect(publish.textContent).not.toContain('Settings of the content store')
         expect(one('.vault-publish-settings-line').textContent).toBe(
-            'Never published 2 · Not indexed 1 · Ignored canvases 1'
+            'Never published 2 · Hidden properties 2 · Not indexed 1 · Ignored canvases 1'
         )
         expect(one('.vault-publish-settings-line').closest('.vault-publish-page-publish')).toBe(
             publish
@@ -1360,7 +1360,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(line.tagName).toBe('BUTTON')
         expect(line.getAttribute('type')).toBe('button')
         expect(line.getAttribute('aria-label')).toBe(
-            'Open the settings: Never published 2, Not indexed 1, Ignored canvases 1'
+            'Open the settings: Never published 2, Hidden properties 2, Not indexed 1, Ignored canvases 1'
         )
         line.click()
         expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
@@ -1379,7 +1379,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
                 allRightsReservedNoteTypes: [],
-                privateProperties: ['lent_to', 'pledged_via']
+                privateProperties: []
             }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
@@ -1406,10 +1406,10 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             'Never published',
             'Name patterns',
+            'Hidden properties',
             'Note types',
             'Content of other people',
             'All rights reserved',
-            'Hidden properties',
             'Not indexed',
             'Ignored canvases',
             'Topics of the home page'
@@ -1419,10 +1419,10 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             '+ Add a folder',
             '+ Add a pattern',
-            undefined,
-            undefined,
-            undefined,
             '+ Add a property',
+            undefined,
+            undefined,
+            undefined,
             '+ Add a folder',
             '+ Add a canvas',
             '+ Add a tag'
@@ -1534,7 +1534,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(field?.getSuggestions('')).toEqual(['Vélo'])
     })
 
-    // R218, issue 6: the properties that the site shows nowhere.
+    // R218, issue 6: the properties that the site leaves out.
     describe('the card of the hidden properties', () => {
         const card = (): HTMLElement => one('.vault-publish-properties')
         const plain = (text: string | null | undefined): string =>
@@ -1565,7 +1565,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             return found.getSuggestions(query)
         }
 
-        test('says in plain words what the list does and when a change shows, and lists the names for the eye', async () => {
+        test('says in plain words what the list does, what it does not do and when a change shows, and lists the names for the eye', async () => {
             await openView({
                 settings: {
                     ...SETTINGS,
@@ -1577,9 +1577,12 @@ describe('the Settings tab and the count line (issue 243)', () => {
             )
             const text = card().querySelector('.vault-publish-card-text')?.textContent ?? ''
             expect(text).toContain('stay in the notes of your vault')
-            expect(text).toContain('goes live at the next deploy')
-            expect(text).toContain('Publish starts one, also when this is the only change')
-            expect(text).not.toContain('content store')
+            // The rule is for the properties: a table that a query wrote into the text keeps its values.
+            expect(text).toContain('The text of a note stays as it is')
+            expect(text).toContain('click Publish, also when this is the only change')
+            // The words of the button of the deploy report.
+            expect(text).toContain('If a deploy failed, click "Deploy again" in its report')
+            expect(text).not.toMatch(/content store|nowhere/u)
             expect(names()).toEqual(['lent_to', 'pledged_via', 'Shelf mark'])
             expect(card().querySelector('.vault-publish-chip')?.textContent).toBe('3')
             expect(field().getAttribute('aria-label')).toBe('A property to hide')
@@ -1603,6 +1606,14 @@ describe('the Settings tab and the count line (issue 243)', () => {
             const { center } = await openView({ settings: SETTINGS })
             write('  Shelf mark ')
             add()
+            // Off until the card is drawn again: a second click saves nothing twice.
+            expect(
+                card().querySelector<HTMLButtonElement>('.vault-publish-card-add')?.disabled
+            ).toBe(true)
+            add()
+            enter()
+            center.set({})
+            await nextFrame()
             write('price')
             enter()
             // An Enter that ends the writing of a letter (an input method) is no Enter of the author.
@@ -1731,6 +1742,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             expect(text).toContain(
                 'From the next deploy on, the site shows this property and its value on every published note that has it.'
             )
+            expect(text).toContain('The notes of your vault do not change.')
             expect(text).not.toContain('content store')
             // Closed with no confirmation: nothing changed, and the log says so.
             openedModal?.close()
@@ -1770,6 +1782,35 @@ describe('the Settings tab and the count line (issue 243)', () => {
             expect(completion('BY')).toEqual(['by', 'added_by'])
             // No file is read: the metadata cache of Obsidian only.
             expect(fileReads).toBe(0)
+        })
+
+        // Enter takes the first name of an open completion, so none is open for a name that is refused.
+        test('the whole name of a property that cannot be hidden opens no completion, and Enter says why', async () => {
+            CHIP_CACHE.set('Garden/Beds.md', {
+                frontmatter: {
+                    title: 'x',
+                    original_title: 'x',
+                    lent_to_since: 'x',
+                    source_url: 'x'
+                }
+            })
+            const { center } = await openView({ settings: SETTINGS })
+            for (const [name, why] of [
+                ['title', 'The site needs the property "title", so it cannot be hidden.'],
+                ['URL ', 'The site needs the property "URL", so it cannot be hidden.'],
+                ['LENT_TO', 'The property "LENT_TO" is hidden already.']
+            ] as const) {
+                write(name)
+                expect(completion(name), name).toEqual([])
+                enter()
+                expect(refusal()).toBe(why)
+            }
+            // A part of a name, and a longer one, still get their completion.
+            write('titl')
+            expect(completion('titl')).toEqual(['original_title'])
+            write('lent_to_')
+            expect(completion('lent_to_')).toEqual(['lent_to_since'])
+            expect(center.hidden).toEqual([])
         })
 
         test('a choice of the completion hides that property', async () => {
@@ -2223,7 +2264,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         await nextFrame()
         expect(one('.vault-publish-settings-line').textContent).toBe(
-            'Never published 1 · Not indexed 0 · Ignored canvases 1'
+            'Never published 1 · Hidden properties 2 · Not indexed 0 · Ignored canvases 1'
         )
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-remove')

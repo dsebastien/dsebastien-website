@@ -385,6 +385,7 @@ function settingCounts(settings: StoreSettings | undefined): [string, number][] 
     }
     const counts: [string, number][] = [
         ['Never published', settings.denyList.length],
+        ['Hidden properties', settings.privateProperties.length],
         ['Not indexed', settings.noindexFolders.length],
         ['Ignored canvases', settings.ignoredPaths.length]
     ]
@@ -2565,6 +2566,8 @@ export class PublicationCenterView extends ItemView {
             candidates: folderPaths
         })
         this.#renderNamePatterns(box, settings.namePatterns, busy)
+        // Before the note types: their cards have a row for each type, so what follows is far down.
+        this.#renderHiddenProperties(box, settings.privateProperties, busy)
         this.#renderNoteTypes(box, settings.excludedNoteTypes, busy)
         this.#renderThirdParty(box, settings.thirdPartyNoteTypes, busy)
         this.#renderReserved(
@@ -2573,7 +2576,6 @@ export class PublicationCenterView extends ItemView {
             settings.thirdPartyNoteTypes,
             busy
         )
-        this.#renderHiddenProperties(box, settings.privateProperties, busy)
         card({
             title: 'Not indexed',
             text: 'Their notes stay published; the next deploy asks search engines not to index them.',
@@ -2983,7 +2985,7 @@ export class PublicationCenterView extends ItemView {
 
     /**
      * The hidden properties (R218), in a card of the Settings tab: the
-     * properties that the site shows nowhere, each with a button to remove it,
+     * properties that the site leaves out, each with a button to remove it,
      * and a field that completes the property names of the vault, with its Add
      * button. A name that cannot be hidden gets one sentence at the field, and
      * so does a saved name that no note has: it can be a slip of the pen, and
@@ -3000,7 +3002,7 @@ export class PublicationCenterView extends ItemView {
         head.createSpan({ cls: 'vault-publish-chip', text: names.length.toLocaleString() })
         element.createDiv({
             cls: 'vault-publish-card-text',
-            text: 'These properties stay in the notes of your vault, and the site shows them nowhere: not on the page, not in the Markdown file, not in links, lists or the search. A change is saved at once and goes live at the next deploy: Publish starts one, also when this is the only change.'
+            text: 'These properties stay in the notes of your vault. The site leaves them out of the page, the Markdown file, the links, the lists and the search. The text of a note stays as it is: a table or a list in it can still show such a value. A change is saved at once, and the site follows at the next deploy: click Publish, also when this is the only change. If a deploy failed, click "Deploy again" in its report.'
         })
         const hidden = new Set(names.map(foldedForm))
         // A name that the list holds now is no draft any more.
@@ -3040,6 +3042,9 @@ export class PublicationCenterView extends ItemView {
         let read: ReadonlyMap<string, string> | undefined
         const known = (): ReadonlyMap<string, string> => (read ??= this.#vaultProperties())
         const add = (): void => {
+            if (button.disabled) {
+                return
+            }
             this.#propertyDraft = input.value
             const name = input.value.trim()
             const why = whyNotHidden(name, hidden)
@@ -3048,12 +3053,20 @@ export class PublicationCenterView extends ItemView {
                 this.#propertySaved = known().has(foldedForm(name))
                     ? ''
                     : `Saved. No note of your vault has the property "${isolated(name)}" now: check how it is written.`
+                // Until the card is drawn again: a second click saves nothing twice.
+                button.disabled = true
                 void center.hideProperty(name)
             }
         }
-        // The completion offers only the names that can be added.
-        const offered = (): string[] =>
-            [...known().values()].filter((name) => whyNotHidden(name, hidden) === undefined)
+        // The completion offers only the names that can be added. Enter takes its
+        // first name, so none is open for a whole name that is refused: the
+        // field then gets the Enter and says why.
+        const offered = (): string[] => {
+            const typed = input.value.trim()
+            return typed !== '' && whyNotHidden(typed, hidden) !== undefined
+                ? []
+                : [...known().values()].filter((name) => whyNotHidden(name, hidden) === undefined)
+        }
         new TextSuggest(this.app, input, offered, add)
         input.addEventListener('keydown', (event) => {
             // An open completion takes the Enter itself; an input method ends a letter with one.
@@ -4284,7 +4297,7 @@ export class ConfirmProposalModal extends Modal {
             })
         } else if (action === 'show') {
             contentEl.createEl('p', {
-                text: 'From the next deploy on, the site shows this property and its value on every published note that has it.'
+                text: 'From the next deploy on, the site shows this property and its value on every published note that has it. The notes of your vault do not change.'
             })
         } else if (action === 'unpattern') {
             contentEl.createEl('p', {
