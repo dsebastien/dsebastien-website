@@ -4585,6 +4585,8 @@ async function scansOfOneRead(
                 thirdPartyNoteTypes: [],
                 // Nor the all-rights-reserved note types (R182).
                 allRightsReservedNoteTypes: [],
+                // Nor the private properties (R218).
+                privateProperties: [],
                 // The guard of the names (R175): an edit of the patterns changes it.
                 namePatterns,
                 // The guard of the types (R176): only for an edit of the types.
