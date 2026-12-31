@@ -1621,6 +1621,10 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 'pri\u200Bce',
                 'This name has a character that does not show. Write it again by hand.'
             ],
+            [
+                'price\u200E',
+                'This name has a character that does not show. Write it again by hand.'
+            ],
             ['TAGS', 'The site needs the property "TAGS", so it cannot be hidden.'],
             ['Lent_To', 'The property "Lent_To" is hidden already.']
         ])('refuses "%s" at the field with one sentence, and writes nothing', async (name, why) => {

@@ -222,14 +222,27 @@ const KNOWN_KEYS = [
 export const PROPERTY_FORM =
     'Write the name as the note does, with no space and no colon at its start or end, such as "lent_to"'
 
-/** What the name of a property never has: a space of any kind or a colon at an end, a control character, or a space of no width. */
-const NOT_A_PROPERTY_NAME = /^[\p{White_Space}:]|[\p{White_Space}:]$|[\p{Cc}\u200B\u2060\uFEFF]/u
+/**
+ * What the name of a property never has at its start or its end: a space of
+ * any kind, a colon, or a character that does not show and that a copied text
+ * can bring (a soft hyphen, a joiner, a mark of the direction of the text).
+ * Inside a name some of them are right: an emoji can hold a joiner. U+FE0F is
+ * not one of them, because an emoji can end with it.
+ */
+const NEVER_AT_AN_END =
+    '[\\p{White_Space}:\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]'
+
+/** A text that is no name of a property: the rule of the two ends, and a control character or a space of no width anywhere. */
+const NOT_A_PROPERTY_NAME = new RegExp(
+    `^${NEVER_AT_AN_END}|${NEVER_AT_AN_END}$|[\\p{Cc}\\u200B\\u2060\\uFEFF]`,
+    'u'
+)
 
 /**
  * True when the text is the name of a property, for the private properties
- * (R218). A name can hold spaces, quotes and signs, as in Obsidian. A colon at
- * an end is the mistake of a copied line: the property has no such name, so
- * the entry would hide nothing.
+ * (R218). A name can hold spaces, quotes and signs, as in Obsidian. A colon or
+ * a character that does not show at an end is the mistake of a copied line:
+ * the property has no such name, so the entry would hide nothing.
  */
 export function isPropertyName(text: string): boolean {
     return text !== '' && !NOT_A_PROPERTY_NAME.test(text)

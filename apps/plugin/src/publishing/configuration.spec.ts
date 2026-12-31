@@ -4,6 +4,7 @@ import { STATE_PROPERTY } from './clean.ts'
 import {
     ConfigurationError,
     isNeededProperty,
+    isPropertyName,
     NEEDED_PROPERTIES,
     parseConfiguration
 } from './configuration.ts'
@@ -39,6 +40,29 @@ interface Cases {
 // The file is test data of this repository. The cast is the boundary: a wrong
 // shape fails the tests that read it.
 const cases = (await Bun.file(CASES).json()) as Cases
+
+describe('a character that does not show, in the name of a private property', () => {
+    // From the first to the last code point of each run (`cli/src/configuration.rs` has the same list).
+    const RUNS = [
+        [0x00ad, 0x00ad],
+        [0x061c, 0x061c],
+        [0x180e, 0x180e],
+        [0x200b, 0x200f],
+        [0x202a, 0x202e],
+        [0x2060, 0x206f],
+        [0xfeff, 0xfeff]
+    ] as const
+
+    test('is refused at the start and at the end: such an entry looks right and hides nothing', () => {
+        for (const [first, last] of RUNS) {
+            for (let code = first; code <= last; code += 1) {
+                const letter = String.fromCodePoint(code)
+                expect(isPropertyName(`lent_to${letter}`), code.toString(16)).toBe(false)
+                expect(isPropertyName(`${letter}lent_to`), code.toString(16)).toBe(false)
+            }
+        }
+    })
+})
 
 describe('the configuration of the content store', () => {
     test.each(cases.cases.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
@@ -124,7 +148,7 @@ describe('the configuration of the content store', () => {
 
     test('the shared file has valid and refused texts of the private properties (R218)', () => {
         const valid = cases.cases.filter((entry) => entry.privateProperties !== undefined)
-        expect(valid.length).toBe(5)
+        expect(valid.length).toBe(6)
         // An empty list is a choice of the author; no key is the start value.
         expect(valid.filter((entry) => entry.privateProperties?.length === 0).length).toBe(1)
         const refused = cases.cases.filter((entry) => entry.text?.includes('privateProperties'))

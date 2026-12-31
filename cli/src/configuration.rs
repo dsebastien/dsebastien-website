@@ -214,15 +214,30 @@ const KNOWN_KEYS: [&str; 10] = [
 const PROPERTY_FORM: &str = "Write the name as the note does, with no space and no colon at its start or end, such as \"lent_to\"";
 
 /// True when the text is the name of a property, for the private properties
-/// (R218): not empty, no space of any kind (the property `White_Space`) and no
-/// colon at an end, no control character (`Cc`) and no space of no width. A
-/// colon at an end is the mistake of a copied line: the property has no such
-/// name, so the entry would hide nothing.
+/// (R218): not empty, no space of any kind (the property `White_Space`), no
+/// colon and no character that does not show at an end, no control character
+/// (`Cc`) and no space of no width anywhere. A colon or such a character at an
+/// end is the mistake of a copied line: the property has no such name, so the
+/// entry would hide nothing. Inside a name a joiner can be a part of an emoji,
+/// and U+FE0F can end one.
 pub fn is_property_name(text: &str) -> bool {
-    let at_an_end = |letter: char| letter == ':' || letter.is_whitespace();
+    let never_at_an_end = |letter: char| {
+        letter == ':'
+            || letter.is_whitespace()
+            || matches!(
+                letter,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{180e}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{feff}'
+            )
+    };
     !text.is_empty()
-        && !text.starts_with(at_an_end)
-        && !text.ends_with(at_an_end)
+        && !text.starts_with(never_at_an_end)
+        && !text.ends_with(never_at_an_end)
         && !text.chars().any(|letter| {
             letter.is_control() || matches!(letter, '\u{200b}' | '\u{2060}' | '\u{feff}')
         })
@@ -458,12 +473,32 @@ fn folders_of(list: Option<&Value>, name: &str) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_configuration;
+    use super::{is_property_name, parse_configuration};
     use serde_json::Value;
 
     /// The cases that the TypeScript implementation reads too
     /// (`apps/plugin/src/publishing/configuration.spec.ts`).
     const CASES: &str = include_str!("../../fixtures/canonical/configuration.json");
+
+    /// The same list as in `configuration.spec.ts`: such an entry looks right
+    /// and hides nothing.
+    #[test]
+    fn a_character_that_does_not_show_is_refused_at_both_ends_of_a_property_name() {
+        for (first, last) in [
+            ('\u{ad}', '\u{ad}'),
+            ('\u{61c}', '\u{61c}'),
+            ('\u{180e}', '\u{180e}'),
+            ('\u{200b}', '\u{200f}'),
+            ('\u{202a}', '\u{202e}'),
+            ('\u{2060}', '\u{206f}'),
+            ('\u{feff}', '\u{feff}'),
+        ] {
+            for letter in first..=last {
+                assert!(!is_property_name(&format!("lent_to{letter}")), "{letter:?}");
+                assert!(!is_property_name(&format!("{letter}lent_to")), "{letter:?}");
+            }
+        }
+    }
 
     #[test]
     fn reads_and_refuses_the_texts_of_the_shared_cases() {
