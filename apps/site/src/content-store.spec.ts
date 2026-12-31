@@ -4,13 +4,17 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attachmentPath } from '@dsebastien-website/resolver'
 import { rejectionOf } from '@dsebastien-website/testing'
+import { PrivatePropertiesError } from './note-properties.ts'
+import * as contentStoreModule from './content-store.ts'
 import {
     readClassLists,
+    readCleanedNote,
     readHomeTopics,
     readStartHere,
     readImportRun,
     readNoindexFolders,
     readPublication,
+    readPublicNote,
     readPublishedNotes,
     readRedirectList
 } from './content-store.ts'
@@ -509,6 +513,45 @@ describe('unpublished notes of a content store', () => {
 // The redirect list (issue 44): a private file of the content store that only
 // the build reads. A list that cannot be read stops the build, with the name
 // of the file and no old path of it.
+// The one read of a cleaned note for an output (issue 6, R217): no caller can
+// get the private properties, whose rules are in `private-properties.ts`.
+describe('the cleaned note of a published note', () => {
+    /** Writes a cleaned note into the content store of the test. */
+    async function cleanedNote(text: string): Promise<void> {
+        await contentStore({})
+        await Bun.write(join(folder ?? '', 'notes', 'Games', 'Beehive.md'), text)
+    }
+
+    test('is its public text, without the private properties', async () => {
+        await cleanedNote('---\nrating: 8\nlent_to: "[[Ada Quill]]"\n---\n\n# Beehive\n')
+        const text = '---\nrating: 8\n---\n\n# Beehive\n'
+        expect(await readCleanedNote('Games/Beehive.md')).toBe(text)
+        expect(await readPublicNote('Games/Beehive.md')).toEqual({ text, hadPrivate: true })
+    })
+
+    test('is the text of the content store when it names no private property', async () => {
+        const text = '---\nrating: 8\n---\n\nThe word lent_to.\n'
+        await cleanedNote(text)
+        expect(await readCleanedNote('Games/Beehive.md')).toBe(text)
+        expect(await readPublicNote('Games/Beehive.md')).toEqual({ text, hadPrivate: false })
+    })
+
+    test('has no other reader: a new one must give the public text too', () => {
+        const readers = Object.keys(contentStoreModule).filter((name) => /note$/iu.test(name))
+        expect(readers.sort()).toEqual(['readCleanedNote', 'readPublicNote'])
+    })
+
+    test('is refused when its private property cannot be taken out, and a missing file is another error', async () => {
+        await cleanedNote('---\n- lent_to: Ada\n---\n')
+        const errorOf = (path: string): Promise<unknown> =>
+            readCleanedNote(path).catch((error: unknown) => error)
+        expect(await errorOf('Games/Beehive.md')).toBeInstanceOf(PrivatePropertiesError)
+        const missing = await errorOf('Games/None.md')
+        expect(missing).toBeInstanceOf(Error)
+        expect(missing).not.toBeInstanceOf(PrivatePropertiesError)
+    })
+})
+
 describe('the redirect list of a content store', () => {
     test('is the list of redirects.json', async () => {
         await contentStore({})

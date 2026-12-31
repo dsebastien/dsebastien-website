@@ -19,7 +19,8 @@ const notes = (): Loader => {
         generateId: ({ entry }) => entry
     })
     // A note whose properties cannot be read never stops the build (issue
-    // 224): its entry has no data, and the build leaves its page out.
+    // 224): its entry has no data, and the build leaves its page out. No
+    // entry holds a private property (issue 6).
     return {
         ...inner,
         load: (context) => {
