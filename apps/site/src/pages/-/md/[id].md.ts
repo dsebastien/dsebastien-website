@@ -1,6 +1,5 @@
 import type { APIRoute, GetStaticPaths } from 'astro'
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
-import { readCleanedNote } from '../../../content-store.ts'
 import { markdownFormOf } from '../../../header-block.ts'
 import { publishedSite } from '../../../published-site.ts'
 
@@ -56,7 +55,7 @@ async function formOf(id: string, props: Props): Promise<string> {
         )
     }
     return markdownFormOf(
-        await readCleanedNote(props.vaultPath),
+        await site.cleanedNoteOf(props.vaultPath),
         {
             title: site.headerOf(props.vaultPath).heading,
             url,

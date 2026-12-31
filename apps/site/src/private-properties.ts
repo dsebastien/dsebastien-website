@@ -10,9 +10,12 @@ import {
     Parser,
     visit,
     type Alias,
+    type Scalar,
     type YAMLMap
 } from 'yaml'
+import { smallLetters } from '@dsebastien-website/resolver'
 import { marksOf } from '../../plugin/src/publishing/frontmatter.ts'
+import { foldedForm } from '../../plugin/src/publishing/names.ts'
 import { PrivatePropertiesError, readProperties, YAML_OPTIONS } from './note-properties.ts'
 
 // The public text of a cleaned note (issue 6, R217, business rule 14): the
@@ -30,66 +33,104 @@ import { PrivatePropertiesError, readProperties, YAML_OPTIONS } from './note-pro
 // A note that names a private key and that cannot be read this way is refused
 // (`PrivatePropertiesError`), never given as it is.
 //
+// The names come from the configuration of the content store
+// (`readPrivateProperties()` of `content-store.ts`). A name of the list is
+// compared as it is: its signs are a part of it, and only the signs around the
+// name that a note has are passed over.
+//
 // No script of a page imports this module: a page never holds the keys.
 
-/** The private properties of the site: no output holds one of them, or its value. */
-export const PRIVATE_PROPERTIES: readonly string[] = ['lent_to', 'pledged_via']
+/** A name with a letter in it: what stands around it can be signs only. */
+const WITH_LETTER = /[\p{L}\p{N}_]/u
 
-/** The text with its ASCII capital letters in small letters: Obsidian reads the name of a property so. */
-function asciiLower(text: string): string {
-    return text.replace(/[A-Z]/gu, (letter) => letter.toLowerCase())
+/** The letters of a name that YAML can write in another way: a space, a quote and a slash. */
+const WITH_FORMS = /[\s'"\\/]/u
+
+/** The expression that finds a name in YAML, also in a text in quotes: `it''s`, `\"`, a space that is a line end. */
+function formsOf(name: string): string {
+    return Array.from(name, (letter) => {
+        if (/\s/u.test(letter)) return '(?:\\\\?\\s|\\\\[_lp])+'
+        if (letter === "'") return "''?"
+        const same = RegExp.escape(letter)
+        return WITH_FORMS.test(letter) ? `\\\\?${same}` : same
+    }).join('')
 }
 
-/** The signs and the spaces around a name. */
-const AROUND = /^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu
-
 /**
- * The name of a property without the signs and the spaces around it: with one
- * sign too many (`lent_to::`), a private property is still private. A name of
- * signs only stays.
+ * The text in the folded form (`foldedForm()`), but for the letters that an
+ * expression with the flag `i` takes as the same: the ASCII capitals and the
+ * two small forms of sigma. The folded form reads each letter in a table,
+ * which is slow for the properties of all the notes.
  */
-function bareName(name: string): string {
-    const bare = name.replace(AROUND, '')
-    return asciiLower(bare === '' ? name.trim() : bare)
+function foldedText(text: string): string {
+    if (/^[\0-\x7f]*$/u.test(text)) return text
+    return text
+        .normalize('NFC')
+        .replace(/[A-Z](?=[^\0-\x7f])|[^\0-\x7f]+/gu, smallLetters)
+        .normalize('NFC')
 }
 
 /** The names of the private properties, and the questions about them. */
 class PrivateKeys {
-    readonly #names: ReadonlySet<string>
+    /** True when YAML can write one of the names in more than one way: a count of a name is not sure then. */
+    readonly haveForms: boolean
+    readonly #name: RegExp
     readonly #anywhere: RegExp
     readonly #asWord: RegExp
 
     constructor(keys: readonly string[]) {
-        this.#names = new Set(keys.map(bareName))
-        const names = [...this.#names].map((name) => RegExp.escape(name)).join('|')
-        this.#anywhere = new RegExp(names, 'iu')
+        const folded = keys.map(foldedForm)
+        this.haveForms = folded.some((name) => WITH_FORMS.test(name))
+        // With a sign too many around it (`lent_to::`), a private property is still private.
+        const names = folded.map((name) => {
+            const around = WITH_LETTER.test(name) ? '[^\\p{L}\\p{N}_]*' : '\\s*'
+            return `${around}${RegExp.escape(name)}${around}`
+        })
+        this.#name = new RegExp(`^(?:${names.join('|')})$`, 'iu')
         // A letter before the name makes a longer name, but not the one of an escape (`\nlent_to`).
+        const forms = folded.map(formsOf).join('|')
+        this.#anywhere = new RegExp(
+            `(?:(?<=\\\\.)|(?<![\\p{L}\\p{N}_]))(?:${forms})(?![\\p{L}\\p{N}_])`,
+            'iu'
+        )
         this.#asWord = new RegExp(
-            `(?:(?<=\\\\.)|(?<![\\p{L}\\p{N}_]-*))(?:${names})(?!-*[\\p{L}\\p{N}_])`,
+            `(?:(?<=\\\\.)|(?<![\\p{L}\\p{N}_]-*))(?:${forms})(?!-*[\\p{L}\\p{N}_])`,
             'giu'
         )
     }
 
-    has(name: string | undefined): boolean {
-        return name !== undefined && this.#names.has(bareName(name))
+    /** True when a property of this name is private, in any letter case and Unicode form. */
+    has(name: string): boolean {
+        return this.#name.test(foldedForm(name))
     }
 
     /** True when the YAML holds a private name anywhere, also behind the escapes of a text in double quotes. */
     areIn(yaml: string): boolean {
-        return this.#anywhere.test(yaml.includes('\\') ? unescaped(yaml) : yaml)
+        if (this.#anywhere.test(foldedText(yaml))) return true
+        return yaml.includes('\\') && this.#anywhere.test(foldedText(unescaped(yaml)))
     }
 
     /** How often a text names a private property, and not only a longer name that holds it. */
     countIn(text: string): number {
-        return [...unescaped(text).matchAll(this.#asWord)].length
+        return [...foldedText(unescaped(text)).matchAll(this.#asWord)].length
     }
+}
+
+/** The names of each list, made one time: a build reads each note with the same list. */
+const madeKeys = new WeakMap<readonly string[], PrivateKeys>()
+
+function keysOf(list: readonly string[]): PrivateKeys {
+    const made = madeKeys.get(list) ?? new PrivateKeys(list)
+    madeKeys.set(list, made)
+    return made
 }
 
 /** The text with its joined lines and the escapes of YAML that can stand for a letter of a key read. */
 function unescaped(text: string): string {
     return text.replace(
-        /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|\r?\n[ \t]*)/gu,
-        (_escape, two?: string, four?: string, eight?: string) => {
+        /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|\r?\n[ \t]*|\\)/gu,
+        (escape: string, two?: string, four?: string, eight?: string) => {
+            if (escape === '\\\\') return escape
             const code = Number.parseInt(two ?? four ?? eight ?? '', 16)
             return code <= 0x10ffff ? String.fromCodePoint(code) : ''
         }
@@ -203,9 +244,11 @@ function withoutRegularLines(yaml: string, keys: PrivateKeys): string | undefine
         // The last item is the empty text after the last line end.
         const isLast = index + 2 === lines.length
         const ends = isLast || KEY_LINE.test(lines[index + 1] ?? '')
-        if (!ends || !keys.has(REGULAR_LINE.exec(line)?.[1])) return undefined
+        if (!ends || !keys.has(REGULAR_LINE.exec(line)?.[1] ?? '')) return undefined
     }
-    return staying.join('\n')
+    const open = staying.join('\n')
+    // A name with a space can be on two lines.
+    return keys.areIn(open) ? undefined : open
 }
 
 /** The places of the comments of the YAML: a `#` inside a text is none. */
@@ -228,7 +271,12 @@ function commentsOf(yaml: string): number[] {
  * next property stay, and so do the comments below them, but for a comment
  * that is indented more than the key: it belongs to the value.
  */
-function withoutLines(yaml: string, map: YAMLMap.Parsed | null, keys: PrivateKeys): string {
+function withoutLines(
+    yaml: string,
+    map: YAMLMap.Parsed | null,
+    keys: PrivateKeys,
+    leavingNames: ReadonlySet<string>
+): string {
     const lines = yaml.split(/(?<=\n)/u)
     const lineOf = (at: number): number => yaml.slice(0, at).split('\n').length - 1
     const indentOf = (line: number): number => lines[line]?.search(/\S/u) ?? 0
@@ -244,7 +292,7 @@ function withoutLines(yaml: string, map: YAMLMap.Parsed | null, keys: PrivateKey
     }
     const pairs = map === null || map.flow === true ? [] : map.items
     for (const [index, pair] of pairs.entries()) {
-        if (!isScalar(pair.key) || !keys.has(String(pair.key.value))) continue
+        if (!isScalar(pair.key) || !leavingNames.has(readName(pair.key))) continue
         const next = pairs[index + 1]
         const first = lineOf(pair.key.range[0])
         const end = next === undefined ? lines.length : lineOf(next.key.range[0])
@@ -261,18 +309,24 @@ function withoutLines(yaml: string, map: YAMLMap.Parsed | null, keys: PrivateKey
     return lines.filter((_line, index) => !leaving.has(index)).join('')
 }
 
+/** The name of a property as the reader gives it: `1.0` is `1`, and `null` with no quotes is an empty name. */
+function readName(key: Scalar): string {
+    const value = key.value as string | number | bigint | boolean | null
+    return value === null ? '' : String(value)
+}
+
 /**
  * The value of a property without the private keys at any depth. A value that
  * is no text, number, list or map of keys (a set, bytes) refuses the note.
  */
-function publicValue(value: unknown, keys: PrivateKeys): unknown {
-    if (Array.isArray(value)) return value.map((item) => publicValue(item, keys))
+function publicValue(value: unknown, leavingNames: ReadonlySet<string>): unknown {
+    if (Array.isArray(value)) return value.map((item) => publicValue(item, leavingNames))
     if (typeof value !== 'object' || value === null) return value
     if (Object.getPrototypeOf(value) !== Object.prototype) throw new PrivatePropertiesError()
     return Object.fromEntries(
         Object.entries(value)
-            .filter(([key]) => !keys.has(key))
-            .map(([key, item]) => [key, publicValue(item, keys)])
+            .filter(([key]) => !leavingNames.has(key))
+            .map(([key, item]) => [key, publicValue(item, leavingNames)])
     )
 }
 
@@ -316,25 +370,31 @@ function parsedText(text: string, block: Block, keys: PrivateKeys): string {
     const { contents } = document
     let isClear = contents === null || isMap(contents)
     const aliases: Alias[] = []
+    const leavingNames = new Set<string>()
     visit(document, {
-        // A list or a map as a key is a text for the reader, which could hold a private key.
-        Pair: (_place, { key }) => {
-            if (isCollection(isAlias(key) ? key.resolve(document) : key)) isClear = false
+        Pair: (_place, pair) => {
+            const key = isAlias(pair.key) ? pair.key.resolve(document) : pair.key
+            // A list or a map as a key is a text for the reader, which could hold a private key.
+            if (isCollection(key)) isClear = false
+            if (!isScalar(key)) return
+            const name = readName(key)
+            if (keys.has(key.source ?? name) || keys.has(name)) leavingNames.add(name)
         },
         Alias: (_place, alias) => {
             aliases.push(alias)
         }
     })
     if (!isClear) throw new PrivatePropertiesError()
-    const expected = publicValue(readProperties(text), keys)
+    const expected = publicValue(readProperties(text), leavingNames)
     // The public values can name a private key too. An alias repeats a value,
     // and `unescaped()` joins the line below a backslash also where it is only
     // a sign: the numbers cannot be compared then, and no name may be left.
     const isUncertain = aliases.length > 0 || /\\\r?\n/u.test(yaml)
     const allowed = isUncertain ? 0 : keys.countIn(JSON.stringify(expected))
-    const lines = withoutLines(yaml, isMap(contents) ? contents : null, keys)
+    const lines = withoutLines(yaml, isMap(contents) ? contents : null, keys, leavingNames)
     const result = withYaml(text, block, lines)
-    if (keys.countIn(lines) <= allowed && hasProperties(result, expected)) return result
+    const isPublic = keys.countIn(lines) <= allowed && !(keys.haveForms && keys.areIn(lines))
+    if (isPublic && hasProperties(result, expected)) return result
     const written = withYaml(text, block, yamlOf(expected, yaml))
     if (hasProperties(written, expected)) return written
     throw new PrivatePropertiesError()
@@ -342,16 +402,17 @@ function parsedText(text: string, block: Block, keys: PrivateKeys): string {
 
 /**
  * The public text of a cleaned note: the text without the properties of these
- * keys, in any case of their ASCII letters. A note that names none of them in
- * its properties comes back as the same string, and is not parsed.
+ * names, in any letter case and any Unicode form (`foldedForm()`), and with
+ * any signs around them. A note that names none of them in its properties
+ * comes back as the same string, and is not parsed.
  *
  * @param text the text of the cleaned note
- * @param keys the names of the private properties
+ * @param keys the names of the private properties (`readPrivateProperties()`)
  * @throws PrivatePropertiesError when the note names one and cannot be read without it
  */
 export function publicTextOf(text: string, keys: readonly string[]): string {
     if (keys.length === 0) return text
-    const names = new PrivateKeys(keys)
+    const names = keysOf(keys)
     const block = propertiesWith(text, names)
     if (block === undefined) return text
     const regular = withoutRegularLines(text.slice(block.start, block.end), names)

@@ -17,7 +17,6 @@ import { fileNoteTypes } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { createMcpServer, MCP_PATH } from '../worker/mcp/server.ts'
 import { createWorker } from '../worker/worker.ts'
-import { PRIVATE_PROPERTIES } from './private-properties.ts'
 import { startSiteBuild } from './test-build.ts'
 
 // The private properties are in no output of the site (issue 6, R217, TEST-26):
@@ -26,6 +25,12 @@ import { startSiteBuild } from './test-build.ts'
 // written. The two outputs must be the same in every byte: so no link, no
 // related note, no order and no number tells that a note has one. A second
 // check looks for the names and the values in every file, also unpacked.
+//
+// The store of these two sites has no list of private properties, so the list
+// is the one of the start. A third site has a list that the author made: it
+// hides another property, and it shows the ones that are not in the list. The
+// first site is built after it on the same cache of Astro, so the entries that
+// this cache keeps of the notes come from the other list.
 const SITE = fileURLToPath(new URL('..', import.meta.url))
 
 const GAMES = '20 Library/20.06 Games'
@@ -46,6 +51,12 @@ const SECRETS = [
     'tamsinwick'
 ]
 
+/** The private properties when no list is in the configuration (R218). */
+const PRIVATE_PROPERTIES = ['lent_to', 'pledged_via']
+
+/** The property that the list of the third site hides: its name and its value, in small letters. */
+const ROW_MARK = ['row mark', 'brackenfold']
+
 /** The names of the private properties as the panel of the properties shows a name. */
 const SHOWN_NAMES = ['lent to', 'pledged via']
 
@@ -62,6 +73,7 @@ const ADDED: Readonly<Record<string, readonly string[]>> = {
         'P   - Perpetua Hollowmere',
         'P   - "[[mirabelwort.pdf]]"',
         'rating: 8',
+        'Row mark: Brackenfold',
         '---',
         '',
         '# Beehive',
@@ -132,9 +144,17 @@ interface Built {
 const made: { stores: TestStores[]; folders: string[] } = { stores: [], folders: [] }
 let hidden: Built | undefined
 let bare: Built | undefined
+let listed: Built | undefined
 
-/** Publishes the vault with the invented games, and builds its site. */
-async function build(withPrivate: boolean): Promise<Built> {
+/** A content store with the invented games, and the folder of its sites. */
+interface Published {
+    readonly stores: TestStores
+    readonly contentStore: string
+    readonly folder: string
+}
+
+/** Publishes the vault with the invented games. */
+async function published(withPrivate: boolean): Promise<Published> {
     const stores = await makeMemoryStores()
     made.stores.push(stores)
     const vault = await copyFixtureVault(stores)
@@ -179,14 +199,28 @@ async function build(withPrivate: boolean): Promise<Built> {
     await mkdir(cache, { recursive: true })
     const folder = await mkdtemp(join(cache, 'private-properties-spec-'))
     made.folders.push(folder)
-    const dir = join(folder, 'dist')
-    // The two builds run at the same time, so each has a cache of its own.
+    return { stores, contentStore, folder }
+}
+
+/** Builds the site of a content store, with this list in its configuration, or with none. */
+async function build(
+    { stores, contentStore, folder }: Published,
+    privateProperties?: readonly string[]
+): Promise<Built> {
+    const configuration = join(contentStore, 'configuration.json')
+    const before = JSON.parse(await readFile(configuration, 'utf8')) as object
+    expect(before).not.toHaveProperty('privateProperties')
+    await writeFile(configuration, JSON.stringify({ ...before, privateProperties }))
+    const dir = join(folder, privateProperties === undefined ? 'dist' : 'dist-of-the-list')
+    // Two stores are built at the same time, so each has a cache of its own.
     const child = startSiteBuild(dir, {
         env: { CONTENT_STORE: contentStore, SITE_CACHE_FOLDER: join(folder, 'cache') },
         stdout: 'ignore',
         stderr: 'inherit'
     })
-    return { stores, contentStore, dir, exitCode: await child.exited }
+    const exitCode = await child.exited
+    await writeFile(configuration, JSON.stringify(before))
+    return { stores, contentStore, dir, exitCode }
 }
 
 function ready(site: Built | undefined): Built {
@@ -248,7 +282,15 @@ async function entryOf(site: Built, path: string): Promise<Entry> {
 }
 
 beforeAll(async () => {
-    ;[hidden, bare] = await Promise.all([build(true), build(false)])
+    const withPrivate = async (): Promise<void> => {
+        const store = await published(true)
+        listed = await build(store, ['Row mark'])
+        hidden = await build(store)
+    }
+    const withNone = async (): Promise<void> => {
+        bare = await build(await published(false))
+    }
+    await Promise.all([withPrivate(), withNone()])
 }, 600_000)
 
 afterAll(async () => {
@@ -307,6 +349,22 @@ describe('the private properties of the published notes', () => {
         const files = await filesOf(site.dir)
         expect([...files.keys()].filter((name) => name.includes(id))).toEqual([])
         expect(filesWith(files, ['a game that no page shows'])).toEqual([])
+    })
+})
+
+describe('a list of private properties that the author made', () => {
+    test('hides its own property, and no other one', async () => {
+        const site = ready(listed)
+        const files = await filesOf(site.dir)
+        expect(filesWith(files, ROW_MARK)).toEqual([])
+        const { id } = await entryOf(site, BEEHIVE)
+        // The site with no list shows the property that this list hides.
+        const other = await filesOf(ready(hidden).dir)
+        for (const output of [`-/note/${id}.html`, `-/md/${id}.md`]) {
+            expect(filesWith(files, ['osmund vexleytarn'])).toContain(output)
+            expect(filesWith(files, ['perpetua hollowmere'])).toContain(output)
+            expect(filesWith(other, ['brackenfold'])).toContain(output)
+        }
     })
 })
 

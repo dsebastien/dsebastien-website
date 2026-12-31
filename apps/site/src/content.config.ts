@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url'
 import { defineCollection } from 'astro:content'
-import { contentStoreFolder, notesFolder } from './content-store.ts'
+import { contentStoreFolder, notesFolder, readPrivateProperties } from './content-store.ts'
 import { notesLoader } from './notes-loader.ts'
 
 // The cleaned notes of the content store, as a content collection. A build
@@ -11,6 +11,6 @@ const loader =
         ? { name: 'no-content-store', load: () => Promise.resolve() }
         : // A URL, not a path: Astro reads a Windows path (`C:\...`) as a
           // URL with the scheme `c:`, and the build stops.
-          notesLoader(pathToFileURL(notesFolder()))
+          notesLoader(pathToFileURL(notesFolder()), () => readPrivateProperties())
 
 export const collections = { notes: defineCollection({ loader }) }

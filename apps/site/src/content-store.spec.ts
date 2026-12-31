@@ -13,6 +13,7 @@ import {
     readStartHere,
     readImportRun,
     readNoindexFolders,
+    readPrivateProperties,
     readPublication,
     readPublicNote,
     readPublishedNotes,
@@ -516,6 +517,8 @@ describe('unpublished notes of a content store', () => {
 // The one read of a cleaned note for an output (issue 6, R217): no caller can
 // get the private properties, whose rules are in `private-properties.ts`.
 describe('the cleaned note of a published note', () => {
+    const KEYS = ['lent_to', 'pledged_via']
+
     /** Writes a cleaned note into the content store of the test. */
     async function cleanedNote(text: string): Promise<void> {
         await contentStore({})
@@ -525,15 +528,21 @@ describe('the cleaned note of a published note', () => {
     test('is its public text, without the private properties', async () => {
         await cleanedNote('---\nrating: 8\nlent_to: "[[Ada Quill]]"\n---\n\n# Beehive\n')
         const text = '---\nrating: 8\n---\n\n# Beehive\n'
-        expect(await readCleanedNote('Games/Beehive.md')).toBe(text)
-        expect(await readPublicNote('Games/Beehive.md')).toEqual({ text, hadPrivate: true })
+        expect(await readCleanedNote('Games/Beehive.md', KEYS)).toBe(text)
+        expect(await readPublicNote('Games/Beehive.md', KEYS)).toEqual({ text, hadPrivate: true })
+    })
+
+    test('is the text of the content store when the list is empty', async () => {
+        const text = '---\nrating: 8\nlent_to: "[[Ada Quill]]"\n---\n\n# Beehive\n'
+        await cleanedNote(text)
+        expect(await readPublicNote('Games/Beehive.md', [])).toEqual({ text, hadPrivate: false })
     })
 
     test('is the text of the content store when it names no private property', async () => {
         const text = '---\nrating: 8\n---\n\nThe word lent_to.\n'
         await cleanedNote(text)
-        expect(await readCleanedNote('Games/Beehive.md')).toBe(text)
-        expect(await readPublicNote('Games/Beehive.md')).toEqual({ text, hadPrivate: false })
+        expect(await readCleanedNote('Games/Beehive.md', KEYS)).toBe(text)
+        expect(await readPublicNote('Games/Beehive.md', KEYS)).toEqual({ text, hadPrivate: false })
     })
 
     test('has no other reader: a new one must give the public text too', () => {
@@ -544,7 +553,7 @@ describe('the cleaned note of a published note', () => {
     test('is refused when its private property cannot be taken out, and a missing file is another error', async () => {
         await cleanedNote('---\n- lent_to: Ada\n---\n')
         const errorOf = (path: string): Promise<unknown> =>
-            readCleanedNote(path).catch((error: unknown) => error)
+            readCleanedNote(path, KEYS).catch((error: unknown) => error)
         expect(await errorOf('Games/Beehive.md')).toBeInstanceOf(PrivatePropertiesError)
         const missing = await errorOf('Games/None.md')
         expect(missing).toBeInstanceOf(Error)
@@ -799,5 +808,51 @@ describe('the lists of the content classes of a content store', () => {
             expect(message).toBe(kind)
             expect(message.toLowerCase()).not.toContain('shed-secret')
         }
+    })
+})
+
+// The private properties (issue 6, R218): the optional list of
+// configuration.json. A list that is not there is never an empty list.
+describe('the private properties of a content store', () => {
+    /** The list, with this value as the configuration of the content store. */
+    async function listOf(value: unknown): Promise<readonly string[]> {
+        await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify(value))
+        return await readPrivateProperties()
+    }
+
+    test('are the list privateProperties of configuration.json, in its order', async () => {
+        await contentStore({})
+        const privateProperties = ['Shelf mark', 'lent_to', 'price']
+        expect(await listOf({ denyList: [], privateProperties })).toEqual(privateProperties)
+    })
+
+    test('are none when the author made the list empty', async () => {
+        await contentStore({})
+        expect(await listOf({ denyList: [], privateProperties: [] })).toEqual([])
+    })
+
+    test('are the two of the start without the list, without the file, and without a content store', async () => {
+        const start = ['lent_to', 'pledged_via']
+        expect(await readPrivateProperties()).toEqual(start)
+        await contentStore({})
+        expect(await readPrivateProperties()).toEqual(start)
+        expect(await listOf({ denyList: [] })).toEqual(start)
+    })
+
+    test('stop the build when the list is wrong, with no name in the message', async () => {
+        await contentStore({})
+        const wrong: [unknown, string][] = [
+            [['shed-secret:'], 'an entry of the private properties is not a property name'],
+            [['shed-secret', 'Shed-Secret'], 'the private properties name an entry two times'],
+            [['Tags'], 'an entry of the private properties is a property that the site needs'],
+            ['shed-secret', 'the private properties must be a list of property names'],
+            [null, 'the private properties must be a list of property names']
+        ]
+        for (const [privateProperties, kind] of wrong) {
+            const message = await rejectionOf(listOf({ denyList: [], privateProperties }))
+            expect(message).toBe(`configuration.json: ${kind}`)
+        }
+        await Bun.write(join(folder ?? '', 'configuration.json'), '{ "privateProperties": [')
+        expect(await rejectionOf(readPrivateProperties())).toContain('configuration.json')
     })
 })

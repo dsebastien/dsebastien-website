@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { rejectionOf } from '@dsebastien-website/testing'
 import type { LoaderContext } from 'astro/loaders'
 import { notesLoader, tolerantEntryTypes } from './notes-loader.ts'
 
@@ -27,9 +28,11 @@ function entryType(fails: boolean) {
     }
 }
 
+const KEYS = ['lent_to', 'pledged_via']
+
 describe('the entry types of the notes', () => {
     test('a note whose properties cannot be read gets no data, and the build goes on', async () => {
-        const types = tolerantEntryTypes(new Map([['.md', entryType(true)]]))
+        const types = tolerantEntryTypes(new Map([['.md', entryType(true)]]), KEYS)
         const info = await types.get('.md')?.getEntryInfo({
             contents: '---\na: 1\na: 2\n---\nText\n',
             fileUrl: new URL('file:///notes/Twice.md')
@@ -41,7 +44,11 @@ describe('the entry types of the notes', () => {
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
             for (const environment of [{}, { WORKERS_CI: '1' }]) {
-                const types = tolerantEntryTypes(new Map([['.md', entryType(true)]]), environment)
+                const types = tolerantEntryTypes(
+                    new Map([['.md', entryType(true)]]),
+                    KEYS,
+                    environment
+                )
                 await types.get('.md')?.getEntryInfo({
                     contents: '',
                     fileUrl: new URL('file:///notes/Twice.md')
@@ -58,7 +65,7 @@ describe('the entry types of the notes', () => {
 
     // The entry of a note holds its public text alone (issue 6, R217).
     test('get the public text of a note, without its private properties', async () => {
-        const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]))
+        const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]), KEYS)
         const info = await types.get('.md')?.getEntryInfo({
             contents: '---\nrating: 8\nlent_to: Ada\npledged_via:\n- Bo\n---\nText\n',
             fileUrl: new URL('file:///notes/Lent.md')
@@ -69,7 +76,7 @@ describe('the entry types of the notes', () => {
     test('never read a note whose private property cannot be taken out, and the warning quotes nothing of it', async () => {
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
-            const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]), {})
+            const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]), KEYS, {})
             const info = await types.get('.md')?.getEntryInfo({
                 contents: '---\n- lent_to: Ada\n---\nText\n',
                 fileUrl: new URL('file:///notes/List.md')
@@ -84,7 +91,7 @@ describe('the entry types of the notes', () => {
     })
 
     test('a note that can be read is as before', async () => {
-        const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]))
+        const types = tolerantEntryTypes(new Map([['.md', entryType(false)]]), KEYS)
         const info = await types.get('.md')?.getEntryInfo({
             contents: 'Text',
             fileUrl: new URL('file:///notes/Fine.md')
@@ -128,7 +135,11 @@ describe('the loader of the notes, over two builds that share the store of Astro
     }
 
     /** One build: the names of the files that it read, after one load of the real loader of Astro. */
-    async function build(store: object, refused: readonly string[]): Promise<string[]> {
+    async function build(
+        store: object,
+        refused: readonly string[],
+        privateProperties = KEYS
+    ): Promise<string[]> {
         const rendered: string[] = []
         const type = {
             extensions: ['.md'],
@@ -159,7 +170,9 @@ describe('the loader of the notes, over two builds that share the store of Astro
         }
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
-            await notesLoader(root).load(context as unknown as LoaderContext)
+            await notesLoader(root, () => Promise.resolve(privateProperties)).load(
+                context as unknown as LoaderContext
+            )
         } finally {
             warn.mockRestore()
         }
@@ -174,6 +187,30 @@ describe('the loader of the notes, over two builds that share the store of Astro
         expect(entries.get('Refused.md')?.['rendered']).toEqual({
             html: '<p>Text of the note.</p>'
         })
+    })
+
+    test('a note that one list of private properties refuses gets its text with another list', async () => {
+        const { entries, store } = storeOfAstro()
+        const list = join(folder, 'List.md')
+        await writeFile(list, '---\n- shelf: Ada\n---\nText of the list.\n')
+        try {
+            await build(store, [], ['shelf'])
+            expect(entries.get('List.md')?.['rendered']).toEqual({ html: '<p></p>' })
+            await build(store, [], ['price'])
+            expect(entries.get('List.md')?.['rendered']).toEqual({
+                html: '<p>Text of the list.</p>'
+            })
+        } finally {
+            await rm(list)
+        }
+    })
+
+    test('a list of private properties that cannot be read stops the build', async () => {
+        const root = pathToFileURL(`${folder}/`)
+        const loader = notesLoader(root, () => Promise.reject(new Error('a wrong list')))
+        const { store } = storeOfAstro()
+        const context = { store, entryTypes: new Map() } as unknown as LoaderContext
+        expect(await rejectionOf(Promise.resolve(loader.load(context)))).toBe('a wrong list')
     })
 
     test('a note that has its text is not rendered again', async () => {

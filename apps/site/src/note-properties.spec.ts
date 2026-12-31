@@ -207,7 +207,8 @@ describe('properties of the notes of a site, kept between two reads', () => {
                 { vaultPath: 'A.md', digest: 'a1' },
                 { vaultPath: 'B.md', digest: 'b1' }
             ],
-            first.read
+            first.read,
+            []
         )
         expect(first.reads).toEqual(['A.md', 'B.md'])
         expect(read.get('A.md')).toEqual({ status: 'one' })
@@ -218,7 +219,8 @@ describe('properties of the notes of a site, kept between two reads', () => {
                 { vaultPath: 'A.md', digest: 'a1' },
                 { vaultPath: 'B.md', digest: 'b1' }
             ],
-            again.read
+            again.read,
+            []
         )
         expect(again.reads).toEqual([])
 
@@ -228,11 +230,30 @@ describe('properties of the notes of a site, kept between two reads', () => {
                 { vaultPath: 'A.md', digest: 'a1' },
                 { vaultPath: 'B.md', digest: 'b2' }
             ],
-            changed.read
+            changed.read,
+            []
         )
         expect(changed.reads).toEqual(['B.md'])
         expect(after.get('A.md')).toEqual({ status: 'one' })
         expect(after.get('B.md')).toEqual({ status: 'three' })
+    })
+
+    // The dev server reads the site at each request (issue 6): a note keeps its
+    // digest when the list of the private properties changes.
+    test('reads each note again with another list of private properties', async () => {
+        const list = ['A.md', 'B.md'].map((vaultPath) => ({ vaultPath, digest: 'x' }))
+        const notes = new NoteProperties()
+        /** The status of a note after a read with this list, and the notes that were read for it. */
+        const readWith = async (names: string[], status: string): Promise<unknown[]> => {
+            const { read, reads } = source({ 'A.md': note(`status: ${status}`) })
+            const properties = await notes.read(list, read, names)
+            return [properties.get('A.md')?.['status'], reads]
+        }
+        expect(await readWith(['price'], 'one')).toEqual(['one', ['A.md', 'B.md']])
+        expect(await readWith(['price'], 'two')).toEqual(['one', []])
+        expect(await readWith(['price', 'lent_to'], 'two')).toEqual(['two', ['A.md', 'B.md']])
+        expect(await readWith([], 'three')).toEqual(['three', ['A.md', 'B.md']])
+        expect(await readWith([], 'four')).toEqual(['three', []])
     })
 
     test('reads a note with no digest each time, and forgets a note that left the site', async () => {
@@ -240,16 +261,17 @@ describe('properties of the notes of a site, kept between two reads', () => {
         const notes = new NoteProperties()
         await notes.read(
             [{ vaultPath: 'A.md' }, { vaultPath: 'B.md', digest: 'b1' }],
-            source(texts).read
+            source(texts).read,
+            []
         )
 
         const second = source(texts)
-        const read = await notes.read([{ vaultPath: 'A.md' }], second.read)
+        const read = await notes.read([{ vaultPath: 'A.md' }], second.read, [])
         expect(second.reads).toEqual(['A.md'])
         expect([...read.keys()]).toEqual(['A.md'])
 
         const third = source(texts)
-        await notes.read([{ vaultPath: 'B.md', digest: 'b1' }], third.read)
+        await notes.read([{ vaultPath: 'B.md', digest: 'b1' }], third.read, [])
         expect(third.reads).toEqual(['B.md'])
     })
 
@@ -263,7 +285,8 @@ describe('properties of the notes of a site, kept between two reads', () => {
                 : Promise.resolve(note('status: one'))
         const read = await notes.read(
             [{ vaultPath: 'Private.md', digest: 'x' }, { vaultPath: 'Fine.md' }],
-            reader
+            reader,
+            []
         )
 
         expect([...read.keys()]).toEqual(['Fine.md'])
@@ -276,7 +299,7 @@ describe('properties of the notes of a site, kept between two reads', () => {
             }
         ])
         const missing = (): Promise<string> => Promise.reject(new Error('no such file'))
-        expect(await rejectionOf(notes.read([{ vaultPath: 'Gone.md' }], missing))).toContain(
+        expect(await rejectionOf(notes.read([{ vaultPath: 'Gone.md' }], missing, []))).toContain(
             'no such file'
         )
     })
@@ -293,7 +316,8 @@ describe('properties of the notes of a site, kept between two reads', () => {
                 'Broken.md': note('a: [one'),
                 'Twice.md': note('tags: one\ntitle: Two\ntags: three'),
                 'Fine.md': note('status: one')
-            }).read
+            }).read,
+            []
         )
 
         expect([...read.keys()]).toEqual(['Fine.md'])

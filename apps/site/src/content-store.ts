@@ -11,6 +11,7 @@ import {
 import {
     CONFIGURATION_FILE,
     ConfigurationError,
+    DEFAULT_PRIVATE_PROPERTIES,
     parseConfiguration,
     type Configuration
 } from '../../plugin/src/publishing/configuration.ts'
@@ -18,7 +19,7 @@ import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
 import { isNoteType, type NoteType } from '../../plugin/src/publishing/note-types.ts'
 import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/originals.ts'
 import type { ClassLists } from './content-class.ts'
-import { PRIVATE_PROPERTIES, publicTextOf } from './private-properties.ts'
+import { publicTextOf } from './private-properties.ts'
 
 // The content store as the build reads it (BUILD-01 of the spec). The build
 // never reads the vault: the content store holds the cleaned notes and the
@@ -27,9 +28,10 @@ import { PRIVATE_PROPERTIES, publicTextOf } from './private-properties.ts'
 // configuration of the publishing tool, of which the build reads only the
 // noindex folders (`noindexFolders`, R103), the home topics (`homeTopics`,
 // R153), the note types of the content of other people
-// (`thirdPartyNoteTypes`, R179) and the note types that are all rights
-// reserved (`allRightsReservedNoteTypes`, R182). The last file is the one of
-// the home page (`home.json`, R212), with its "start here" notes.
+// (`thirdPartyNoteTypes`, R179), the note types that are all rights reserved
+// (`allRightsReservedNoteTypes`, R182) and the private properties
+// (`privateProperties`, R218). The last file is the one of the home page
+// (`home.json`, R212), with its "start here" notes.
 //
 // The variable CONTENT_STORE names the folder of a copy of the content store.
 // Without it the site has no note, which is the state of the public CI: the
@@ -617,18 +619,27 @@ export interface PublicNote {
  * without its private properties, which only the content store and the vault
  * hold. It is the one read of a cleaned note, so no output can get them.
  *
+ * @param vaultPath the vault path of the note
+ * @param privateProperties the names of the private properties
+ * (`readPrivateProperties()`), read one time for all the notes
  * @throws PrivatePropertiesError when a private property cannot be taken out:
  * the page of the note is left out (`NoteProperties`)
  */
-export async function readPublicNote(vaultPath: string): Promise<PublicNote> {
+export async function readPublicNote(
+    vaultPath: string,
+    privateProperties: readonly string[]
+): Promise<PublicNote> {
     const stored = await readFile(join(notesFolder(), vaultPath), 'utf8')
-    const text = publicTextOf(stored, PRIVATE_PROPERTIES)
+    const text = publicTextOf(stored, privateProperties)
     return { text, hadPrivate: text !== stored }
 }
 
 /** The text of the cleaned note of a published note, without its private properties (`readPublicNote()`). */
-export async function readCleanedNote(vaultPath: string): Promise<string> {
-    return (await readPublicNote(vaultPath)).text
+export async function readCleanedNote(
+    vaultPath: string,
+    privateProperties: readonly string[]
+): Promise<string> {
+    return (await readPublicNote(vaultPath, privateProperties)).text
 }
 
 /**
@@ -802,4 +813,19 @@ export async function readClassLists(
         thirdParty: configuration?.thirdPartyNoteTypes ?? [],
         allRightsReserved: configuration?.allRightsReservedNoteTypes ?? []
     }
+}
+
+/**
+ * The names of the private properties in the configuration of the content
+ * store (R217, R218): no output of the site shows one of them, or its value.
+ * They are the ones of the start (`DEFAULT_PRIVATE_PROPERTIES`) when the
+ * build has no content store, or the store has no `configuration.json` or no
+ * list: only an empty list that the author made hides nothing.
+ *
+ * @throws when the file cannot be read as a configuration: the build stops
+ */
+export async function readPrivateProperties(
+    store: string | undefined = contentStoreFolder()
+): Promise<readonly string[]> {
+    return (await readConfiguration(store))?.privateProperties ?? DEFAULT_PRIVATE_PROPERTIES
 }

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { extractFrontmatter } from '@astrojs/markdown-remark'
 import {
     parseDocument,
@@ -136,6 +137,7 @@ export function brokenNoteLines(
 
 export class NoteProperties {
     #kept = new Map<string, Kept>()
+    #privateProperties: readonly string[] = []
     #broken: BrokenNote[] = []
 
     /** The notes of the last read whose properties cannot be read, in the order of the notes. */
@@ -153,14 +155,19 @@ export class NoteProperties {
      *
      * @param notes the published notes of the site
      * @param source the public text of the cleaned note of a vault path
+     * @param privateProperties the names of the private properties that the
+     * source leaves out: with another list, every note is read again (issue 6)
      */
     async read(
         notes: readonly NoteOfSite[],
-        source: (vaultPath: string) => Promise<string>
+        source: (vaultPath: string) => Promise<string>,
+        privateProperties: readonly string[]
     ): Promise<Map<string, Readonly<Record<string, unknown>>>> {
         const read = new Map<string, Readonly<Record<string, unknown>>>()
         const kept = new Map<string, Kept>()
         const broken: BrokenNote[] = []
+        if (!isDeepStrictEqual(privateProperties, this.#privateProperties)) this.#kept = new Map()
+        this.#privateProperties = privateProperties
         for (const { vaultPath, digest } of notes) {
             const known = this.#kept.get(vaultPath)
             let properties: Readonly<Record<string, unknown>>

@@ -9,7 +9,7 @@
 
 import { glob, type Loader } from 'astro/loaders'
 import { isCloudBuild } from './build-environment.ts'
-import { PRIVATE_PROPERTIES, publicTextOf } from './private-properties.ts'
+import { publicTextOf } from './private-properties.ts'
 
 /** What the loader gives an entry type to read one file. */
 interface EntryInput {
@@ -30,9 +30,13 @@ function isEntryType(value: unknown): value is EntryType {
     )
 }
 
-/** The entry types of a collection, whose reader gets the public text of a note and never throws. */
+/**
+ * The entry types of a collection, whose reader gets the public text of a
+ * note, without these private properties, and never throws.
+ */
 export function tolerantEntryTypes<Type>(
     types: ReadonlyMap<string, Type>,
+    privateProperties: readonly string[],
     environment: Readonly<Record<string, string | undefined>> = process.env
 ): Map<string, Type> {
     const tolerant = new Map<string, Type>()
@@ -45,7 +49,7 @@ export function tolerantEntryTypes<Type>(
             ...type,
             getEntryInfo: async (input: EntryInput): Promise<unknown> => {
                 try {
-                    const contents = publicTextOf(input.contents, PRIVATE_PROPERTIES)
+                    const contents = publicTextOf(input.contents, privateProperties)
                     return await type.getEntryInfo({ ...input, contents })
                 } catch (error) {
                     console.warn(
@@ -68,8 +72,13 @@ export function tolerantEntryTypes<Type>(
  * page out. No entry holds a private property (issue 6).
  *
  * @param base the folder of the cleaned notes
+ * @param readPrivateProperties the names of the private properties, read at
+ * each load: a list that cannot be read stops the build
  */
-export function notesLoader(base: URL): Loader {
+export function notesLoader(
+    base: URL,
+    readPrivateProperties: () => Promise<readonly string[]>
+): Loader {
     const inner = glob({
         pattern: '**/*.md',
         base,
@@ -79,7 +88,8 @@ export function notesLoader(base: URL): Loader {
     })
     return {
         ...inner,
-        load: (context) => {
+        load: async (context) => {
+            const privateProperties = await readPrivateProperties()
             // Astro reads a note again only when its file changed, so the entry
             // of a note that was refused one time would stay without its text,
             // also when the reader or the list of private properties changed.
@@ -88,10 +98,13 @@ export function notesLoader(base: URL): Loader {
             }
             // The entry types are a part of the context that Astro does not type.
             const types: unknown = Reflect.get(context, 'entryTypes')
-            return inner.load(
+            await inner.load(
                 types instanceof Map
                     ? Object.assign({}, context, {
-                          entryTypes: tolerantEntryTypes(types as ReadonlyMap<string, unknown>)
+                          entryTypes: tolerantEntryTypes(
+                              types as ReadonlyMap<string, unknown>,
+                              privateProperties
+                          )
                       })
                     : context
             )

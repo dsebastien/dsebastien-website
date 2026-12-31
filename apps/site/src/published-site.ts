@@ -9,6 +9,7 @@ import { backlinkList, BACKLINKS_ON_PAGE, type ShownBacklink } from './backlink-
 import {
     readClassLists,
     readCleanedNote,
+    readPrivateProperties,
     readPublicNote,
     readHomeTopics,
     readStartHere,
@@ -160,6 +161,8 @@ export interface PublishedSite {
     readonly canvases: readonly PublishedCanvas[]
     /** The canvases that the author unpublished: the resolver map gives their addresses the gone page. */
     readonly removedCanvases: readonly RemovedCanvas[]
+    /** The cleaned note of a published note, without the private properties of this build (issue 6). */
+    cleanedNoteOf(vaultPath: string): Promise<string>
     /** The HTML of the board and the list of a published canvas (issue 165). */
     canvasPageOf(vaultPath: string): Promise<string>
     /** The Markdown form of a published canvas (issue 172), made in the same step as its page. */
@@ -301,6 +304,10 @@ async function read(): Promise<PublishedSite> {
     const startHere = await readStartHere()
     // The lists of the content classes (R179, R182, issue 274).
     const classLists = await readClassLists()
+    // The private properties (R217, R218), read one time for all the notes.
+    const privateProperties = await readPrivateProperties()
+    const cleanedNoteOf = (vaultPath: string): Promise<string> =>
+        readCleanedNote(vaultPath, privateProperties)
     // The stats page exists only when the content store has stats (issue 58).
     const withStats = (await buildVaultStats()) !== undefined
     for (const unused of unusedNoindexFolders(noindexFolders, [
@@ -314,7 +321,8 @@ async function read(): Promise<PublishedSite> {
     }
     // The properties of each note, read from its cleaned note with every date
     // as the text of the vault (`note-properties.ts`), not from the collection.
-    // A note keeps its properties while its digest does not change (issue 93).
+    // A note keeps its properties while its digest and the list of the private
+    // properties do not change (issues 93 and 6).
     // Each read of a cleaned note also keeps what its post on the main site
     // reads of its properties (issue 55), and the link paths of a note that had
     // private properties (issue 6).
@@ -324,12 +332,13 @@ async function read(): Promise<PublishedSite> {
             return { vaultPath: note.vaultPath, ...(digest === undefined ? {} : { digest }) }
         }),
         async (vaultPath) => {
-            const { text, hadPrivate } = await readPublicNote(vaultPath)
+            const { text, hadPrivate } = await readPublicNote(vaultPath, privateProperties)
             keptPosts.set(vaultPath, postPropertiesOf(text))
             if (hadPrivate) keptLinkPaths.set(vaultPath, new Set(linkPathsOf(text)))
             else keptLinkPaths.delete(vaultPath)
             return text
-        }
+        },
+        privateProperties
     )
     // A note whose properties cannot be read is left out: its page goes
     // offline until it is fixed, and the rest of the site is built (issue 224).
@@ -572,7 +581,7 @@ async function read(): Promise<PublishedSite> {
                           siteNotes,
                           options: pageOptions,
                           readStored: readStoredCanvas,
-                          readNote: readCleanedNote,
+                          readNote: cleanedNoteOf,
                           markup: async (text) => (await renderer.render(text)).code,
                           // The link cards of a video (issue 169) read the previews as the notes do.
                           previews: buildPreviews
@@ -870,6 +879,7 @@ async function read(): Promise<PublishedSite> {
         canvases,
         removedCanvases,
         canvasPageOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).html),
+        cleanedNoteOf,
         canvasMarkdownOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).markdown),
         canvasFileOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).file),
         canvasNoindex: (vaultPath) => noindexCanvases.has(vaultPath),

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { linkPathsOf } from '../../plugin/src/publishing/links.ts'
 import { PrivatePropertiesError, readProperties } from './note-properties.ts'
-import { PRIVATE_PROPERTIES, publicTextOf, withLinkedAttachments } from './private-properties.ts'
+import { publicTextOf, withLinkedAttachments } from './private-properties.ts'
 
 // The public text of a cleaned note (issue 6, R217, business rule 14): the
 // text without its private properties. Every case compares the whole text, in
@@ -78,12 +78,6 @@ function refusalOf(text: string): string {
     }
     throw new Error('the text was not refused')
 }
-
-describe('the private properties of the site', () => {
-    test('are the two of the decision of the author', () => {
-        expect(PRIVATE_PROPERTIES).toEqual(['lent_to', 'pledged_via'])
-    })
-})
 
 describe('a note that names no private property', () => {
     test('comes back as the same text, also when its properties cannot be read', () => {
@@ -775,11 +769,150 @@ describe('the public text of a note', () => {
         expect(publicTextOf(text, ['storage_place'])).toBe(text)
         expect(publicTextOf(text, [])).toBe(text)
     })
+})
 
-    test('reads the names of the list as the ones of a note, and a name of signs only as it is', () => {
-        const text = note(['★: 1', 'rating:: 8', '☆: 2'], ['Text.'])
-        expect(publicTextOf(text, [' Rating:'])).toBe(note(['★: 1', '☆: 2'], ['Text.']))
-        expect(publicTextOf(text, ['★'])).toBe(note(['rating:: 8', '☆: 2'], ['Text.']))
+/** A name of the list, the properties of a note that it hides, and the ones that it leaves. */
+type NameCase = readonly [
+    title: string,
+    entry: string,
+    hidden: readonly string[],
+    open: readonly string[]
+]
+
+// A property is private when its name is a name of the list, in any letter
+// case and in any Unicode form, also with signs around it. The signs of the
+// name of the list are a part of it.
+describe('the names of the list', () => {
+    const caron = '\u030C'
+    const nameCases: readonly NameCase[] = [
+        [
+            'in any letter case and Unicode form, for any script',
+            'Pr\u00EAt\u00E9_\u00E0',
+            [
+                'PR\u00CAT\u00C9_\u00C0: Ada',
+                'pre\u0302te\u0301_a\u0300: Ada',
+                '"PRE\u0302TE\u0301_\\u00c0": Ada'
+            ],
+            ['prete_a: 1', 'pr\u00EAt\u00E9_: 2', 'pr\u00EAt\u00E9_\u00E0s: 3']
+        ],
+        [
+            'that the list has with a letter and its accent apart',
+            'pre\u0302te\u0301',
+            ['Pr\u00EAt\u00E9: Ada', 'PRE\u0302TE\u0301:: Ada'],
+            ['prete: 1']
+        ],
+        [
+            'whose small letter is another number of letters',
+            'J\u030Cam \u0130z',
+            [`J${caron}AM \u0130Z: Ada`, '\u01F0am i\u0307z: Ada'],
+            ['jam iz: 1']
+        ],
+        [
+            'with a letter that has two small forms',
+            '\u039F\u0394\u039F\u03A3',
+            ['\u03BF\u03B4\u03BF\u03C2: Ada', '\u03BF\u03B4\u03BF\u03C3: Ada'],
+            ['\u03BF\u03B4\u03BF: 1']
+        ],
+        [
+            'with a space',
+            'Lent to',
+            [
+                'lent to: Ada',
+                '"LENT TO": [Ada]',
+                "' lent to ' : Ada",
+                '"lent\\ to": Ada',
+                '"lent\\x20to:": Ada',
+                '? "lent\n  to"\n: Ada',
+                '? lent\n  to\n: Ada',
+                '? "lent \\\n  to"\n: Ada'
+            ],
+            ['lent_to: 1', 'lent  to: 2', 'lentto: 3', 'silent to: 4', 'lent tom: 5']
+        ],
+        [
+            'with a colon',
+            'with: whom',
+            ['"with: whom": Ada', "'With: Whom:': Ada", '? "with:\n  whom"\n: Ada'],
+            ['with: 1', 'whom: 2', 'with:whom: 3']
+        ],
+        [
+            'with a single quote',
+            "friend's",
+            ["friend's: Ada", "'friend''s': Ada", '"Friend\'s": Ada', '"friend\\x27s": Ada'],
+            ['friends: 1', 'friend: 2', "friend''s: 3"]
+        ],
+        [
+            'with double quotes, a slash and a backslash',
+            'my "a/b\\c"',
+            ['my "a/b\\c": Ada', '"my \\"a\\/b\\\\c\\"": Ada', '\'My "A/B\\C"\': Ada'],
+            ['my ab\\c: 1', '"my \\"a/b\\"": 2']
+        ],
+        [
+            'of signs only, which is no other sign',
+            '\u2605',
+            ['\u2605: Ada', '"\u2605 ": Ada', '"\\u2605": Ada'],
+            ['\u2606: 1', '\u2605\u2605: 2', 'a\u2605: 3', '\u2605b: 4']
+        ],
+        [
+            'with signs at its end, which are a part of it',
+            'c++',
+            ['c++: Ada', 'C++:: Ada', "'-c++': Ada"],
+            ['c: 1', 'c#: 2', 'c+: 3', 'ac++: 4', 'c++b: 5']
+        ],
+        ['of one word, with any signs around it', 'c', ['c#: Ada', 'c++: Ada'], ['c_: 1', 'cc: 2']],
+        [
+            'that is a short word: it is in no longer word',
+            'by',
+            ['by: Ada', 'By:: Ada', '"\\nby": Ada', '? by\n: Ada'],
+            ['baby: 1', 'ruby: "stand by me"', 'by_whom: 2', 'bye: by', '"\\x61by": 3']
+        ],
+        [
+            'that YAML reads as no value',
+            'null',
+            ['null: Ada', 'NULL: [Ada]', '"null": Ada'],
+            ['none: null', 'nulls: 1']
+        ],
+        ['that YAML reads as no value, in signs', '~', ['~: Ada', '"~": Ada'], ['a: 1']],
+        ['that YAML reads as a truth value', 'True', ['true: Ada', '"TRUE": Ada'], ['a: true']],
+        ['that is a number', '2031', ['2031: Ada', '"2031": [Ada]'], ['2030: 2031', '20310: 1']],
+        ['that is a number in another form', '1.0', ['1.0: Ada', '"1.0": Ada'], ['1.01: 1']],
+        ['of a part of each object', '__proto__', ['__proto__: Ada'], ['proto: 1']],
+        ['of another part of each object', 'constructor', ['Constructor: [Ada]'], ['toString: 1']]
+    ]
+    const below = [...BODY, ''].join('\n')
+
+    /** The public text of these properties, for a list of this name. */
+    const shown = (entry: string, lines: readonly string[]): string =>
+        publicTextOf(note(lines), [entry])
+
+    for (const [title, entry, hidden, open] of nameCases) {
+        test(`hide a property ${title}`, () => {
+            const values = readProperties(note(open))
+            expect(shown(entry, open)).toBe(note(open))
+            for (const line of hidden) {
+                // Alone, above and below other properties, inside another one, and in a comment.
+                expect(shown(entry, [line]), line).toBe(below)
+                expect(shown(entry, [line, ...open]), line).toBe(note(open))
+                expect(shown(entry, [...open, line]), line).toBe(note(open))
+                const inside = `inside:\n  ${line.replaceAll('\n', '\n  ')}\n  more: 1`
+                const written = shown(entry, [...open, inside])
+                expect(written, line).not.toContain('Ada')
+                expect(readProperties(written), line).toEqual({ ...values, inside: { more: 1 } })
+                expect(written.endsWith(`---\n${below}`), line).toBe(true)
+            }
+            for (const line of hidden.filter((one) => !/[?\\]/u.test(one))) {
+                const comment = shown(entry, [`x: 1 # ${line}`, ...open])
+                expect(readProperties(comment), line).toEqual({ x: 1, ...values })
+                expect(comment, line).not.toContain('Ada')
+            }
+        })
+    }
+
+    test('hide each property of a long list, and no other one', () => {
+        const names = Array.from('abcdefghijklmnopqrst', (letter) => `private_${letter}`)
+        const lines = names.flatMap((name) => [`${name}: Ada`, `${name}s: 1`, `x_${name}: 2`])
+        const open = lines.filter((line) => !line.endsWith('Ada'))
+        expect(publicTextOf(note(lines), names)).toBe(note(open))
+        expect(publicTextOf(note(open), names)).toBe(note(open))
     })
 })
 
