@@ -57,7 +57,7 @@ export function cardTextLimit(card: { readonly width: number; readonly height: n
 
 /** The text of a cleaned note without its properties. */
 function bodyOf(source: string): string {
-    const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/u.exec(source)
+    const match = /^---\r?\n(?:[\s\S]*?\r?\n)??---\r?\n?/u.exec(source)
     return match === null ? source : source.slice(match[0].length)
 }
 

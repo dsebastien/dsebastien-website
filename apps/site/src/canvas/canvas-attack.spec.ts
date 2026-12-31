@@ -462,4 +462,13 @@ describe('the properties of a note on its card', () => {
         expect(html).not.toContain('PROPLEAK')
         expect(html).not.toContain('secretprop')
     })
+
+    // The public text of a note keeps its two lines `---` with nothing between
+    // them when the text below would be read as properties (issue 6).
+    test('an empty block of properties takes no text of the note away', () => {
+        const text = '+++\nrating = 8\n+++\n\nStart.\n\n---\n\nMore.'
+        expect(startOf(`---\n---\n${text}\n`, 500)).toEqual({ text, cut: false })
+        expect(startOf('---\r\n---\r\n---\r\nStart.\r\n', 500).text).toStartWith('---')
+        expect(startOf('---\na: 1\n---\nStart.\n', 500).text).toBe('Start.')
+    })
 })
