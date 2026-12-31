@@ -34,9 +34,20 @@ const HEDGEROW = `${GAMES}/Hedgerow.md`
 const TABLE = `${GAMES}/Games table.canvas`
 const PERSON = '30 People/Wendel Quillon (Person).md'
 const RECEIPT = 'Attachments/mirabelwort.pdf'
+const QUINCE_CART = `${GAMES}/Quince cart.md`
 
 /** The made-up words of the private values: no other text of the vault holds one. */
-const SECRETS = ['vexleytarn', 'hollowmere', 'dunnockmill', 'mirabelwort', 'quernstone']
+const SECRETS = [
+    'vexleytarn',
+    'hollowmere',
+    'dunnockmill',
+    'mirabelwort',
+    'quernstone',
+    'tamsinwick'
+]
+
+/** The names of the private properties as the panel of the properties shows a name. */
+const SHOWN_NAMES = ['lent to', 'pledged via']
 
 /** A file of a vault: its lines, and the lines of its private properties, which start with `P `. */
 const ADDED: Readonly<Record<string, readonly string[]>> = {
@@ -81,6 +92,23 @@ const ADDED: Readonly<Record<string, readonly string[]>> = {
         '---',
         '',
         'It takes an hour.'
+    ],
+    // A private property inside another one: the build writes the properties
+    // again, in the form that the public lines have here.
+    [QUINCE_CART]: [
+        '---',
+        'designers:',
+        '  - "Cleo Marsh"',
+        'copies:',
+        '  - shelf: "the shelf of the porch"',
+        'P     lent_to: Tamsinwick # since May',
+        '    box: 2',
+        'rating: 7',
+        '---',
+        '',
+        '# Quince cart',
+        '',
+        'A game about a market.'
     ]
 }
 
@@ -250,12 +278,17 @@ describe('the private properties of the published notes', () => {
         const { attachments } = await entryOf(site, BEEHIVE)
         const hashes = attachments.map((file) => file.hash.slice('sha256:'.length))
         expect(hashes).toHaveLength(1)
-        expect(filesWith(files, [...PRIVATE_PROPERTIES, ...SECRETS, ...hashes])).toEqual([])
+        const words = [...PRIVATE_PROPERTIES, ...SHOWN_NAMES, ...SECRETS, ...hashes]
+        expect(filesWith(files, words)).toEqual([])
+        // No other text of the vault has the two words of a shown name.
+        expect(filesWith(await filesOf(ready(bare).dir), SHOWN_NAMES)).toEqual([])
         // The same search finds what the site shows, also in a packed file.
         const shown = filesWith(files, ['cleo marsh'])
         const { id } = await entryOf(site, BEEHIVE)
         expect(shown).toContain(`-/note/${id}.html`)
         expect(shown).toContain(`-/md/${id}.md`)
+        const cart = await entryOf(site, QUINCE_CART)
+        expect(filesWith(files, ['the shelf of the porch'])).toContain(`-/md/${cart.id}.md`)
         const packed = filesWith(files, ['a game about bees'])
         expect(packed.some((name) => name.endsWith('.pf_fragment'))).toBe(true)
     })
