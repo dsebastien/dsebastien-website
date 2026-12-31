@@ -254,6 +254,7 @@ function withoutLines(yaml: string, map: YAMLMap.Parsed | null, keys: PrivateKey
             const isRightBelow = line === last + 1
             const isInside = indentOf(line) > indentOf(first)
             if (comments.has(line) && (isRightBelow || isInside)) last = line
+            else if (indentOf(line) !== -1) break
         }
         for (let line = first; line <= last; line += 1) leaving.add(line)
     }
@@ -327,8 +328,10 @@ function parsedText(text: string, block: Block, keys: PrivateKeys): string {
     if (!isClear) throw new PrivatePropertiesError()
     const expected = publicValue(readProperties(text), keys)
     // The public values can name a private key too. An alias repeats a value,
-    // so the numbers cannot be compared then, and no name may be left.
-    const allowed = aliases.length > 0 ? 0 : keys.countIn(JSON.stringify(expected))
+    // and `unescaped()` joins the line below a backslash also where it is only
+    // a sign: the numbers cannot be compared then, and no name may be left.
+    const isUncertain = aliases.length > 0 || /\\\r?\n/u.test(yaml)
+    const allowed = isUncertain ? 0 : keys.countIn(JSON.stringify(expected))
     const lines = withoutLines(yaml, isMap(contents) ? contents : null, keys)
     const result = withYaml(text, block, lines)
     if (keys.countIn(lines) <= allowed && hasProperties(result, expected)) return result
