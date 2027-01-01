@@ -47,6 +47,17 @@ export function prefixedScript(text: string, prefix: string): string {
     return text.replace(LITERAL, `$1${prefix}/`).replace(STYLE, `$1${prefix}/`)
 }
 
+/**
+ * The script by which Vite loads the files of an import ahead. It makes each
+ * address from a name and a slash, so no literal shows it. A build with
+ * another form of it stops: the files would load from the root, in silence.
+ */
+export function prefixedPreload(text: string, prefix: string): string {
+    const parts = text.split('return`/`+')
+    if (parts.length !== 2) throw new Error('the preload helper of Vite has another form')
+    return prefixedScript(parts.join(`return\`${prefix}/\`+`), prefix)
+}
+
 /** A text file for machines (a sitemap, an index for agents) with the prefix in its absolute addresses. */
 export function prefixedText(text: string, prefix: string): string {
     return text.replace(ABSOLUTE, `${SITE_ORIGIN}${prefix}/`)
@@ -71,6 +82,7 @@ const DATA =
 /** How a file of the output gets the prefix; `undefined` for a file that holds no address. */
 function rewriterOf(name: string): ((text: string, prefix: string) => string) | undefined {
     if (name.endsWith('.html')) return prefixedPage
+    if (/^_astro\/preload-helper\.[^/]+\.js$/u.test(name)) return prefixedPreload
     if (/^_astro\/[^/]+\.(?:js|css)$/u.test(name) || name === '-/sw.js') return prefixedScript
     if (DATA.test(name)) {
         return (text, prefix) => JSON.stringify(prefixedValue(JSON.parse(text), prefix))

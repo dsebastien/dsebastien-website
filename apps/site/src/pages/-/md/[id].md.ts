@@ -1,6 +1,7 @@
 import type { APIRoute, GetStaticPaths } from 'astro'
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { markdownFormOf } from '../../../header-block.ts'
+import { partOfBuild } from '../../../part/part.ts'
 import { publishedSite } from '../../../published-site.ts'
 
 // The Markdown of a published note (URL-10 of the spec): its cleaned note, as
@@ -45,7 +46,7 @@ export const getStaticPaths = (async () => [
 /** The Markdown form of a note or a canvas, with its header block. */
 async function formOf(id: string, props: Props): Promise<string> {
     const site = await publishedSite()
-    const url = new URL(props.path, SITE_ORIGIN).href
+    const url = new URL(`${partOfBuild()?.prefix ?? ''}${props.path}`, SITE_ORIGIN).href
     if (props.canvas) {
         const title = site.canvases.find((one) => one.vaultPath === props.vaultPath)?.title
         return markdownFormOf(

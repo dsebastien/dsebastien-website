@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { prefixedPage, prefixedScript, prefixedText } from './prefix.ts'
+import { prefixedPage, prefixedPreload, prefixedScript, prefixedText } from './prefix.ts'
 
 describe('the prefix of a part', () => {
     test('goes in front of each address of the site in a page', () => {
@@ -37,5 +37,12 @@ describe('the prefix of a part', () => {
         expect(prefixedText('<loc>https://notes.dsebastien.net/Soil</loc>', '/fr')).toBe(
             '<loc>https://notes.dsebastien.net/fr/Soil</loc>'
         )
+    })
+
+    test('goes into the addresses of the preload helper, or stops', () => {
+        expect(prefixedPreload('t=function(e){return`/`+e}', '/fr')).toBe(
+            't=function(e){return`/fr/`+e}'
+        )
+        expect(() => prefixedPreload('t=function(e){return e}', '/fr')).toThrow('another form')
     })
 })

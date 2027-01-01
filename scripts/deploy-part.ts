@@ -206,7 +206,8 @@ async function main(): Promise<void> {
     await mkdir(bundle, { recursive: true })
     const checked = await run(
         [WRANGLER, 'deploy', '--config', configuration, '--dry-run', '--outdir', bundle],
-        environment
+        // The log of a dry run has a line per file, which takes minutes on Windows.
+        { ...environment, WRANGLER_WRITE_LOGS: 'false' }
     )
     if (NAME_REPLACED.test(checked)) {
         throw new Error('refused: wrangler takes the name of another Worker')
