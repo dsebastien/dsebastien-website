@@ -771,17 +771,17 @@ describe('the MCP server of the plugin', () => {
 
 /**
  * A server with a stand-in for the operations: the tests of the transport
- * need no device. Each call waits for `wait` milliseconds, then gives `output`.
+ * need no device. Each call waits for `wait`, then gives `output`.
  */
 async function standInServer(
-    options: { wait?: number; keepAlive?: number } = {}
+    options: { wait?: Promise<unknown>; keepAlive?: number } = {}
 ): Promise<{ server: LocalMcpServer; port: number }> {
     const server = new LocalMcpServer({
         port: 0,
         key: () => KEY,
         version: 'test',
         operations: async () => {
-            await Bun.sleep(options.wait ?? 0)
+            await options.wait
             return { output: 'done' }
         },
         ...(options.keepAlive === undefined ? {} : { keepAlive: options.keepAlive })
@@ -932,47 +932,53 @@ describe('the size limit of the MCP server of the plugin (issue 107)', () => {
 
 describe('a long call of the MCP server of the plugin (issue 107)', () => {
     test('gets its headers at once and white space until its JSON answer, so a client on Node fetch waits', async () => {
-        const { server, port } = await standInServer({ wait: 400, keepAlive: 50 })
+        // The call ends only once its client has the headers and two times
+        // white space, whatever the speed of the machine (issue 308). With no
+        // headers before the answer, it ends after 20 s, and they came late.
+        const waiting = Promise.withResolvers<'the client' | 'the time'>()
+        const late = setTimeout(() => {
+            waiting.resolve('the time')
+        }, 20_000)
+        const { server, port } = await standInServer({ wait: waiting.promise, keepAlive: 50 })
         try {
-            const started = Date.now()
-            const answer = await new Promise<{
-                status: number
-                headersAfter: number
-                chunks: string[]
-            }>((resolve, reject) => {
-                const outgoing = request(
-                    {
-                        host: '127.0.0.1',
-                        port,
-                        method: 'POST',
-                        path: '/mcp',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${KEY}`
+            const answer = await new Promise<{ status: number; chunks: string[] }>(
+                (resolve, reject) => {
+                    const outgoing = request(
+                        {
+                            host: '127.0.0.1',
+                            port,
+                            method: 'POST',
+                            path: '/mcp',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${KEY}`
+                            }
+                        },
+                        (incoming) => {
+                            const chunks: string[] = []
+                            incoming.on('data', (chunk: Buffer) => {
+                                chunks.push(chunk.toString('utf8'))
+                                if (chunks.join('').length >= 2) waiting.resolve('the client')
+                            })
+                            incoming.on('end', () => {
+                                resolve({ status: incoming.statusCode ?? 0, chunks })
+                            })
                         }
-                    },
-                    (incoming) => {
-                        const headersAfter = Date.now() - started
-                        const chunks: string[] = []
-                        incoming.on('data', (chunk: Buffer) => chunks.push(chunk.toString('utf8')))
-                        incoming.on('end', () => {
-                            resolve({ status: incoming.statusCode ?? 0, headersAfter, chunks })
+                    )
+                    outgoing.on('error', reject)
+                    outgoing.end(
+                        JSON.stringify({
+                            jsonrpc: '2.0',
+                            id: 4,
+                            method: 'tools/call',
+                            params: { name: 'status' }
                         })
-                    }
-                )
-                outgoing.on('error', reject)
-                outgoing.end(
-                    JSON.stringify({
-                        jsonrpc: '2.0',
-                        id: 4,
-                        method: 'tools/call',
-                        params: { name: 'status' }
-                    })
-                )
-            })
+                    )
+                }
+            )
 
+            expect(await waiting.promise).toBe('the client')
             expect(answer.status).toBe(200)
-            expect(answer.headersAfter).toBeLessThan(300)
             const body = answer.chunks.join('')
             expect(body.slice(0, body.indexOf('{')).trim()).toBe('')
             expect(body.indexOf('{')).toBeGreaterThan(1)
@@ -982,6 +988,7 @@ describe('a long call of the MCP server of the plugin (issue 107)', () => {
                 result: { content: [{ type: 'text', text: 'done' }], isError: false }
             })
         } finally {
+            clearTimeout(late)
             await server.stop()
         }
     })
