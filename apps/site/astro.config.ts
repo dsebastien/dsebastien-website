@@ -6,6 +6,9 @@ import { brotliCopies } from './src/brotli-copies.ts'
 import { linkPreviewFiles } from './src/link-previews/build-previews.ts'
 import { resolverMapParts } from './src/map-parts.ts'
 import { pagePolicyFile } from './src/page-policy.ts'
+import { partClientPaths } from './src/part/client-paths.ts'
+import { PART_OUTPUT_VARIABLE, partOfBuild } from './src/part/part.ts'
+import { partPrefix } from './src/part/prefix.ts'
 import { pageScriptFile } from './src/page-script.ts'
 import { serviceWorkerFile } from './src/pwa/worker-file.ts'
 import { soundsFolder } from './src/music/sounds-integration.ts'
@@ -20,10 +23,15 @@ import { buildConcurrency, testCacheFolder } from './src/build-environment.ts'
 // notes has the default cache of Astro (`src/build-environment.ts`).
 const cacheFolder = testCacheFolder()
 
+// The part of the site that this build makes (prototype of issue 309).
+const part = partOfBuild()
+const partOutput = process.env[PART_OUTPUT_VARIABLE] ?? ''
+
 export default defineConfig({
     // The canonical host of the site: the canonical link of each page names it.
     site: SITE_ORIGIN,
     ...(cacheFolder === undefined ? {} : { cacheDir: cacheFolder }),
+    ...(part === undefined || partOutput === '' ? {} : { outDir: partOutput }),
     // One file per page, with no folder and no slash at the end: the resolver
     // decides which URL leads to which file, not the layout of the output.
     // The pages that the build renders at once come from SITE_BUILD_CONCURRENCY
@@ -61,14 +69,16 @@ export default defineConfig({
         siteChecks(),
         searchIndex(),
         selfContainedPages(),
-        pagePolicyFile(),
-        serviceWorkerFile(),
+        // A part gets its prefix before the policy, which hashes the inline scripts.
+        ...(part === undefined
+            ? [pagePolicyFile(), serviceWorkerFile()]
+            : [serviceWorkerFile(), partPrefix(part), pagePolicyFile()]),
         resolverMapParts(),
         soundsFolder(),
         brotliCopies()
     ],
     vite: {
-        plugins: [tailwindcss()],
+        plugins: [tailwindcss(), ...(part === undefined ? [] : [partClientPaths(part)])],
         // A script module of the build is always a file, never put into the
         // page: the browser keeps it between pages, and the markup holds no
         // address that only the script needs (the signup service, NEWS-04).

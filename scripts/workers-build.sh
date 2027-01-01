@@ -14,6 +14,12 @@
 # production Worker PRODUCTION_BUILDS (`on` or nothing: no build deploys).
 # Build secrets: CONTENT_STORE_TOKEN (read-only, the content store only) and
 # VAULT_PUBLISH_SEAL_KEY. No value is printed.
+#
+# PROTOTYPE OF ISSUE 309, this branch only: the build makes and deploys the
+# French part, a second Worker on the preview host. The Worker that the build
+# is connected to is not touched: `scripts/deploy-part.ts` refuses every other
+# name and route, and the variables by which the host forces the name of the
+# connected Worker on wrangler leave the environment below. Never merge this.
 set -euo pipefail
 
 stamp() {
@@ -39,6 +45,11 @@ node -e '
 const { NOTES_TARGET, PRODUCTION_BUILDS } = process.env
 process.exit(JSON.parse(NOTES_TARGET).noindex === true || PRODUCTION_BUILDS === "on" ? 0 : 1)
 ' || { echo 'PRODUCTION_BUILDS is not on: this build does not deploy the production host'; exit 1; }
+
+# The prototype runs on the preview only: no build of production ever takes this path.
+[[ "${WORKERS_CI_BRANCH:-}" != "deploy/production" ]] || { echo 'the prototype never builds production'; exit 1; }
+stamp "the host forces a Worker name: $([[ -n "${WRANGLER_CI_OVERRIDE_NAME:-}" ]] && echo yes || echo no), a Worker tag: $([[ -n "${WRANGLER_CI_MATCH_TAG:-}" ]] && echo yes || echo no)"
+unset WRANGLER_CI_OVERRIDE_NAME WRANGLER_CI_MATCH_TAG WRANGLER_OUTPUT_FILE_DIRECTORY WRANGLER_OUTPUT_FILE_PATH
 
 stamp "token of the build: $([[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] && echo set || echo 'not set')"
 stamp "cpus $(nproc), memory $(awk '/MemTotal/ { print int($2 / 1024) " MB" }' /proc/meminfo), free disk $(df -h . | awk 'NR == 2 { print $4 }')"
@@ -86,10 +97,12 @@ stamp 'install'
 env -u VAULT_PUBLISH_SEAL_KEY -u CLOUDFLARE_API_TOKEN \
     -u NOTES_DEPLOY_CLOUDFLARE_API_TOKEN bun install --frozen-lockfile
 
-stamp 'deploy'
+stamp 'deploy of the French part'
 status=0
-bun run deploy --target "${work}/target.json" --content-store "${work}/store" \
-    --attachments "${work}/attachments" 2>&1 \
+# The salt makes every page differ from the pages that are on the host already,
+# so this run measures the upload of a whole part.
+bun scripts/deploy-part.ts --target "${work}/target.json" --content-store "${work}/store" \
+    --work "${work}/part" --salt "${PART_SALT:-cloud-1}" 2>&1 \
     | while IFS= read -r line; do printf '%(%H:%M:%S)T %s\n' -1 "${line}"; done \
     || status=$?
 
