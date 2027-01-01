@@ -380,9 +380,12 @@
     /* The Appearance panel (issue 138, R219): it hangs under the sticky header,
        over the page, so it moves nothing. On a phone it is at the right edge of
        the screen; from the small breakpoint its right edge is the one of its
-       button, whose box holds it, and the margin clears the header. */
+       button, whose box holds it, and the margin clears the header. It hangs
+       from a header that stays in place, so the page cannot scroll to its end:
+       on a low screen (a phone held sideways) the panel scrolls itself. */
     .appearance-panel {
-        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 p-3 sm:right-0 sm:mt-6;
+        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 overflow-y-auto overscroll-contain p-3 sm:right-0 sm:mt-6;
+        max-height: calc(100dvh - 5.5rem);
     }
 
     .appearance-group {

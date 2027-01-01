@@ -1066,6 +1066,52 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 120_000)
 
+    // R219: a phone held sideways has the Appearance button and no other control of the theme and
+    // the mode. Its panel hangs from a header that stays in place, so the page cannot scroll to
+    // the end of it: on a low screen the panel scrolls itself.
+    test('every choice of the Appearance panel is within reach on a phone held sideways', async () => {
+        for (const [width, height] of [
+            [568, 320],
+            [740, 288],
+            [844, 300]
+        ] as const) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                await page.setViewportSize({ width, height })
+                await visit(page, canonicalPath(WIDE))
+                const button = page.getByRole('button', { name: 'Appearance' })
+                await button.waitFor()
+                // The item that installs the site shows when the browser offers it (R118).
+                await page.evaluate(() => {
+                    document.querySelector('[data-install]')?.removeAttribute('hidden')
+                })
+                await button.tap()
+                await page.locator('[data-appearance-panel]').waitFor({ state: 'visible' })
+                await still(page)
+                const controls = page.locator(
+                    '[data-appearance-panel] :is(label, [data-install-button])'
+                )
+                const lost: string[] = []
+                for (const control of await controls.all()) {
+                    await control.scrollIntoViewIfNeeded()
+                    const hit = await control.evaluate((element) => {
+                        const box = element.getBoundingClientRect()
+                        const at = document.elementFromPoint(
+                            box.left + box.width / 2,
+                            box.top + box.height / 2
+                        )
+                        return box.bottom <= innerHeight && at !== null && element.contains(at)
+                    })
+                    if (!hit) lost.push((await control.innerText()).trim())
+                }
+                expect(lost, `${String(width)} x ${String(height)} px`).toEqual([])
+            } finally {
+                await context.close()
+            }
+        }
+    }, 60_000)
+
     test('the Appearance panel of a phone opens, chooses and closes', async () => {
         for (const width of [320, 390]) {
             const context = await phone(width, 'dark')
