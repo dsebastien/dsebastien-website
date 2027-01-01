@@ -367,6 +367,11 @@
         @apply flex min-h-11 w-full items-center rounded-control px-3 font-semibold text-primary;
     }
 
+    /* The link to the folders page under the pages of the popover, in line with them. */
+    .site-menu > .site-page {
+        @apply mx-1 w-auto;
+    }
+
     .site-page:hover,
     .site-page[aria-current] {
         @apply bg-surface-elevated;

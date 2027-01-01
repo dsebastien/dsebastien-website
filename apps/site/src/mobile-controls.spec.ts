@@ -294,12 +294,13 @@ describe('the mobile rules (issue 91)', () => {
     // rows of the results; they stay on one line with the site name, and
     // nothing goes past the edge. Issue 286: the whole name is on one line, in
     // each mode and each theme, beside a flower of 20 px where it has the room
-    // (from 350 px). With a mouse on a wide screen the controls are 36 px,
+    // (from 360 px). With a mouse on a wide screen the controls are 36 px,
     // the look of the mockups.
     // Issue 301: the graph page had 16 px at the edges of its header in place of 4, and at 349 px
-    // neither rule of the site name applied: the name was cut in both cases.
+    // neither rule of the site name applied: the name was cut in both cases. At 350 px the larger
+    // name had less room than its width in the second theme.
     test('the header keeps its controls whole on one line from 320 to 390 px, also on the graph page', async () => {
-        for (const width of [320, 349, 360, 390]) {
+        for (const width of [320, 350, 359, 360, 390]) {
             for (const mode of MODES) {
                 const context = await phone(width, mode)
                 try {
@@ -583,6 +584,10 @@ describe('the mobile rules (issue 91)', () => {
                 await menu.waitFor({ state: 'visible' })
                 expect(await menu.boundingBox()).toEqual({ x: 0, y: 0, width, height })
                 expect(await menu.getByRole('link').allInnerTexts()).toContain('Folders')
+                // The link to the folders page starts where the first column of the pages starts.
+                const left = async (name: string): Promise<number | undefined> =>
+                    (await menu.getByRole('link', { name, exact: true }).boundingBox())?.x
+                expect(await left('Folders')).toBe(await left('Tags'))
                 await screenshot(page, `${String(width)}-menu-no-script`, false)
                 await menu.getByRole('button', { name: 'Close' }).tap()
                 await menu.waitFor({ state: 'hidden' })
@@ -1256,9 +1261,9 @@ function checkPhoneHeader(
     expect(header.name.right, where).toBeLessThanOrEqual(header.controls[1]?.left ?? 0)
     expect(header.name.lines, where).toBe(1)
     expect(header.name.cut, where).toBe(false)
-    // The flower is 20 px on a phone, from 350 px; below, and in the reader mode, the name takes
+    // The flower is 20 px on a phone, from 360 px; below, and in the reader mode, the name takes
     // its room.
-    if (width < 350 || reader) {
+    if (width < 360 || reader) {
         expect(header.mark, where).toBeNull()
     } else {
         expect(header.mark?.width, where).toBe(20)
