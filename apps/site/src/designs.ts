@@ -71,18 +71,16 @@ export const designScript = `{
 /**
  * The script of the controls of the theme, at the end of the body, a part of
  * the script of the switch of the mode (`modeSwitchScript`). Its function
- * `choose` is the one way to change the theme: the select of a tablet and a
- * desktop, the radio group of the Appearance panel of a phone (issue 138) and
- * the commands of the palette (which pick a choice of the panel) all go
- * through it. It shows the theme, stores it, and marks it in every control.
+ * `choose` is the one way to change the theme: the radio group of the
+ * Appearance panel (issue 138, R219) and the commands of the palette (which
+ * pick a choice of the panel) go through it. It shows the theme, stores it,
+ * and marks it.
  * The script of the mode is not run again: a theme keeps the mode.
  */
 export const designSwitchScript = `{
     const root = document.documentElement
-    const selects = document.querySelectorAll('[data-design-switch]')
     const choices = document.querySelectorAll('[data-design-choice]')
     const mark = (design) => {
-        for (const select of selects) select.value = design
         for (const choice of choices) choice.checked = choice.value === design
     }
     const choose = (design) => {
@@ -93,10 +91,6 @@ export const designSwitchScript = `{
         mark(design)
     }
     mark(root.dataset.design ?? ${JSON.stringify(DEFAULT_DESIGN)})
-    for (const select of selects) {
-        select.classList.remove('invisible')
-        select.addEventListener('change', () => choose(select.value))
-    }
     for (const choice of choices) {
         choice.addEventListener('change', () => choose(choice.value))
     }

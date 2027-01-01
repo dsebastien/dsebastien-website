@@ -30,7 +30,7 @@ export interface PageFacts {
     readonly canonical?: string
     /** The canonical path of the note, on a note page. */
     readonly notePath?: string
-    /** The mode of the page, when the page has the switch of the mode. */
+    /** The mode of the page, when the page has the choice of the mode. */
     readonly mode?: 'dark' | 'light'
     /** The theme of the page, when the page has the controls of the theme (DES-10): its command is left out. */
     readonly design?: Design

@@ -530,7 +530,7 @@ A named set of visual values (colors, fonts, shapes). Each theme has a light and
 _Avoid_: mode (light and dark are modes of a theme)
 
 **Appearance panel**:
-The small panel that the Appearance button of the header opens on a phone, with the theme and the mode. On a wider screen the header has the theme select and the mode button instead.
+The small panel that the Appearance button of the header opens, at every width, with the theme and the mode, and the item that installs the site when the browser can (R219).
 _Avoid_: settings, theme menu
 
 **Motion**:

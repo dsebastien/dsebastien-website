@@ -1,26 +1,23 @@
 ---
-import { FOLDERS_PATH, GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
+import { FOLDERS_PATH, GRAPH_PATH, SEARCH_PATH, typeHubPath } from '@dsebastien-website/resolver'
 import AppearanceSwitch from './AppearanceSwitch.astro'
-import DesignSwitch from './DesignSwitch.astro'
 import FoldersLoader from './FoldersLoader.astro'
-import ModeSwitch from './ModeSwitch.astro'
 import PaletteLoader from './PaletteLoader.astro'
 import ReaderToggle from './ReaderToggle.astro'
+import { MAPS_OF_CONTENT } from '../home.ts'
 import flower from '../icons/flower.svg?raw'
+import { MEMBERS_SITE } from '../newsletter/signup.ts'
+import { publishedSite } from '../published-site.ts'
 import { SITE_NAME } from '../site.ts'
 
 // The header of every page, from variant B of the mockups (R49): the site
-// name leads home, the search control, and the switch of the mode (NAV-01,
-// MODE-01). The search control is a link to the search page (SRCH-08): with
-// its script, it opens the command palette on the same page, which loads at
-// its first opening (issue 122, R57). On a small screen the link shows its
-// icon, and its name stays. The controls are 44 px high, for a finger; with a
-// mouse and no touch screen, 36 px from the small breakpoint (issue 100,
-// point 3; issue 91, R95).
-// The switch comes first: it keeps its place from the first paint, invisible
-// until its script runs, so nothing moves when it shows (CLS, R57; issue 227:
-// that script is deferred and can run after the first paint). On a very small
-// screen the site name gives way with an ellipsis, so nothing goes past the edge.
+// name leads home, the ways into the site, the Appearance button and the
+// search control (NAV-01, MODE-01). The search control is a link to the
+// search page (SRCH-08): with its script, it opens the command palette on the
+// same page, which loads at its first opening (issue 122, R57). On a small
+// screen the link shows its icon, and its name stays. The controls are 44 px
+// high, for a finger; with a mouse and no touch screen, 36 px from the small
+// breakpoint (issue 100, point 3; issue 91, R95).
 // The logo is the flower of the icon of the site (issue 133) alone: seven
 // hexagons, no tile and no circle, in the brand color of the mode (`brand`,
 // 3:1 on the bar in each mode). It is in the page, with its size, so it costs
@@ -34,13 +31,15 @@ import { SITE_NAME } from '../site.ts'
 // 13 px below 376 px, and below 360 px the flower shows alone, with the name
 // for screen readers only (`components.css`, with the toggle). The ellipsis
 // stays as the last resort (the font of the system before the web font).
-// The switch of the theme (DES-10, R107) comes before the switch of the
-// mode, invisible until its script runs, as that switch. On a phone, below the
-// small breakpoint, one Appearance button takes the place of both and opens a
-// small panel with the theme and the mode (issue 138); it comes first,
-// invisible until its script runs, as the switches. A page with no script
-// gives none of them a place (NAV-20). Tablet and desktop keep the two
-// switches. The palette has commands for both at every size.
+// From the small breakpoint two words follow the site name (issue 301, R219):
+// "Maps", the hub of the maps of content, and "About", the page about the
+// author on the main site. Both are plain links. A site with no published map
+// of content has no hub, so it has no "Maps".
+// One Appearance button at every width holds the theme and the mode (R219, on
+// a phone since issue 138): it comes first in the row at the right and keeps
+// its place from the first paint, invisible until its script runs, so nothing
+// moves when it shows (CLS, R57). A page with no script gives it no place
+// (NAV-20). The palette has commands for both.
 // The graph button leads to the global graph (GRAPH-02, issue 52), a plain
 // link, before the search control; `g` then `g` opens it too. The folders
 // button before it leads to the folder tree (NAV-15, issue 205), a plain link
@@ -54,7 +53,7 @@ import { SITE_NAME } from '../site.ts'
 // note. Tablet and desktop have no menu button.
 
 interface Props {
-    /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
+    /** False on a page with no script: the Appearance panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
     /**
      * True on a note page: the toggle of the reader mode, which the style sheet
@@ -71,9 +70,18 @@ const mark = flower.replace(
     '<svg ',
     '<svg width="28" height="28" aria-hidden="true" focusable="false" class="block h-full w-full fill-brand" '
 )
-const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '/-/search.html'
-const graphing = Astro.url.pathname === GRAPH_PATH || Astro.url.pathname === '/-/graph.html'
-const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '/-/folders.html'
+/** The address of the page: the dev server gives the address, the build the file. */
+const at = Astro.url.pathname.replace(/\.html$/u, '')
+/** What says that a link leads to the page that the reader is on. */
+const current = (path: string): 'page' | undefined => (at === path ? 'page' : undefined)
+const site = await publishedSite()
+const MAPS = typeHubPath(MAPS_OF_CONTENT, 1)
+const words = [
+    ...(site.typeHubs.some((hub) => hub.key === MAPS_OF_CONTENT)
+        ? [{ label: 'Maps', href: MAPS }]
+        : []),
+    { label: 'About', href: `${MEMBERS_SITE}/about/` }
+]
 ---
 
 <header class='site-header' data-reading-progress={reader ? '' : undefined}>
@@ -83,7 +91,7 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
             href={FOLDERS_PATH}
             aria-label='Folders'
             title='Folders'
-            aria-current={browsing ? 'page' : undefined}
+            aria-current={current(FOLDERS_PATH)}
             data-folders-menu
         >
             <svg
@@ -99,22 +107,27 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
             </svg>
         </a>
         <a href='/' class='flex min-h-11 min-w-0 items-center gap-1.5 text-lg font-bold sm:gap-2.5'>
-            <span class='h-5 w-5 shrink-0 max-[349px]:hidden sm:h-7 sm:w-7' set:html={mark} />
-            <span class='display truncate max-[349px]:text-[14px] min-[350px]:max-sm:text-[15px]'>
+            <span class='h-5 w-5 shrink-0 max-[350px]:hidden sm:h-7 sm:w-7' set:html={mark} />
+            <span class='display truncate max-[350px]:text-[14px] min-[350px]:max-sm:text-[15px]'>
                 {SITE_NAME}
             </span>
         </a>
+        <nav class='flex shrink-0 max-sm:hidden' aria-label='Site'>
+            {words.map((word) => (
+                <a class='header-word' href={word.href} aria-current={current(word.href)}>
+                    {word.label}
+                </a>
+            ))}
+        </nav>
         <div class='ml-auto flex shrink-0 items-center gap-1 sm:gap-2'>
             {modeSwitch && reader && <ReaderToggle place='header' />}
             {modeSwitch && <AppearanceSwitch />}
-            {modeSwitch && <DesignSwitch />}
-            {modeSwitch && <ModeSwitch />}
             <a
                 class='button-quiet h-11 w-11 p-0 max-sm:hidden sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
                 href={FOLDERS_PATH}
                 aria-label='Folders'
                 title='Folders'
-                aria-current={browsing ? 'page' : undefined}
+                aria-current={current(FOLDERS_PATH)}
                 data-folders-link
                 data-folders-folder={here?.folder}
                 data-folders-note={here?.note}
@@ -136,7 +149,7 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
                 href={GRAPH_PATH}
                 aria-label='Graph'
                 title='Graph (g then g)'
-                aria-current={graphing ? 'page' : undefined}
+                aria-current={current(GRAPH_PATH)}
                 data-graph-link
             >
                 <svg
@@ -158,7 +171,7 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
             <a
                 class='button-quiet h-11 min-w-11 px-2 sm:px-3 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:min-w-9'
                 href={SEARCH_PATH}
-                aria-current={searching ? 'page' : undefined}
+                aria-current={current(SEARCH_PATH)}
                 data-search-link
                 data-palette
             >

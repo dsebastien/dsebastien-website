@@ -229,7 +229,7 @@ function factsOf(document: Document): PageFacts {
         canonical !== undefined && document.querySelector('[data-note-body]') !== null
             ? new URL(canonical).pathname
             : undefined
-    const mode = document.querySelector('[data-mode-switch]')
+    const mode = document.querySelector('[data-mode-choice]')
         ? document.documentElement.dataset['theme'] === 'light'
             ? 'light'
             : 'dark'
@@ -272,11 +272,12 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             if (clipboard === undefined) throw new Error('no clipboard')
             await clipboard.writeText(text)
         },
+        // The choices of the closed Appearance panel of the header: their change runs
+        // the one function of the mode (`modeSwitchScript`) and of the theme
+        // (`designSwitchScript`).
         switchMode: () => {
-            document.querySelector<HTMLElement>('[data-mode-switch]')?.click()
+            document.querySelector<HTMLElement>('[data-mode-choice]:not(:checked)')?.click()
         },
-        // The choice of the panel of the header: its change runs the one
-        // function of the theme (`designSwitchScript`), which marks every control.
         chooseDesign: (design) => {
             document.querySelector<HTMLElement>(`[data-design-choice][value="${design}"]`)?.click()
         },

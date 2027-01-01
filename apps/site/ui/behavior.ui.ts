@@ -269,16 +269,14 @@ test.describe('the cards of a list page (issue 226)', () => {
 
 /**
  * The control that gives the next mode, found by its role and its name: the
- * mode button of the header, or, on a phone (issue 138), the radio of that
- * mode in the panel of the Appearance button, which opens first.
+ * radio of that mode in the panel of the Appearance button (issue 138, R219),
+ * which opens first.
  */
 async function modeSwitch(
     page: Page,
     next: 'light' | 'dark'
 ): Promise<ReturnType<Page['getByRole']>> {
-    const button = page.getByRole('button', { name: `Switch to the ${next} mode` })
     const appearance = page.getByRole('button', { name: 'Appearance' })
-    if (await button.isVisible()) return button
     await expect(appearance).toBeVisible()
     await appearance.click()
     const radio = page
@@ -1388,20 +1386,13 @@ test.describe('the motion of the site', () => {
         await expect(button).toHaveAttribute('aria-pressed', 'false')
     })
 
-    test('the change of the mode reveals the new mode and keeps the choice', async ({
-        page
-    }, info) => {
+    test('the change of the mode reveals the new mode and keeps the choice', async ({ page }) => {
         await openMoving(page, 'short')
         const before = await page.evaluate(() => document.documentElement.dataset['theme'])
         const after = before === 'dark' ? 'light' : 'dark'
-        if (isDesktop(info.project.name)) {
-            await page.locator('button[data-mode-switch]').click()
-        } else {
-            // A phone changes the mode in its Appearance panel.
-            await page.locator('[data-appearance-button]').click()
-            await page.locator(`label:has([data-mode-choice][value="${after}"])`).click()
-            await expect(page.locator(`[data-mode-choice][value="${after}"]`)).toBeChecked()
-        }
+        await page.locator('[data-appearance-button]').click()
+        await page.locator(`label:has([data-mode-choice][value="${after}"])`).click()
+        await expect(page.locator(`[data-mode-choice][value="${after}"]`)).toBeChecked()
         await expect(page.locator('html')).toHaveAttribute('data-theme', after)
         expect(await page.evaluate(() => localStorage.getItem('mode'))).toBe(after)
         await expect(page.locator('html')).not.toHaveAttribute('data-motion-reveal')
@@ -1778,8 +1769,7 @@ test.describe('with no script', () => {
             const answer = await page.goto(PAGES[type])
             expect(answer?.status()).toBe(statusOf(type))
             await expect(page.locator('main')).toBeVisible()
-            await expect(page.locator('[data-mode-switch]')).toBeHidden()
-            await expect(page.locator('[data-design-switch]')).toBeHidden()
+            await expect(page.locator('[data-appearance]')).toBeHidden()
             await expect(page.locator('[data-reader-toggle="band"]')).toBeHidden()
             for (const button of await page.locator('[data-sheet-button]').all()) {
                 await expect(button).toBeHidden()

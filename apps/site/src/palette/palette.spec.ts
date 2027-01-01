@@ -16,7 +16,7 @@ let window: Window
 let document: Document
 
 const PAGE = `
-    <header><a href="/-/search" data-palette>Search</a><button data-mode-switch>Mode</button></header>
+    <header><a href="/-/search" data-palette>Search</a><div hidden><input type="radio" name="mode" value="dark" data-mode-choice checked><input type="radio" name="mode" value="light" data-mode-choice></div></header>
     <main><p id="text" tabindex="-1">Text</p></main>`
 
 const TITLES: Record<string, TitleMatch[]> = {

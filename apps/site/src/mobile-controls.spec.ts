@@ -294,11 +294,12 @@ describe('the mobile rules (issue 91)', () => {
     // rows of the results; they stay on one line with the site name, and
     // nothing goes past the edge. Issue 286: the whole name is on one line, in
     // each mode and each theme, beside a flower of 20 px where it has the room
-    // (from 350 px). With a mouse on a wide screen the switch of the theme,
-    // the switch of the mode and the search link are 36 px, the look of the
-    // mockups.
-    test('the header keeps its controls whole on one line at 320, 360 and 390 px', async () => {
-        for (const width of [320, 360, 390]) {
+    // (from 350 px). With a mouse on a wide screen the controls are 36 px,
+    // the look of the mockups.
+    // Issue 301: the graph page had 16 px at the edges of its header in place of 4, and at 349 px
+    // neither rule of the site name applied: the name was cut in both cases.
+    test('the header keeps its controls whole on one line from 320 to 390 px, also on the graph page', async () => {
+        for (const width of [320, 349, 360, 390]) {
             for (const mode of MODES) {
                 const context = await phone(width, mode)
                 try {
@@ -307,6 +308,7 @@ describe('the mobile rules (issue 91)', () => {
                         '/',
                         '/?design=signal',
                         canonicalPath(WIDE),
+                        GRAPH_PATH,
                         `${SEARCH_PATH}?q=garden`
                     ]) {
                         await visit(page, path)
@@ -343,15 +345,15 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 180_000)
 
-    // Issue 138: on a phone the mode button is hidden, and the command of the
-    // palette that clicks it still switches the mode.
-    test('the palette switches the mode on a phone, where the mode button is hidden', async () => {
+    // Issue 138 and R219: the header has no mode button; the command of the
+    // palette switches the mode through the closed Appearance panel.
+    test('the palette switches the mode, with the Appearance panel closed', async () => {
         const context = await phone(390, 'dark')
         try {
             const page = await context.newPage()
             await visit(page, '/')
             await page.locator('[data-appearance-button]').waitFor()
-            expect(await page.locator('[data-mode-switch]').isVisible()).toBe(false)
+            expect(await page.locator('[data-appearance-panel]').isVisible()).toBe(false)
             await page.locator('[data-search-link]').click()
             const field = page.locator('dialog[open] input')
             await field.waitFor()
@@ -383,12 +385,10 @@ describe('the mobile rules (issue 91)', () => {
         try {
             const page = await context.newPage()
             await visit(page, '/')
-            await page.locator('[data-design-switch]:not(.invisible)').waitFor()
-            await page.locator('[data-mode-switch]:not(.invisible)').waitFor()
+            await page.locator('[data-appearance]:not(.invisible)').waitFor()
             const header = await page.evaluate(HEADER_BOXES)
             expect(header.controls.map((control) => [control.name, control.height])).toEqual([
-                ['theme', 36],
-                ['mode', 36],
+                ['appearance', 36],
                 ['folders', 36],
                 ['graph', 36],
                 ['search', 36]
@@ -397,6 +397,65 @@ describe('the mobile rules (issue 91)', () => {
             await context.close()
         }
     }, 60_000)
+
+    // R219: from 640 px the words "Maps" and "About" follow the site name, and one
+    // Appearance button holds the theme and the mode, with its panel under it.
+    test('from 640 px the header has "Maps" and "About", and the Appearance panel hangs from its button', async () => {
+        const { browser, server } = siteAndChrome()
+        await atOnce(
+            [640, 700, 768, 1280, 1920],
+            (width) => `${String(width)} px`,
+            async (width) => {
+                const touch = width < 1024
+                const context = await browser.newContext({
+                    viewport: { width, height: 800 },
+                    isMobile: touch,
+                    hasTouch: touch,
+                    colorScheme: 'light',
+                    baseURL: server.url
+                })
+                try {
+                    const page = await context.newPage()
+                    for (const path of ['/?design=signal', canonicalPath(WIDE), GRAPH_PATH]) {
+                        await visit(page, path)
+                        await page.locator('[data-appearance]:not(.invisible)').waitFor()
+                        const words = page.getByRole('navigation', { name: 'Site', exact: true })
+                        expect(await words.getByRole('link').allInnerTexts(), path).toEqual([
+                            'Maps',
+                            'About'
+                        ])
+                        const header = await page.evaluate(HEADER_BOXES)
+                        expect(header.name.cut, path).toBe(false)
+                        expect(header.name.lines, path).toBe(1)
+                        expect(header.pageWidth, path).toBeLessThanOrEqual(width)
+                        const row = await words.boundingBox()
+                        expect(row?.x ?? 0, path).toBeGreaterThanOrEqual(header.name.right)
+                        expect((row?.x ?? 0) + (row?.width ?? width), path).toBeLessThanOrEqual(
+                            header.controls[0]?.left ?? 0
+                        )
+                        for (const word of await words.getByRole('link').all()) {
+                            expect((await word.boundingBox())?.height ?? 0, path).toBe(
+                                touch ? 44 : 36
+                            )
+                        }
+                    }
+                    const button = page.locator('[data-appearance-button]')
+                    await button.click()
+                    const panel = page.locator('[data-appearance-panel]')
+                    await panel.waitFor({ state: 'visible' })
+                    await still(page)
+                    const [from, box] = [await button.boundingBox(), await panel.boundingBox()]
+                    if (from === null || box === null) throw new Error('no button or no panel')
+                    // Its right edge is the one of its button, and its top is under the header.
+                    expect(Math.abs(box.x + box.width - (from.x + from.width))).toBeLessThan(1)
+                    expect(box.y).toBeGreaterThanOrEqual(65)
+                    expect(box.y - (from.y + from.height)).toBeLessThan(32)
+                } finally {
+                    await context.close()
+                }
+            }
+        )
+    }, 120_000)
 
     // Issue 252: on a phone, the button at the far left of the header opens the
     // folder drawer on every page that has it; Escape and Close give the focus back.
@@ -1081,8 +1140,6 @@ function HEADER_BOXES(): {
         // The toggle of the reader mode, in the header of a phone in the reader mode (issue 4).
         ['reader', '[data-reader-toggle="header"]'],
         ['appearance', '[data-appearance-button]'],
-        ['theme', '[data-design-switch]'],
-        ['mode', '[data-mode-switch]'],
         // The links to the folder tree (issue 205) and to the graph.
         ['folders', '[data-folders-link]'],
         ['graph', '[data-graph-link]'],

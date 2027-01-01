@@ -1,12 +1,9 @@
 import { INSTALL_CHANGE, INSTALL_PROMPT } from './pwa/start.ts'
 
-// The Appearance panel of a phone (issue 138): below the small breakpoint,
-// one button of the header replaces the select of the theme (DES-10) and the
-// mode button (MODE-01), and opens a small panel with the theme and the mode,
-// each a radio group. The choices of the panel go through the same functions
-// as the select and the mode button (`designSwitchScript`,
-// `modeSwitchScript`); this script only shows the button, and opens and
-// closes the panel.
+// The Appearance panel of the header (issue 138, R219): one button opens a
+// small panel with the theme (DES-10) and the mode (MODE-01), each a radio
+// group. `designSwitchScript` and `modeSwitchScript` make the choices; this
+// script only shows the button, and opens and closes the panel.
 
 /**
  * The script of the panel, a part of the script of the switch of the mode
@@ -17,9 +14,7 @@ import { INSTALL_CHANGE, INSTALL_PROMPT } from './pwa/start.ts'
  * click, Escape anywhere in the page or a click outside closes it, and the
  * focus goes back to the button unless the click gave it to another control.
  * A focus that leaves the panel for another control closes it and stays
- * where it went, so the panel never covers it (WCAG 2.4.11). A screen that
- * becomes as wide as the small breakpoint of the header (`sm`, 40rem) hides
- * the button: the panel closes too.
+ * where it went, so the panel never covers it (WCAG 2.4.11).
  */
 export const appearanceScript = `{
     const box = document.querySelector('[data-appearance]')
@@ -49,9 +44,6 @@ export const appearanceScript = `{
         box.addEventListener('focusout', (event) => {
             const next = event.relatedTarget
             if (next !== null && !box.contains(next)) close(false)
-        })
-        matchMedia('(min-width: 40rem)').addEventListener('change', (event) => {
-            if (event.matches) close(false)
         })
         document.addEventListener('click', (event) => {
             if (!box.contains(event.target)) close()

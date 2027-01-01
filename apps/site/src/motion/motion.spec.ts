@@ -243,15 +243,35 @@ describe('the reveal of a change of the mode or the theme', () => {
         expect(revealRadius(300, 0, 300, 400)).toBe(500)
     })
 
-    test('runs the change of the mode button once, inside a view transition', async () => {
+    /** A page with the Appearance button and the two modes of its panel, which counts the changes. */
+    function modePage(hidden = false): {
+        document: Document
+        win: PageWindow
+        light: HTMLInputElement
+        changes: () => number
+    } {
         const { document, win } = page(
-            '<header><button type="button" data-mode-switch>Mode</button></header>'
+            `<header>
+                <button type="button" data-appearance-button>A</button>
+                <div ${hidden ? 'hidden' : ''} data-appearance-panel>
+                    <label><input type="radio" name="mode" value="dark" data-mode-choice checked>Dark</label>
+                    <label><input type="radio" name="mode" value="light" data-mode-choice>Light</label>
+                </div>
+            </header>`
         )
-        const button = document.querySelector('button') as HTMLButtonElement
+        document.documentElement.dataset['theme'] = 'dark'
+        const light = document.querySelector('[value="light"]') as HTMLInputElement
         let changes = 0
-        let inTransition = false
-        button.addEventListener('click', () => {
+        light.addEventListener('change', () => {
             changes += 1
+        })
+        return { document, win, light, changes: () => changes }
+    }
+
+    test('runs the change of the mode once, inside a view transition', async () => {
+        const { document, win, light, changes } = modePage()
+        let inTransition = false
+        light.addEventListener('change', () => {
             expect(inTransition).toBe(true)
         })
         const finished = Promise.resolve()
@@ -269,41 +289,51 @@ describe('the reveal of a change of the mode or the theme', () => {
             }
         })
         startMotion(win, SHEET)
-        button.click()
+        light.click()
         await finished
         await new Promise((resolve) => setTimeout(resolve, 0))
-        expect(changes).toBe(1)
+        expect(changes()).toBe(1)
+        expect(light.checked).toBe(true)
         expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(false)
     })
 
-    test('changes the mode at once in a browser with no view transitions', () => {
-        const { document, win } = page(
-            '<header><button type="button" data-mode-switch>Mode</button></header>'
-        )
+    // The palette clicks a choice of the closed panel: the circle grows from the button of the
+    // panel, not from the corner of the screen.
+    test('grows from the Appearance button when its panel is closed', async () => {
+        const { document, win, light } = modePage(true)
         const button = document.querySelector('button') as HTMLButtonElement
-        let changes = 0
-        button.addEventListener('click', () => {
-            changes += 1
+        const box = { left: 200, top: 10, width: 40, height: 40 }
+        button.getBoundingClientRect = () => box as DOMRect
+        const frames: unknown[] = []
+        document.documentElement.animate = ((keyframes: unknown) => {
+            frames.push(keyframes)
+            return { finished: Promise.resolve() }
+        }) as unknown as HTMLElement['animate']
+        Object.assign(document, {
+            startViewTransition: (update: () => void) => {
+                update()
+                return {
+                    ready: Promise.resolve(),
+                    updateCallbackDone: Promise.resolve(),
+                    finished: Promise.resolve()
+                }
+            }
         })
         startMotion(win, SHEET)
-        button.click()
-        expect(changes).toBe(1)
+        light.click()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(JSON.stringify(frames)).toContain('at 220px 30px')
     })
 
-    /** A page with the mode button, which counts its changes. */
-    function modePage(): { document: Document; win: PageWindow; changes: () => number } {
-        const { document, win } = page(
-            '<header><button type="button" data-mode-switch>Mode</button></header>'
-        )
-        let changes = 0
-        document.querySelector('button')?.addEventListener('click', () => {
-            changes += 1
-        })
-        return { document, win, changes: () => changes }
-    }
+    test('changes the mode at once in a browser with no view transitions', () => {
+        const { win, light, changes } = modePage()
+        startMotion(win, SHEET)
+        light.click()
+        expect(changes()).toBe(1)
+    })
 
     test('reads the setting at each change: a reader who asks for less motion later gets none', () => {
-        const { document, win, changes } = modePage()
+        const { document, win, light, changes } = modePage()
         let transitions = 0
         Object.assign(document, {
             startViewTransition: () => {
@@ -313,27 +343,27 @@ describe('the reveal of a change of the mode or the theme', () => {
         })
         startMotion(win, SHEET)
         ;(window as Window).happyDOM.settings.device.prefersReducedMotion = 'reduce'
-        document.querySelector('button')?.click()
+        light.click()
         expect(transitions).toBe(0)
         expect(changes()).toBe(1)
     })
 
     test('makes the change when the browser refuses the transition', () => {
-        const { document, win, changes } = modePage()
+        const { document, win, light, changes } = modePage()
         Object.assign(document, {
             startViewTransition: () => {
                 throw new Error('a transition runs already')
             }
         })
         startMotion(win, SHEET)
-        document.querySelector('button')?.click()
+        light.click()
         expect(changes()).toBe(1)
         expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(false)
     })
 
     test('leaves no promise unhandled when the change fails in the transition', async () => {
-        const { document, win } = modePage()
-        document.querySelector('button')?.addEventListener('click', () => {
+        const { document, win, light } = modePage()
+        light.addEventListener('change', () => {
             throw new Error('the change fails')
         })
         const unhandled: unknown[] = []
@@ -355,7 +385,7 @@ describe('the reveal of a change of the mode or the theme', () => {
                 }
             })
             startMotion(win, SHEET)
-            document.querySelector('button')?.click()
+            light.click()
             await new Promise((resolve) => setTimeout(resolve, 20))
             expect(unhandled).toEqual([])
             expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(false)

@@ -347,10 +347,22 @@
         }
     }
 
-    /* The Appearance panel of a phone (issue 138): it hangs from the sticky
-       header, at its right edge, over the page, so it moves nothing. */
+    /* A word of the header from the small breakpoint (issue 301, R219): a way into the site. */
+    .header-word {
+        @apply inline-flex h-11 items-center rounded-control px-2 text-sm font-semibold text-primary transition-colors not-any-pointer-coarse:h-9 md:px-3;
+    }
+
+    .header-word:hover,
+    .header-word[aria-current] {
+        @apply bg-surface-elevated;
+    }
+
+    /* The Appearance panel (issue 138, R219): it hangs under the sticky header,
+       over the page, so it moves nothing. On a phone it is at the right edge of
+       the screen; from the small breakpoint its right edge is the one of its
+       button, whose box holds it, and the margin clears the header. */
     .appearance-panel {
-        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 p-3;
+        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 p-3 sm:right-0 sm:mt-6;
     }
 
     .appearance-group {

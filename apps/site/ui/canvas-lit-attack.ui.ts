@@ -253,11 +253,12 @@ test.describe('attack 4: the states (review of issue 176)', () => {
     test('a change of the mode after a selection repaints the veil in the color of the new page', async ({
         page
     }, info) => {
-        test.skip(!isDesktop(info), 'the switch of the mode is in the header from the small size')
+        test.skip(!isDesktop(info), 'one width of the header is enough for the veil')
         await openBoard(page, info)
         await card(page, 'garden-plan').focus()
         await expect.poll(() => dimmed(page)).toContain('Compost basics')
-        await page.locator('[data-mode-switch]').click()
+        await page.locator('[data-appearance-button]').click()
+        await page.locator('label:has([data-mode-choice][value="light"])').click()
         await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
         // The paint of the veil as the browser draws it (it follows the page: no repaint by script).
         await expect
