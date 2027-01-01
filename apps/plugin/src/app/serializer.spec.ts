@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, jest, spyOn, test } from 'bun:test'
 import { SERIALIZER_ID, serializerLists } from './serializer.ts'
 import type { PluginHost } from './starter-kit.ts'
 
@@ -44,6 +44,41 @@ function serializer(answer: (paths: string[]) => unknown, asked: unknown[] = [])
             }
         }
     }
+}
+
+/**
+ * A clock that the test moves, for a wait of an exact length: a slow machine
+ * cannot make it longer (issue 308). The real clock is back at the end of the
+ * test. The time limit of the test stands still too: check that a promise
+ * ended before you wait for it, or a wrong wait never ends.
+ */
+function testClock(): Disposable & { pass(milliseconds: number): Promise<void> } {
+    jest.useFakeTimers()
+    /** Lets the promises settle, and what follows them start its timers. */
+    const settle = async (): Promise<void> => {
+        for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    }
+    return {
+        async pass(milliseconds) {
+            await settle()
+            for (let passed = 0; passed < milliseconds; passed += 1) {
+                jest.advanceTimersByTime(1)
+                await settle()
+            }
+        },
+        [Symbol.dispose]() {
+            jest.useRealTimers()
+        }
+    }
+}
+
+/** True once the promise settled. */
+function endOf(promise: Promise<unknown>): () => boolean {
+    let ended = false
+    void promise.finally(() => {
+        ended = true
+    })
+    return () => ended
 }
 
 describe('the Dataview Serializer in Obsidian', () => {
@@ -292,6 +327,7 @@ describe('the Dataview Serializer in Obsidian', () => {
     // never answers, each had a limit of its own. One refresh waits at most
     // the limit in all.
     test('the wait for an earlier call and the new call share one limit', async () => {
+        using clock = testClock()
         let calls = 0
         let endFirst = (): void => undefined
         const lists = listsOf(
@@ -309,19 +345,26 @@ describe('the Dataview Serializer in Obsidian', () => {
             ),
             200
         )
-        await lists.refresh(['A.md'])
+        const firstEnded = endOf(lists.refresh(['A.md']))
+        // The limit, then the wait for an answer to the stop: 200 ms each.
+        await clock.pass(400)
+        expect(firstEnded()).toBe(true)
 
-        const started = performance.now()
         const second = lists.refresh(['A.md'])
-        setTimeout(() => {
-            endFirst()
-        }, 150)
-        const result = await second
+        const ended = endOf(second)
+        await clock.pass(150)
+        expect(calls).toBe(1)
+        endFirst()
 
+        // The wait for the earlier call (150 ms) and the new call share one
+        // limit of 200 ms without progress, then the stop waits 200 ms for an
+        // answer. With a limit of its own, the new call would end at 550 ms.
+        await clock.pass(249)
         expect(calls).toBe(2)
-        // The earlier call (150 ms) and the new call share one limit of 200 ms
-        // without progress, then the stop waits at most 200 ms for an answer.
-        expect(performance.now() - started).toBeLessThan(480)
+        expect(ended()).toBe(false)
+        await clock.pass(1)
+        expect(ended()).toBe(true)
+        const result = await second
         expect(result.refreshed.size).toBe(0)
         expect(result.problems[0]?.message).toContain('made no progress')
     })
@@ -753,6 +796,7 @@ describe('the progress and the stop of a refresh (issue 231)', () => {
     })
 
     test('a refresh that moves is never cut, even when it lasts longer than the limit', async () => {
+        using clock = testClock()
         const lists = listsOf(
             host(
                 plugin(async (paths, options) => {
@@ -766,11 +810,15 @@ describe('the progress and the stop of a refresh (issue 231)', () => {
             60
         )
 
-        const started = performance.now()
-        const result = await lists.refresh(['A.md'], 'after-run')
+        const refreshing = lists.refresh(['A.md'], 'after-run')
+        const ended = endOf(refreshing)
+        // Six steps of 25 ms: more than twice the limit of 60 ms.
+        await clock.pass(149)
+        expect(ended()).toBe(false)
+        await clock.pass(1)
+        expect(ended()).toBe(true)
 
-        expect(performance.now() - started).toBeGreaterThan(120)
-        expect([...result.refreshed]).toEqual(['A.md'])
+        expect([...(await refreshing).refreshed]).toEqual(['A.md'])
     })
 
     test('a refresh with no progress for the limit is stopped through its signal, and its rest stays owed', async () => {
@@ -879,6 +927,7 @@ describe('the progress and the stop of a refresh (issue 231)', () => {
 
     // Review of issue 231: the wait for an earlier call ignored the Stop.
     test('a stop during the wait for an earlier call ends the refresh at once, and asks nothing', async () => {
+        using clock = testClock()
         let calls = 0
         const lists = listsOf(
             host(
@@ -894,16 +943,22 @@ describe('the progress and the stop of a refresh (issue 231)', () => {
             first.abort()
         }, 5)
         // The first call never answers: it still runs after its own stop.
-        await lists.refresh(['A.md'], 'after-run', { signal: first.signal })
+        const firstEnded = endOf(lists.refresh(['A.md'], 'after-run', { signal: first.signal }))
+        await clock.pass(405)
+        expect(firstEnded()).toBe(true)
         const stop = new AbortController()
         setTimeout(() => {
             stop.abort()
         }, 20)
 
-        const started = performance.now()
-        const result = await lists.refresh(['A.md', 'B.md'], 'after-run', { signal: stop.signal })
+        const refreshing = lists.refresh(['A.md', 'B.md'], 'after-run', { signal: stop.signal })
+        const ended = endOf(refreshing)
+        await clock.pass(19)
+        expect(ended()).toBe(false)
+        await clock.pass(1)
+        expect(ended()).toBe(true)
+        const result = await refreshing
 
-        expect(performance.now() - started).toBeLessThan(250)
         expect(calls).toBe(1)
         expect(result.answered?.size ?? 0).toBe(0)
         expect(result.problems.map((problem) => problem.message)).toEqual([
