@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
 import { siteSources, titleSources } from './site-sources.ts'
-import { noindexFileOf, titleFilesOf } from './title-files.ts'
+import { titleFilesOf } from './title-files.ts'
 import { titleIndexOf, type TitleEntry } from './titles.ts'
 
 // The files of the title index as the page reads them (issue 100, point 8):
@@ -37,7 +37,6 @@ function build(entries: readonly TitleEntry[]): Map<string, string> {
     const files = titleFilesOf(titleIndexOf(entries))
     return new Map([
         ['/t.json', files.keys],
-        ['/noindex.json', noindexFileOf(['/Tomato'])],
         ...[...files.parts].map(([name, text]): [string, string] => [`/t/${name}.json`, text])
     ])
 }
@@ -51,7 +50,6 @@ describe('the sources of the title index', () => {
         expect((await sources.part('co'))?.map((row) => row[0])).toEqual(['Compost'])
         expect(asked[0]).toBe('/t.json')
         expect(asked[1]).toMatch(/^\/t\/636f\.[0-9a-f]{8}\.json$/u)
-        // A search loads no list of noindex paths (issue 275).
         expect(asked).toHaveLength(2)
     })
 
@@ -67,13 +65,6 @@ describe('the sources of the title index', () => {
             ['Compost', '/Compost', ''],
             ['/Compost', 'What rots.']
         ])
-    })
-
-    test('read the noindex list from its own file, only when it is asked for (issue 275)', async () => {
-        const asked = host(build(ENTRIES))
-        const sources = siteSources('/t', '/f/')
-        expect(await sources.noindex()).toEqual(['/Tomato'])
-        expect(asked).toEqual(['/noindex.json'])
     })
 
     test('give no rows for a part that is gone, and read the keys again after it', async () => {
@@ -99,7 +90,7 @@ describe('the sources of the title index', () => {
         const next = build([...ENTRIES, { path: '/Cover', title: 'Cover', aliases: [], type: '' }])
         files.clear()
         for (const [path, text] of next) files.set(path, text)
-        // Another reader (the random note of the palette) reads the new keys first.
+        // Another reader reads the new keys first.
         expect(await sources.part('co')).toBeUndefined()
         expect(await sources.keys()).toEqual({ co: true, to: true })
         // The old keys still name the old part: it is gone, not the new one.

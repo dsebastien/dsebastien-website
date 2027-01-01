@@ -1184,6 +1184,31 @@ describe('folder tree', () => {
                 ['About', 'https://www.dsebastien.net/about/'],
                 ['Folders', '/-/folders']
             ])
+            // The random note needs its script, so it is a button that shows with scripts only.
+            const random = select('[data-site-pages] li > button[data-random-note]', page)
+            expect(textOf(random)).toBe('Random note')
+        }
+    })
+
+    // R219: one tap to a random note from the home page, and from the end of every note.
+    test('has the button of the random note under the search of the home page and at the end of a note', async () => {
+        const home = fromHtml(await readFile(join(outDir ?? '', 'index.html'), 'utf8'))
+        const places: [string, Root, string][] = [
+            ['home', home, 'main form[role="search"] + p[data-random-place]'],
+            ['a note', pageOf(ADA), '[data-read-next] + p[data-random-place]'],
+            // A note with nothing to read next has the button right after its text.
+            ['a note alone', pageOf(BRAM), 'article + p[data-random-place]']
+        ]
+        for (const [where, page, place] of places) {
+            expect(textOf(select(`${place} > button[data-random-note]`, page)), where).toBe(
+                'Random note'
+            )
+            expect(
+                classOf(select(place, page) ?? ({ properties: {} } as Element)),
+                where
+            ).toContain('noscript:hidden')
+            const parts = String(select('script[data-parts]', page)?.properties['dataParts'])
+            expect(parts.split(' '), where).toContain('random')
         }
     })
 })

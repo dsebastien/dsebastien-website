@@ -113,7 +113,7 @@ describe('build of the empty site', () => {
             ...rest
         ] = scriptsOf(html)
         const sharedTag = SHARED_SCRIPT.exec(shared)
-        expect(sharedTag?.[2]).toBe('cta mode-switch')
+        expect(sharedTag?.[2]).toBe('cta random mode-switch')
         expect(await readOutput(sharedTag?.[1] ?? '-')).toContain(modeSwitchScript)
         expect(palette).toMatch(PALETTE_LOADER)
         expect(folders).toMatch(FOLDERS_LOADER)
@@ -370,7 +370,7 @@ describe('error pages', () => {
         expect(form?.[0] ?? '').not.toMatch(/<input[^>]*\svalue=/u)
         // The loader of the palette names nothing of a note (issue 122).
         const [shared = '', palette = '', folders = '', ...rest] = scriptsOf(html).slice(1)
-        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('cta mode-switch')
+        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('cta random mode-switch')
         expect(palette).toMatch(PALETTE_LOADER)
         expect(folders).toMatch(FOLDERS_LOADER)
         expect(rest).toEqual([])
@@ -398,6 +398,8 @@ describe('error pages', () => {
         expect(html).not.toMatch(/url\(/u)
         expect(html).toMatch(/<style>[\s\S]*\.button[\s\S]*<\/style>/u)
         expect(html).not.toContain('data-appearance')
+        // The random note needs its script (R219).
+        expect(html).not.toContain('data-random-note')
     })
 
     test('the server error page has a rule for each of its classes in its own style', async () => {

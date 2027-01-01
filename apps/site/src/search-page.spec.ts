@@ -4,7 +4,7 @@ import { fromHtml } from 'hast-util-from-html'
 import { select, selectAll } from 'hast-util-select'
 import { toText } from 'hast-util-to-text'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -29,6 +29,7 @@ import {
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET, withFixedHashes } from './budgets.ts'
+import { RANDOM_FILES } from './random-note.ts'
 import { createSearch } from './search/engine.ts'
 import { indexedHtml } from './search/index-text.ts'
 import { pagefindEngine } from './search/full-text.ts'
@@ -157,11 +158,14 @@ async function rawGet(base: string, path: string): Promise<string> {
     })
 }
 
+/** The copy of the fixture vault of these tests. */
+let vault = ''
+
 /** The words of the notes that stay in the vault and of no published note. */
 async function wordsOfNotesInTheVault(): Promise<string[]> {
     const publishedWords = new Set<string>()
     for (const path of published) {
-        for (const word of foldedWords(await readFile(join(FIXTURE_VAULT, path), 'utf8'))) {
+        for (const word of foldedWords(await readFile(join(vault, path), 'utf8'))) {
             publishedWords.add(word)
         }
     }
@@ -174,10 +178,24 @@ async function wordsOfNotesInTheVault(): Promise<string[]> {
     return [...words]
 }
 
+/** Invented notes of the random note: one word under its floor, and at it. */
+const TOO_SHORT = '10 Garden/Plinth short.md'
+const LONG_ENOUGH = '10 Garden/Plinth long.md'
+/** Notes that say noindex, each for another reason, which get a long text. */
+const LONG_AND_HIDDEN = [NOINDEX, ...NOT_VERIFIED.slice(0, 1), ...IN_NOINDEX_FOLDER.slice(1)]
+
 beforeAll(async () => {
     stores = await makeTestStores()
-    const vault = await copyFixtureVault(stores)
+    vault = await copyFixtureVault(stores)
     const contentStore = await makeContentStoreCopy(stores)
+    // The random note (R219): a note one word under its floor and one at it, and a long text in the
+    // notes that it must never open.
+    const words = (count: number): string => `${Array(count).fill('plinth').join(' ')}.\n`
+    await writeFile(join(vault, TOO_SHORT), words(49))
+    await writeFile(join(vault, LONG_ENOUGH), words(50))
+    for (const path of LONG_AND_HIDDEN) {
+        await appendFile(join(vault, path), `\n${words(60)}`)
+    }
     // The main site of the test answers for no post: the check of the
     // originals opens no connection, and its result is the same on each machine.
     const posts = join(stores.root, 'main-site.json')
@@ -718,7 +736,8 @@ describe('the ways to the search page', () => {
         for (const text of texts) {
             expect(text).not.toContain('pagefind')
             expect(text).not.toContain('data-search')
-            expect(text).not.toContain('/-/search')
+            // The files of the random note (R219) are no part of the search: one loads at a click.
+            expect(text.replaceAll('/-/search/random/', '')).not.toContain('/-/search')
         }
     })
 })
@@ -825,18 +844,42 @@ describe('the command palette', () => {
     })
 })
 
-describe('the title index (SRCH-02)', () => {
-    // The random note of the palette never opens such a note (issue 122, R85):
-    // a note with publish_noindex, and a note on the main site without a
-    // verified original (IDX-13, R90).
-    test('names the notes that search engines must not index, and no other', async () => {
+// R219: a note of 50 words or more that is not noindex, whatever the reason.
+describe('the files of the random note (SRCH-05)', () => {
+    const all = async (): Promise<string[]> => {
+        const files: string[][] = []
+        for (let file = 0; file < RANDOM_FILES; file += 1) {
+            files.push((await json(`-/search/random/${String(file)}.json`)) as string[])
+        }
+        return files.flat()
+    }
+
+    test('hold the notes of 50 words or more, and no shorter one', async () => {
+        const listed = new Set(await all())
+        expect(listed).toContain(canonicalPath(LONG_ENOUGH))
+        expect(listed).toContain(canonicalPath('40 Writing/Reading list.md'))
+        expect(listed).not.toContain(canonicalPath(TOO_SHORT))
+        expect(listed).not.toContain(canonicalPath('10 Garden/Seed swap day.md'))
+        const notes = new Set([...published].map(canonicalPath))
+        expect([...listed].filter((path) => !notes.has(path))).toEqual([])
+    })
+
+    // A note with publish_noindex (R85), a note on the main site without a verified original
+    // (IDX-13, R90) and a note of a noindex folder (R103).
+    test('hold no note that search engines must not index, for any reason', async () => {
         expect([...notVerified].sort()).toEqual(NOT_VERIFIED)
-        // The list has its own file, which only the random note reads (issue 275).
+        const listed = await all()
+        for (const path of [NOINDEX, ...NOT_VERIFIED, ...IN_NOINDEX_FOLDER]) {
+            expect(listed, path).not.toContain(canonicalPath(path))
+        }
+    })
+})
+
+describe('the title index (SRCH-02)', () => {
+    // The random note reads files of its own (R219), so the first search carries nothing of it.
+    test('holds no list of the notes that search engines must not index', async () => {
         expect(Object.keys((await json('-/search/titles.json')) as object)).not.toContain('noindex')
-        const index = (await json('-/search/noindex.json')) as { noindex: string[] }
-        expect(index.noindex).toEqual(
-            [NOINDEX, ...NOT_VERIFIED, ...IN_NOINDEX_FOLDER].map(canonicalPath).sort()
-        )
+        expect(await readdir(join(outDir ?? '', '-', 'search'))).not.toContain('noindex.json')
     })
 
     test('answers with the display title, the type and an alias', async () => {

@@ -11,6 +11,7 @@ import { modeSwitchScript } from './mode.ts'
 import { noteSheetsScript } from './note-sheets.ts'
 import { propertiesScript } from './properties-panel.ts'
 import { readerScript } from './reader.ts'
+import { randomNoteScript } from './random-note.ts'
 import { oldAnchorScript } from './rendering/anchors.ts'
 import { sectionLinkScript } from './rendering/section-links.ts'
 import { sectionBarScript } from './section-bar.ts'
@@ -46,6 +47,7 @@ export const PAGE_PARTS = [
     'section-links',
     'share',
     'list-view',
+    'random',
     'mode-switch'
 ] as const
 
@@ -66,6 +68,7 @@ export const PART_SCRIPTS: Readonly<Record<PagePart, string>> = {
     'section-links': sectionLinkScript,
     'share': shareScript,
     'list-view': listViewScript,
+    'random': randomNoteScript(),
     'mode-switch': modeSwitchScript
 }
 

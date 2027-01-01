@@ -212,7 +212,7 @@ describe('build of a content store with one published note', () => {
                 shared
             )
         expect(sharedTag?.[2]).toBe(
-            'properties old-anchor reader note-sheets cta share mode-switch'
+            'properties old-anchor reader note-sheets cta share random mode-switch'
         )
         expect(html.split(sharedTag?.[1] ?? '-')).toHaveLength(2)
         expect(html.indexOf(shared)).toBeLessThan(html.indexOf('type="module"'))

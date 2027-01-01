@@ -54,16 +54,3 @@ export function titleFilesOf(index: TitleIndex): TitleFiles {
         parts
     }
 }
-
-/** The version of the file of the noindex list. */
-const NOINDEX_FILE_VERSION = 1
-
-/**
- * The file of the notes that search engines must not index (R85, R103,
- * issue 275): the canonical paths, in the order that they are given. It is
- * apart from the keys file, which every search loads: its only reader is the
- * random note of the command palette (issue 122).
- */
-export function noindexFileOf(noindex: readonly string[]): string {
-    return JSON.stringify({ v: NOINDEX_FILE_VERSION, noindex })
-}

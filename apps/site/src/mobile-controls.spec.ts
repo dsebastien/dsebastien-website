@@ -716,6 +716,27 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 240_000)
 
+    // R219, R155: a random note opens in place of the entry of the menu, as a link of it does.
+    test('the random note of the menu leaves no entry of the menu behind', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const path = canonicalPath(GRAPH_NOTE)
+            await visit(page, '/')
+            await visit(page, path)
+            await page.locator('header [data-folders-menu]').tap()
+            await page.locator('dialog.folders-drawer').getByText('Random note').tap()
+            await page.waitForURL((url) => url.pathname !== path)
+            expect(await page.locator('h1[data-note-title]').count()).toBe(1)
+            await page.goBack()
+            expect(new URL(page.url()).pathname).toBe(path)
+            await page.goBack()
+            expect(new URL(page.url()).pathname).toBe('/')
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
     // Review P2 of issue 253: a reload on the entry of a sheet keeps that entry; the next opening
     // takes it, so Back closes the sheet and the Back after it leaves the note.
     test('after a reload on the entry of a sheet, Back closes the next sheet and then leaves the note', async () => {

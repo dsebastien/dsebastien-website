@@ -364,7 +364,7 @@
     }
 
     .site-page {
-        @apply flex min-h-11 items-center rounded-control px-3 font-semibold text-primary;
+        @apply flex min-h-11 w-full items-center rounded-control px-3 font-semibold text-primary;
     }
 
     .site-page:hover,
@@ -1307,7 +1307,7 @@
    the title, the dates, the text with its images, the outline and the related
    content (the canvases of a folder note, the related notes and the backlinks)
    stay (R109, decision of the author of 2026-12-11), with "Part of", "In short"
-   and "Read next" (R213): the footer, the type
+   "Read next" (R213) and the random note (R219): the footer, the type
    badge, the properties, the ad and the newsletter bar leave, and the line at
    the end of the text shows. The related content takes the width of the text (in
    the font of the site: a serif text can be a little wider or narrower). */

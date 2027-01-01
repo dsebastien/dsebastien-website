@@ -14,16 +14,19 @@ interface Props {
     words: readonly { readonly label: string; readonly href: string }[]
     /** Says that a link leads to the page that the reader is on. */
     current: (path: string) => 'page' | undefined
+    /** False on a page with no script: the random note needs its script (NAV-20). */
+    random: boolean
 }
 
-const { words, current } = Astro.props
-const about = words.slice(-1)
-const pages = [
+const { words, current, random } = Astro.props
+const pages: readonly { label: string; href?: string }[] = [
     ...words.slice(0, -1),
     { label: 'Note types', href: TYPES_PATH },
     { label: 'Tags', href: TAGS_PATH },
     { label: 'Recent notes', href: RECENT_PATH },
-    ...about
+    // No address: a button, whose script picks the note (`random-note.ts`).
+    ...(random ? [{ label: 'Random note' }] : []),
+    ...words.slice(-1)
 ]
 ---
 
@@ -58,13 +61,21 @@ const pages = [
     </button>
     <nav class='site-pages' aria-label='Site pages' data-site-pages>
         <ul>
-            {pages.map((page) => (
-                <li>
-                    <a class='site-page' href={page.href} aria-current={current(page.href)}>
-                        {page.label}
-                    </a>
-                </li>
-            ))}
+            {pages.map(({ label, href }) =>
+                href === undefined ? (
+                    <li class='noscript:hidden'>
+                        <button type='button' class='site-page' data-random-note>
+                            {label}
+                        </button>
+                    </li>
+                ) : (
+                    <li>
+                        <a class='site-page' href={href} aria-current={current(href)}>
+                            {label}
+                        </a>
+                    </li>
+                )
+            )}
         </ul>
     </nav>
     <a class='site-page' href={FOLDERS_PATH}>

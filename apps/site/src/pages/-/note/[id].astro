@@ -373,6 +373,12 @@ const parts: PagePart[] = [
             )}
             {/* The one note to read after this one (issue 299, R213). */}
             {related.next !== undefined && <RelatedNotes notes={[related.next]} next />}
+            {/* One tap to a random note (issue 301, R219), also in the reader mode. */}
+            <p class='mt-6 noscript:hidden' data-random-place>
+                <button type='button' class='button-quiet' data-random-note>
+                    Random note
+                </button>
+            </p>
             {/* The one quiet line of the reader mode at the end of the text (R109): */}
             {/* hidden out of that mode, in place of the ad and the newsletter bar. */}
             {/* Its text is in a block of its own: the line takes the size of the text, */}

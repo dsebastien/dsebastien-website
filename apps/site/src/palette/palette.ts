@@ -12,8 +12,8 @@ import {
 import { designOf } from '../designs.ts'
 import { elementOf, PALETTE_FORM, type PaletteHandle } from './loader.ts'
 import { install, installOffer } from '../pwa/install.ts'
-import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
+import { RANDOM_FILES, randomNote } from '../random-note.ts'
 import { typeFamilyOfLabel } from '../type-labels.ts'
 
 // The command palette (SRCH-05 to SRCH-09, issue 122): one native dialog,
@@ -258,7 +258,7 @@ function factsOf(document: Document): PageFacts {
 }
 
 /** The actions of the commands in the browser. */
-function pageActions(document: Document, sources: Parameters<typeof randomNote>[0]): PageActions {
+function pageActions(document: Document): PageActions {
     return {
         go: (path, newTab) => {
             if (newTab) {
@@ -334,7 +334,7 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
         toggleReader: () => {
             document.querySelector<HTMLElement>('[data-reader-toggle="band"]')?.click()
         },
-        randomNote: () => randomNote(sources),
+        randomNote: () => randomNote(RANDOM_FILES, document.location.href),
         install: () => {
             const view = document.defaultView
             return view === null ? Promise.resolve(undefined) : install(view)
@@ -348,9 +348,8 @@ function counted(value: number, one: string, many: string): string {
 
 /** Makes the palette of a page. Nothing shows until the first opening. */
 export function createPalette(document: Document, options: PaletteOptions = {}): Palette {
-    const sources = siteSources(TITLES, FULL_TEXT)
-    const search = options.search ?? createSearch(sources)
-    const actions = options.actions ?? pageActions(document, sources)
+    const search = options.search ?? createSearch(siteSources(TITLES, FULL_TEXT))
+    const actions = options.actions ?? pageActions(document)
     const timer = options.timer ?? clock
     const gone = options.gone ?? isGone
 

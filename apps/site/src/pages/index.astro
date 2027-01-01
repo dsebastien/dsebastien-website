@@ -25,7 +25,8 @@ import { SITE_NAME } from '../site.ts'
 // comes right after the hero: the notes that the author chose (`home.json` of
 // the content store, R212, issue 297), and no block without them. The hero says who writes, with a link to the page about the author of
 // the main site (issue 297), and has a search form that opens
-// the search page (R63), and the command palette when scripts run (R101).
+// the search page (R63), and the command palette when scripts run (R101),
+// with the button of the random note under it (issue 301, R219, `random-note.ts`).
 // Under it (next to it from 1024 px), the subscribe block of the newsletter,
 // the one call to action of the home page, with a link to the Knowii community of the store; the exit
 // popup of a desktop has the same content (issue 200,
@@ -77,6 +78,12 @@ function counted(value: number, one: string, many: string): string {
                 </p>
                 <div class='mt-8'>
                     <SearchForm id='home-search' palette />
+                    {/* Quiet, as the newsletter is the one call to action (R151, R219). */}
+                    <p class='mt-3 noscript:hidden' data-random-place>
+                        <button type='button' class='button-quiet bg-background' data-random-note>
+                            Random note
+                        </button>
+                    </p>
                 </div>
             </div>
             <HomeNewsletter place={HOME_POSITION} knowii={knowii} />

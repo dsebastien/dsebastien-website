@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { noindexFileOf, titleFilesOf } from './title-files.ts'
+import { titleFilesOf } from './title-files.ts'
 import { partFile, titleIndexOf, type TitleEntry } from './titles.ts'
 
 // The files of the title index (issue 100, point 8): each part is named by
@@ -63,13 +63,5 @@ describe('the files of the title index', () => {
         expect(keysOf(split.keys).keys['co']).toBe(false)
         // The same rows, but a page of the old keys would stop at the split part: a new name.
         expect(keysOf(split.keys).parts['co']).not.toBe(keysOf(complete.keys).parts['co'])
-    })
-})
-
-describe('the file of the noindex list (issue 275)', () => {
-    test('holds the paths in their order, apart from the keys file', () => {
-        const text = noindexFileOf(['/Cover', '/Tomato'])
-        expect(JSON.parse(text)).toEqual({ v: 1, noindex: ['/Cover', '/Tomato'] })
-        expect(titleFilesOf(titleIndexOf(ENTRIES)).keys).not.toContain('/Tomato')
     })
 })

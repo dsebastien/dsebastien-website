@@ -122,11 +122,13 @@ const views: Readonly<Record<PageViewKind, PagePart>> = {
     'not-found': 'not-found-view',
     'gone': 'gone-view'
 }
-// The footer has links to the store, which send `cta_clicked` (issue 201).
+// The footer has links to the store, which send `cta_clicked` (issue 201), and
+// the menu of a phone has the random note (R219).
 const pageParts = partsAttribute([
     ...(analytics === undefined ? [] : [views[pageView]]),
     ...parts,
     'cta',
+    'random',
     'mode-switch'
 ])
 // The `page` of the events of the footer: the vault path of a note, else the path of the page.

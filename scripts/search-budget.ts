@@ -23,7 +23,7 @@ import { capFragments } from '../apps/site/src/search/fragment-cap.ts'
 import { indexedHtml } from '../apps/site/src/search/index-text.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
 import { createSession, SHORTEST_QUERY, type SearchView } from '../apps/site/src/search/session.ts'
-import { noindexFileOf, titleFilesOf } from '../apps/site/src/search/title-files.ts'
+import { titleFilesOf } from '../apps/site/src/search/title-files.ts'
 import {
     foldedWords,
     partFileName,
@@ -57,9 +57,8 @@ interface TitleKeys {
 // (issue 275, `LIVE_SEARCH_SIZE`): its notes for the full text, whose text
 // copies the profile of its full-text index (`LIVE_SEARCH_PROFILE`: the words
 // and the headings of a page, the spread of the words, see
-// `search-profile.ts`), titles of invented words with about its parts, and
-// its noindex list, which the random note reads from a file of its own that
-// no search loads. The full text indexes each note as the part of a note page
+// `search-profile.ts`), and titles of invented words with about its parts.
+// The full text indexes each note as the part of a note page
 // that the build marks (`pageOf()`), then cuts the long fragments as the
 // build does (`capFragments()`, R189), and the output gives the profile of
 // what it indexed next to the live one, the share of cut fragments and the
@@ -309,7 +308,7 @@ async function main(): Promise<void> {
         const title = path.slice(path.lastIndexOf('/') + 1, -'.md'.length)
         const url = canonicalPath(path)
         // The titles of the invented data have the spread of the live ones; a vault keeps its own.
-        const row = vault === undefined ? invented.titles[position] : undefined
+        const row = vault === undefined ? invented[position] : undefined
         position += 1
         entries.push(
             row ?? {
@@ -343,9 +342,6 @@ async function main(): Promise<void> {
     const titles = titleFilesOf(titleIndexOf(entries))
     const keysText = titles.keys
     await writeFile(join(output, 'titles.json'), keysText)
-    // The noindex list of the live size, in its own file: a search never loads it.
-    const noindexText = noindexFileOf(invented.noindexPaths)
-    await writeFile(join(output, 'noindex.json'), noindexText)
     await mkdir(join(output, 'titles'))
     const partSize: number[] = []
     for (const [name, text] of titles.parts) {
@@ -403,8 +399,6 @@ async function main(): Promise<void> {
             {
                 notes: entries.length,
                 titleParts: titles.parts.size,
-                noindexPaths: invented.noindexPaths.length,
-                noindexFileBrotli: brotliSize(new TextEncoder().encode(noindexText)),
                 titleKeysBrotli: brotliSize(new TextEncoder().encode(keysText)),
                 largestTitlePartBrotli: Math.max(...partSize),
                 queries: queries.length,

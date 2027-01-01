@@ -296,7 +296,6 @@
     "apps/site/src/designs.spec.ts": 6,
     "apps/site/src/folders/tree-keys.spec.ts": 6,
     "apps/site/src/graph/double-tap.spec.ts": 6,
-    "apps/site/src/palette/random.spec.ts": 6,
     "apps/site/src/search/suggestion.spec.ts": 6,
     "apps/site/src/type-labels.spec.ts": 6,
     "apps/site/ui/known-violations.spec.ts": 6,
@@ -307,6 +306,7 @@
     "apps/site/src/graph/neighbors.spec.ts": 5,
     "packages/testing/src/json-canvas.spec.ts": 5,
     "apps/site/src/build-environment.spec.ts": 4,
+    "apps/site/src/random-note.spec.ts": 300,
     "apps/site/src/sheet-mode.spec.ts": 3
   }
 }

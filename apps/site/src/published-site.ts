@@ -101,6 +101,7 @@ import { markdownProcessor } from './rendering/markup.ts'
 import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
 import { folderNoteCanvasesOf, resolverMapFor } from './site-files.ts'
+import { RANDOM_WORDS } from './random-note.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
 import { folderFilesOf, folderTreeOf, type FolderFiles } from './folders/folder-tree.ts'
 import { graphDataOf, graphDataText } from './graph/graph-data.ts'
@@ -234,8 +235,12 @@ export interface PublishedSite {
     readonly stats: SiteStats
     /** The title index of the search: the display titles and the aliases of the notes (SRCH-02, R63). */
     readonly titleIndex: TitleIndex
-    /** The canonical paths of the notes that say noindex (R85, R103), in code point order: the random note leaves them out (issue 122). */
-    readonly noindexPaths: readonly string[]
+    /**
+     * The canonical paths of the notes that the random note can open (SRCH-05,
+     * R219), in code point order: RANDOM_WORDS words or more of their own, and
+     * not noindex for any reason (R85, R90, R103).
+     */
+    randomPaths(): string[]
     /** The backlinks of a published note, in the order of a page (R59). */
     backlinksOf(vaultPath: string): readonly ShownBacklink[]
     /**
@@ -973,12 +978,15 @@ async function read(): Promise<PublishedSite> {
                 type: CANVAS_LABEL
             }))
         ]),
-        noindexPaths: [
-            ...notes.filter((note) => signalsOfNote(note).noindex).map((note) => note.path),
-            ...canvases
-                .filter((canvas) => noindexCanvases.has(canvas.vaultPath))
-                .map((canvas) => canvas.path)
-        ].sort(compareCodePoints),
+        randomPaths: () =>
+            notes
+                .filter(
+                    (note) =>
+                        !signalsOfNote(note).noindex &&
+                        pages.ownWords(note.vaultPath, RANDOM_WORDS) >= RANDOM_WORDS
+                )
+                .map((note) => note.path)
+                .sort(compareCodePoints),
         backlinksOf,
         relatedOf,
         partOf: (vaultPath) =>

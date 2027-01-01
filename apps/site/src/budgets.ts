@@ -80,10 +80,6 @@ export const FIRST_SEARCH_BROTLI = 450_000
 export const LIVE_SEARCH_SIZE = {
     /** The pages of the full-text index, and the rows of the title index without its aliases. */
     entries: 21_701,
-    /** The notes that say noindex. */
-    noindex: 10_516,
-    /** The characters of the path of a noindex note, on average. */
-    noindexPathLength: 73,
     /** The notes with a description that the title results show (issue 300), counted on 2026-12-30, and its length on average. */
     described: 3_617,
     descriptionLength: 82,
@@ -206,16 +202,8 @@ export const LIVE_SEARCH_PROFILE: SearchProfile = {
 /** The size of the search data that `inventedSearchData()` makes. */
 export interface SearchDataSize {
     readonly entries: number
-    readonly noindex: number
-    readonly noindexPathLength: number
     readonly described: number
     readonly descriptionLength: number
-}
-
-/** The search data of an invented site: the rows of the title index and the noindex paths. */
-export interface InventedSearchData {
-    readonly titles: TitleEntry[]
-    readonly noindexPaths: string[]
 }
 
 /** A generator of numbers in [0, 1) that gives the same numbers for the same seed. */
@@ -236,9 +224,6 @@ const CONSONANTS = 'tnsrhdlcmfpgwybvkjxqz'
 const CONSONANT_WEIGHTS = [
     9, 8, 8, 7, 6, 4, 4, 3, 3, 2.5, 2.5, 2, 2, 2, 1.5, 1, 0.8, 0.2, 0.2, 0.1, 0.1
 ]
-/** The phrases that the noindex paths draw from, and the folders among them. */
-const NOINDEX_PHRASES = 250
-const NOINDEX_FOLDERS = 40
 const VOWELS = 'eaoiu'
 const VOWEL_WEIGHTS = [5, 4, 4, 4, 2]
 
@@ -246,11 +231,10 @@ const VOWEL_WEIGHTS = [5, 4, 4, 4, 2]
  * Invented search data of a size (issue 275): titles of invented words whose
  * first letters are spread as the live title index spreads them (about the
  * same number of parts and of split parts, `LIVE_SEARCH_SIZE.titleKeys`), a
- * path for each, an alias for most, a description for some, and the paths of the noindex notes. The
- * same seed gives the same data. No word is a real one: the live names stay
- * out of this repository.
+ * path for each, an alias for most and a description for some. The same seed gives the same
+ * data. No word is a real one: the live names stay out of this repository.
  */
-export function inventedSearchData(size: SearchDataSize, seed = 1): InventedSearchData {
+export function inventedSearchData(size: SearchDataSize, seed = 1): TitleEntry[] {
     const chance = seeded(seed)
     const pick = (weights: readonly number[]): number => {
         let left = chance() * weights.reduce((sum, weight) => sum + weight, 0)
@@ -301,22 +285,6 @@ export function inventedSearchData(size: SearchDataSize, seed = 1): InventedSear
             type: 'Note'
         })
     }
-    // The paths of the noindex notes share their folders and long runs of words, as the
-    // live ones do (73 characters on average, a tenth of them in Brotli): a folder, a few
-    // phrases of a small set, then a number that sets the notes apart.
-    const phrases = Array.from({ length: NOINDEX_PHRASES }, () =>
-        Array.from({ length: 2 + Math.floor(chance() * 3) }, word).join('-')
-    )
-    const noindexPaths: string[] = []
-    for (let index = 0; index < size.noindex; index += 1) {
-        const length = Math.round(size.noindexPathLength * (0.55 + 0.9 * chance()))
-        const number = `-${String(index)}`
-        let path = `/${phrases[Math.floor(chance() * chance() * NOINDEX_FOLDERS)] ?? 'a'}`
-        while (path.length < length - number.length) {
-            path += `/${phrases[Math.floor(NOINDEX_PHRASES * chance() ** 3)] ?? 'a'}`
-        }
-        noindexPaths.push(`${path.slice(0, length - number.length)}${number}`)
-    }
     // The descriptions come last, spread over the notes, so they move no other invented data.
     const step = size.entries / size.described
     const written = Array.from({ length: size.described }, (_item, index) => {
@@ -329,7 +297,7 @@ export function inventedSearchData(size: SearchDataSize, seed = 1): InventedSear
         const title = titles[at]
         if (title !== undefined) titles[at] = { ...title, description }
     }
-    return { titles, noindexPaths: noindexPaths.sort() }
+    return titles
 }
 
 /** Why a first search is over its budget (R57), or `undefined` when it is not. */

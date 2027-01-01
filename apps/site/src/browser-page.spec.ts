@@ -193,7 +193,7 @@ describe('the built site in a browser', () => {
     // part of the shared script (issue 232) that the page names.
     test('the gone page sends its view as /410', async () => {
         const shared = /<script defer src="([^"]+)" data-parts="([^"]*)">/u.exec(site.gonePage)
-        expect(shared?.[2]).toBe('gone-view cta mode-switch')
+        expect(shared?.[2]).toBe('gone-view cta random mode-switch')
         const file = join(site.dist ?? '', ...(shared?.[1] ?? '-').split('/'))
         expect(await Bun.file(file).text()).toContain(pageViewScript('gone'))
     })
@@ -745,6 +745,69 @@ describe('the search form of the home page in a browser (R101)', () => {
         expect(traffic.refused).toEqual([])
         await context.close()
     }, 30_000)
+})
+
+// R219: one tap to a random note, never the page that the reader is on.
+describe('the random note in a browser (issue 301)', () => {
+    test('opens from the home page, then from the end of each note, always another note', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}/`)
+        let here = '/'
+        for (let pick = 0; pick < 6; pick += 1) {
+            await page.locator('main [data-random-note]').click()
+            await page.waitForURL((url) => url.pathname !== here)
+            here = new URL(page.url()).pathname
+            expect(await page.locator('main h1[data-note-title]').count(), here).toBe(1)
+        }
+        expect(traffic.violations).toEqual([])
+        expect(traffic.refused).toEqual([])
+        await context.close()
+    })
+
+    test('opens from the palette by the same files, and loads no part of the title index', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        const page = await context.newPage()
+        const asked: string[] = []
+        page.on('request', (request) => asked.push(new URL(request.url()).pathname))
+        await page.goto(`${ORIGIN}/`)
+        await page.keyboard.press('Control+k')
+        await page.locator('dialog[open] input').fill('> random')
+        await page.keyboard.press('Enter')
+        await page.waitForURL((url) => url.pathname !== '/')
+        expect(await page.locator('main h1[data-note-title]').count()).toBe(1)
+        const files = asked.filter((path) => path.startsWith('/-/search/'))
+        expect(files).toHaveLength(1)
+        expect(files[0]).toMatch(/^\/-\/search\/random\/\d+\.json$/u)
+        await context.close()
+    })
+
+    test('says so when no note can be picked, and stays on the page', async () => {
+        const context = await contextOf(noTraffic())
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}/`)
+        await page.route('**/-/search/random/*', (route) => route.abort())
+        await page.locator('main [data-random-note]').click()
+        expect(await page.getByRole('alert').innerText()).toBe(
+            'No note could be picked. Try again.'
+        )
+        expect(new URL(page.url()).pathname).toBe('/')
+        await context.close()
+    })
+
+    test('shows no button with no script', async () => {
+        const context = await contextOf(noTraffic(), { scripts: false })
+        const page = await context.newPage()
+        for (const path of ['/', pathOf(NOTES[0] ?? '')]) {
+            await page.goto(`${ORIGIN}${path}`)
+            const buttons = page.locator('[data-random-note]')
+            expect(await buttons.count(), path).toBe(2)
+            for (const button of await buttons.all()) expect(await button.isVisible()).toBe(false)
+        }
+        await context.close()
+    })
 })
 
 // Issue 199 (R152): the note types of the home page by family, one family per
