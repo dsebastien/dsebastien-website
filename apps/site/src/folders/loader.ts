@@ -17,8 +17,10 @@ import { WIDE_QUERY } from './pin.ts'
 // loads nothing of it. The same attribute (`data-folders-link`) is the
 // control that the More sheet of a phone and the palette click: a phone has
 // no Folders button in its header. It has the menu button at the far left of
-// its header instead (`data-folders-menu`, issue 252), a link to the same
-// page that this script makes open the same drawer, at the same note.
+// its header instead (`data-folders-menu`, issue 252, R219), which opens a
+// popover with the pages of the site (`SiteMenu.astro`) with no script. This
+// script makes it open the same drawer, at the same note, which takes those
+// pages over.
 
 /** What the loader needs of the drawer. */
 export interface DrawerHandle {
@@ -64,16 +66,17 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
         loading ??= load().then((create) => create(document))
         return loading
     }
-    const menu = document.querySelector<HTMLAnchorElement>('a[data-folders-menu]')
+    const menu = document.querySelector<HTMLElement>('[data-folders-menu]')
     for (const control of menu === null ? [link] : [link, menu]) {
         control.setAttribute('aria-haspopup', 'dialog')
         control.addEventListener('click', (event) => {
             if (
-                event.button !== 0 ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey ||
-                event.altKey
+                control === link &&
+                (event.button !== 0 ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    event.altKey)
             ) {
                 return
             }
@@ -89,7 +92,9 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
                 },
                 () => {
                     loading = undefined
-                    follow(control.href)
+                    if (control === link) follow(link.href)
+                    // The pages of the site are in the page: the popover of the button shows them.
+                    else document.querySelector<HTMLElement>('[data-site-menu]')?.showPopover()
                 }
             )
         })

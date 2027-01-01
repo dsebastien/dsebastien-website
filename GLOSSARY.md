@@ -533,6 +533,10 @@ _Avoid_: mode (light and dark are modes of a theme)
 The small panel that the Appearance button of the header opens, at every width, with the theme and the mode, and the item that installs the site when the browser can (R219).
 _Avoid_: settings, theme menu
 
+**Site menu**:
+The panel that the menu button of the header opens on a phone: the pages of the site (the maps of content, the note types, the tags, the recent notes, the page about the author), then the folder tree. On a wider screen the words of the header and the Folders button do its work (R219).
+_Avoid_: folder drawer (the folders alone), navigation drawer
+
 **Motion**:
 The animations of the site and of its graphs, for a reader who accepts motion: the moves between two pages, the parts that open, the change of the theme or the mode, and the camera of a graph. A reader who asks for less motion gets none.
 _Avoid_: effects, transitions (a view transition is one way of the motion)

@@ -1154,12 +1154,37 @@ describe('folder tree', () => {
             expect(link?.properties['href']).toBe('/-/folders')
             // Issue 252: the menu button of a phone, the first control of the header, before the
             // logo.
-            const menu = select('header > div > a:first-child[data-folders-menu]', page)
-            expect(menu?.properties['href']).toBe('/-/folders')
-            expect(menu?.properties['ariaLabel']).toBe('Folders')
+            const menu = select('header > div > button:first-child[data-folders-menu]', page)
+            expect(menu?.properties['ariaLabel']).toBe('Menu')
             expect(classOf(menu ?? ({ properties: {} } as Element))).toContain('sm:hidden')
         }
         expect(select('main a[href="/-/folders"]', home)).not.toBeNull()
+    })
+
+    // R219: the pages of the site are in the HTML of every page, in the popover that the menu
+    // button opens with no script; the drawer takes them over with its script.
+    test('has the pages of the site in the popover of the menu button, with no script', async () => {
+        const home = fromHtml(await readFile(join(outDir ?? '', 'index.html'), 'utf8'))
+        for (const page of [pageOf(BARREL), (await treePage()).page, home]) {
+            const button = select('header button[data-folders-menu]', page)
+            const menu = select('header [popover][data-site-menu]', page)
+            expect(menu?.properties['id']).toBe('site-menu')
+            expect(button?.properties['popoverTarget']).toBe('site-menu')
+            const close = select('button[popovertargetaction="hide"]', menu ?? page)
+            expect(close?.properties['popoverTarget']).toBe('site-menu')
+            const links = selectAll('a', menu ?? page).map((link) => [
+                textOf(link),
+                link.properties['href']
+            ])
+            expect(links).toEqual([
+                ['Maps', '/-/types/maps-of-content'],
+                ['Note types', '/-/types'],
+                ['Tags', '/-/tags'],
+                ['Recent notes', '/-/recent'],
+                ['About', 'https://www.dsebastien.net/about/'],
+                ['Folders', '/-/folders']
+            ])
+        }
     })
 })
 

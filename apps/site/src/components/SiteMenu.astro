@@ -1,0 +1,73 @@
+---
+import { FOLDERS_PATH, RECENT_PATH, TAGS_PATH, TYPES_PATH } from '@dsebastien-website/resolver'
+import { SITE_MENU_ID } from '../rendering/anchors.ts'
+
+// The menu of the site on a phone (issue 301, R219): the button at the far
+// left of the header, before the logo, and its popover with the pages of the
+// site. It is HTML alone, so it opens and closes with no script. With scripts
+// the button opens the folder drawer in its place (`folders/loader.ts`), which
+// takes the pages over and shows the folders under them (`folders/drawer.ts`):
+// one panel, with Close, Escape and Back (R155). A tablet and a desktop have
+// the words of the header and the Folders button instead.
+interface Props {
+    /** The words of the header, "Maps" (only when a map of content is published) and "About". */
+    words: readonly { readonly label: string; readonly href: string }[]
+    /** Says that a link leads to the page that the reader is on. */
+    current: (path: string) => 'page' | undefined
+}
+
+const { words, current } = Astro.props
+const about = words.slice(-1)
+const pages = [
+    ...words.slice(0, -1),
+    { label: 'Note types', href: TYPES_PATH },
+    { label: 'Tags', href: TAGS_PATH },
+    { label: 'Recent notes', href: RECENT_PATH },
+    ...about
+]
+---
+
+<button
+    type='button'
+    class='button-quiet h-11 w-11 shrink-0 p-0 sm:hidden'
+    aria-label='Menu'
+    title='Menu'
+    popovertarget={SITE_MENU_ID}
+    data-folders-menu
+>
+    <svg
+        class='h-5 w-5'
+        viewBox='0 0 24 24'
+        fill='none'
+        stroke='currentColor'
+        stroke-width='2'
+        stroke-linecap='round'
+        aria-hidden='true'
+    >
+        <path d='M4 6h16M4 12h16M4 18h16'></path>
+    </svg>
+</button>
+<div id={SITE_MENU_ID} class='site-menu' popover aria-label='Menu' data-site-menu>
+    <button
+        type='button'
+        class='button-quiet self-end'
+        popovertarget={SITE_MENU_ID}
+        popovertargetaction='hide'
+    >
+        Close
+    </button>
+    <nav class='site-pages' aria-label='Site pages' data-site-pages>
+        <ul>
+            {pages.map((page) => (
+                <li>
+                    <a class='site-page' href={page.href} aria-current={current(page.href)}>
+                        {page.label}
+                    </a>
+                </li>
+            ))}
+        </ul>
+    </nav>
+    <a class='site-page' href={FOLDERS_PATH}>
+        Folders
+    </a>
+</div>

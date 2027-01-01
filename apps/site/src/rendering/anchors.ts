@@ -33,6 +33,9 @@ export const MAIN_ID = 'content'
 /** The id of the Appearance panel of the header (issue 138), which its button controls. */
 export const APPEARANCE_PANEL_ID = 'appearance-panel'
 
+/** The id of the menu of the site of a phone (`SiteMenu.astro`, issue 301), which its button opens with no script. */
+export const SITE_MENU_ID = 'site-menu'
+
 /** The id of the panel of the reader settings of a note page (issue 4), which its button controls. */
 export const READER_PANEL_ID = 'reader-panel'
 
@@ -62,6 +65,7 @@ export const GRAPH_SHEET_ID = 'graph-sheet'
 export const FRAME_IDS: ReadonlySet<string> = new Set([
     MAIN_ID,
     APPEARANCE_PANEL_ID,
+    SITE_MENU_ID,
     READER_PANEL_ID,
     PROPERTIES_SHEET_ID,
     OUTLINE_SHEET_ID,

@@ -206,7 +206,10 @@ export async function mountFolderTree(
         return loading
     }
 
-    /** Scrolls the box of the tree, never the page, so that this row is in its middle. */
+    /**
+     * Scrolls the box of the tree, never the page, so that this row is in its middle. On a low
+     * screen the menu of a phone scrolls as a whole (`drawer.css`), and this box does not.
+     */
     const scrollTreeTo = (row: HTMLElement): void => {
         const box = tree.parentElement
         if (box === null) return
@@ -588,6 +591,8 @@ export async function mountFolderTree(
             scrollTreeTo(current)
             enter(current)
             current.focus({ preventScroll: true })
+            // A box that does not scroll is in one that does.
+            current.scrollIntoView({ block: 'nearest' })
         }
         // A note that a filter found shows already: no file of notes to wait for.
         if (!listed.has(folder)) focusCurrent()

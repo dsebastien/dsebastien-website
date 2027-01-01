@@ -259,6 +259,98 @@ describe('the drawer of the folders as an overlay (issue 211, slice 2)', () => {
     })
 })
 
+// R219: on a phone the menu button opens the same drawer as the menu of the site: the pages of the
+// site, which the HTML holds in the popover of the button, then the folders.
+describe('the drawer as the menu of a phone (issue 301)', () => {
+    beforeEach(() => {
+        document.querySelector('header')?.insertAdjacentHTML(
+            'afterbegin',
+            `<button id="menu" data-folders-menu>Menu</button>
+            <div id="site-menu" data-site-menu><nav data-site-pages aria-label="Site pages"><ul>
+                <li><a href="/-/types">Note types</a></li><li><a href="/-/tags">Tags</a></li>
+            </ul></nav></div>`
+        )
+    })
+
+    const menuButton = (): HTMLElement => {
+        const found = document.querySelector<HTMLElement>('#menu')
+        if (found === null) throw new Error('no menu button')
+        return found
+    }
+    const headings = (): (string | null)[] =>
+        [...dialog().querySelectorAll('h2, h3')]
+            .filter((one) => one.closest('[hidden]') === null)
+            .map((one) => one.textContent)
+    const closer = (): HTMLElement => {
+        const found = dialog().querySelector<HTMLElement>('[data-folders-close]')
+        if (found === null) throw new Error('no close button')
+        return found
+    }
+
+    test('shows the pages of the site first, then the folders open at the current note', async () => {
+        const { drawer } = made(wideQuery(false), true)
+        drawer.open(menuButton())
+        await settle()
+        expect(dialog().getAttribute('aria-label')).toBe('Menu')
+        expect(closer().getAttribute('aria-label')).toBe('Close the menu')
+        expect(headings()).toEqual(['Menu', 'Folders'])
+        const pages = dialog().querySelector('[data-site-pages]')
+        const tree = dialog().querySelector('[role="tree"]')
+        if (pages === null || tree === null) throw new Error('no pages or no tree')
+        expect([...pages.querySelectorAll('a')].map((link) => link.textContent)).toEqual([
+            'Note types',
+            'Tags'
+        ])
+        expect(pages.compareDocumentPosition(tree) & 4).toBe(4)
+        expect(dialog().querySelector('[aria-current="page"]')?.getAttribute('href')).toBe(
+            canonicalPath(BED_9)
+        )
+        // The button that reveals the note stands beside the name of the folders.
+        const reveal = dialog().querySelector('[data-folders-reveal]')
+        expect(reveal?.parentElement?.textContent).toBe('Folders')
+    })
+
+    test('keeps the folders alone for every other control', async () => {
+        const { drawer } = made(wideQuery(false), true)
+        drawer.open(menuButton())
+        await settle()
+        closer().click()
+        drawer.open(control())
+        await settle()
+        expect(dialog().getAttribute('aria-label')).toBe('Folders')
+        expect(closer().getAttribute('aria-label')).toBe('Close the folders')
+        expect(headings()).toEqual(['Folders'])
+        expect(dialog().querySelector('[data-site-pages]')?.closest('[hidden]')).not.toBeNull()
+        expect(dialog().querySelector('[data-folders-reveal]')?.nextElementSibling).toBe(
+            pinButton()
+        )
+    })
+
+    test('a page of the menu opens in place of the entry of the drawer, and the focus comes back', async () => {
+        const { drawer, replaced } = made(wideQuery(false), true)
+        drawer.open(menuButton())
+        await settle()
+        const link = dialog().querySelector<HTMLAnchorElement>('[data-site-pages] a')
+        const event = new window.MouseEvent('click', { bubbles: true, cancelable: true })
+        link?.dispatchEvent(event as unknown as Event)
+        expect(event.defaultPrevented).toBe(true)
+        expect(replaced).toEqual(['https://notes.dsebastien.net/-/types'])
+        expect(dialog().open).toBe(false)
+        expect(document.activeElement).toBe(menuButton())
+    })
+
+    test('becomes the pinned folders, with no page of the site, when the screen becomes wide', async () => {
+        const { drawer, wide } = made(wideQuery(false), true)
+        drawer.open(menuButton())
+        await settle()
+        wide.set(true)
+        await settle()
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        expect(dialog().getAttribute('aria-label')).toBe('Folders')
+        expect(headings()).toEqual(['Folders'])
+    })
+})
+
 describe('the button that reveals the current page (issue 261)', () => {
     function revealButton(): HTMLButtonElement {
         const found = dialog().querySelector<HTMLButtonElement>('[data-folders-reveal]')

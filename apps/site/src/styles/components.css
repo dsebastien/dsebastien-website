@@ -357,6 +357,26 @@
         @apply bg-surface-elevated;
     }
 
+    /* The pages of the site in the menu of a phone (issue 301, R219), in the popover of its
+       button with no script and in the drawer with its script (`folders/drawer.css`). */
+    .site-pages ul {
+        @apply grid grid-cols-2 px-1;
+    }
+
+    .site-page {
+        @apply flex min-h-11 items-center rounded-control px-3 font-semibold text-primary;
+    }
+
+    .site-page:hover,
+    .site-page[aria-current] {
+        @apply bg-surface-elevated;
+    }
+
+    /* The popover fills the screen, as every panel of a phone (R155). */
+    .site-menu:popover-open {
+        @apply inset-0 m-0 flex h-dvh max-h-none w-full max-w-none flex-col border-0 bg-surface p-3 text-primary;
+    }
+
     /* The Appearance panel (issue 138, R219): it hangs under the sticky header,
        over the page, so it moves nothing. On a phone it is at the right edge of
        the screen; from the small breakpoint its right edge is the one of its

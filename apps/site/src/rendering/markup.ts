@@ -38,7 +38,7 @@ import sitePackage from '../../package.json' with { type: 'json' }
  * (`tagOfText` in `tags.ts`), and of `tagPath()` of the resolver, with the
  * `foldedForm()` and `smallLetters()` that it uses.
  */
-export const MARKUP_VERSION = 13
+export const MARKUP_VERSION = 14
 
 /**
  * The packages that write the markup, with their versions from the site

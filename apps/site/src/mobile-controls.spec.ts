@@ -459,8 +459,9 @@ describe('the mobile rules (issue 91)', () => {
 
     // Issue 252: on a phone, the button at the far left of the header opens the
     // folder drawer on every page that has it; Escape and Close give the focus back.
-    test('the menu button of a phone opens the folder drawer on a note, the home page and a list page', async () => {
-        for (const width of [360, 390]) {
+    // R219: it is the menu of the site: the pages first, then the folders.
+    test('the menu button of a phone opens the menu on a note, the home page and a list page', async () => {
+        for (const width of [320, 390]) {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
@@ -468,8 +469,7 @@ describe('the mobile rules (issue 91)', () => {
                     const where = `${path} at ${String(width)} px`
                     await visit(page, path)
                     const button = page.locator('header [data-folders-menu]')
-                    expect(await button.getAttribute('aria-label'), where).toBe('Folders')
-                    expect(await button.getAttribute('href'), where).toBe('/-/folders')
+                    expect(await button.getAttribute('aria-label'), where).toBe('Menu')
                     const drawer = page.locator('dialog.folders-drawer')
                     for (const way of ['Escape', 'Close']) {
                         await button.tap()
@@ -483,8 +483,25 @@ describe('the mobile rules (issue 91)', () => {
                             ),
                             where
                         ).toBe(true)
+                        expect(await drawer.getByRole('heading').allTextContents(), where).toEqual([
+                            'Menu',
+                            'Folders'
+                        ])
+                        // The pages are above the folders, in two columns of 44 px rows.
+                        const pages = drawer.getByRole('navigation', { name: 'Site pages' })
+                        const links = await pages.getByRole('link').all()
+                        expect(links.length, where).toBeGreaterThan(4)
+                        for (const link of links) {
+                            expect((await link.boundingBox())?.height ?? 0, where).toBe(44)
+                        }
+                        // The tree scrolls in its own box, so its filter says where it starts.
+                        const tree = await drawer.getByRole('searchbox').boundingBox()
+                        const above = await pages.boundingBox()
+                        expect((above?.y ?? 0) + (above?.height ?? 999), where).toBeLessThan(
+                            tree?.y ?? 0
+                        )
                         if (way === 'Escape') await page.keyboard.press('Escape')
-                        else await drawer.getByRole('button', { name: 'Close the folders' }).tap()
+                        else await drawer.getByRole('button', { name: 'Close the menu' }).tap()
                         await drawer.waitFor({ state: 'hidden' })
                         expect(
                             await page.evaluate(() =>
@@ -500,6 +517,83 @@ describe('the mobile rules (issue 91)', () => {
             }
         }
     }, 120_000)
+
+    // R219: on a low screen (a phone held sideways, or with its keyboard open) the pages and the
+    // filter would leave the tree no room, so the whole panel scrolls under its title bar.
+    test('the menu scrolls as a whole on a low screen, and its tree stays within reach', async () => {
+        const context = await phone(568, 'dark')
+        try {
+            const page = await context.newPage()
+            await page.setViewportSize({ width: 568, height: 320 })
+            await visit(page, canonicalPath(GRAPH_NOTE))
+            await page.locator('header [data-folders-menu]').tap()
+            const drawer = page.locator('dialog.folders-drawer')
+            const current = drawer.locator('[aria-current="page"]')
+            await current.waitFor({ state: 'attached' })
+            await still(page)
+            expect(await check(page)).toEqual([])
+            const panel = drawer.locator('.folders-panel')
+            // The menu opens at its pages, not at the note of the tree.
+            expect(await panel.evaluate((element) => element.scrollTop)).toBe(0)
+            expect(await drawer.getByRole('link', { name: 'Note types' }).isVisible()).toBe(true)
+            await drawer.getByRole('button', { name: 'Reveal the current page' }).tap()
+            await page.waitForFunction(() => {
+                const row = document.querySelector('dialog.folders-drawer [aria-current="page"]')
+                const box = row?.getBoundingClientRect()
+                return box !== undefined && box.top >= 0 && box.bottom <= innerHeight
+            })
+            // Its title bar with Close stays at the top, over the rows that scroll under it.
+            expect(
+                await page.evaluate(() => {
+                    const close = document.querySelector('[data-folders-close]')
+                    const box = close?.getBoundingClientRect()
+                    if (box === undefined) return false
+                    const at = document.elementFromPoint(
+                        box.left + box.width / 2,
+                        box.top + box.height / 2
+                    )
+                    return box.top >= 0 && box.top < 16 && at === close
+                })
+            ).toBe(true)
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    // With no script the button opens the popover of the HTML: the same pages, and the folders page.
+    test('with no script the menu button opens the pages of the site, and Close closes them', async () => {
+        const { browser, server } = siteAndChrome()
+        for (const [width, height] of [
+            [320, 740],
+            [568, 320]
+        ] as const) {
+            const context = await browser.newContext({
+                viewport: { width, height },
+                isMobile: true,
+                hasTouch: true,
+                javaScriptEnabled: false,
+                baseURL: server.url
+            })
+            try {
+                const page = await context.newPage()
+                await page.goto('/')
+                const menu = page.locator('[data-site-menu]')
+                expect(await menu.isVisible()).toBe(false)
+                await page.getByRole('button', { name: 'Menu', exact: true }).tap()
+                await menu.waitFor({ state: 'visible' })
+                expect(await menu.boundingBox()).toEqual({ x: 0, y: 0, width, height })
+                expect(await menu.getByRole('link').allInnerTexts()).toContain('Folders')
+                await screenshot(page, `${String(width)}-menu-no-script`, false)
+                await menu.getByRole('button', { name: 'Close' }).tap()
+                await menu.waitFor({ state: 'hidden' })
+                await page.getByRole('button', { name: 'Menu', exact: true }).tap()
+                await menu.getByRole('link', { name: 'Tags' }).tap()
+                await page.waitForURL((url) => url.pathname === '/-/tags')
+            } finally {
+                await context.close()
+            }
+        }
+    }, 60_000)
 
     // Issue 253: on a phone the properties, the outline, the local graph and the folder drawer
     // fill the screen, with a title bar and Close; the page under them does not scroll; Close,
@@ -552,11 +646,13 @@ describe('the mobile rules (issue 91)', () => {
                     expect((close?.x ?? 0) + (close?.width ?? 0), where).toBeGreaterThan(width - 24)
                     expect(close?.height ?? 0, where).toBeGreaterThanOrEqual(44)
                     if (drawer) {
-                        // The filter stays at the top while the tree opens at the note (review P5).
+                        // The pages and the filter stay in place while the tree opens at the
+                        // note (review P5, R219), and the tree keeps half of the screen.
                         await page.locator('dialog.folders-drawer [aria-current="page"]').waitFor()
                         const filter = await panel.getByRole('searchbox').boundingBox()
-                        expect(filter?.y ?? -1, where).toBeGreaterThanOrEqual(0)
-                        expect(filter?.y ?? 999, where).toBeLessThan(130)
+                        expect(filter?.y ?? -1, where).toBeGreaterThan(200)
+                        expect(filter?.y ?? 999, where).toBeLessThan(SCREEN_HEIGHT / 2)
+                        await screenshot(page, `${String(width)}-menu-${name}`, false)
                     }
                     // The page under the panel does not scroll.
                     await page.mouse.move(width / 2, SCREEN_HEIGHT / 2)

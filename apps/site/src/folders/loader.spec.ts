@@ -14,6 +14,9 @@ const PAGE = `
     <header><a href="/-/folders" data-folders-link id="folders">Folders</a></header>
     <main><button id="more">More</button></main>`
 
+const MENU =
+    '<button type="button" id="menu" data-folders-menu popovertarget="site-menu">Menu</button>'
+
 beforeEach(() => {
     window = new Window({ url: 'https://notes.dsebastien.net/10+Garden/Rain+barrel' })
     document = window.document as unknown as Document
@@ -144,11 +147,10 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
         expect(run.openings).toEqual(['more'])
     })
 
-    test('opens the drawer from the menu button of a phone, which gets the focus back, and stays a link with no script', async () => {
-        // Issue 252: the button at the far left of the header of a phone; the Folders button is
-        // hidden there.
-        document.body.innerHTML = `
-            <header><a href="/-/folders" data-folders-menu id="menu">Menu</a>${PAGE}</header>`
+    // Issue 252 and R219: the button at the far left of the header of a phone, where the Folders
+    // button is hidden. With no script it opens its popover; the drawer takes its place.
+    test('opens the drawer from the menu button of a phone, which gets the focus back', async () => {
+        document.body.innerHTML = `<header>${MENU}${PAGE}</header>`
         const run = started({ visible: false })
         const menu = document.querySelector('#menu')
         if (menu === null) throw new Error('no menu button')
@@ -157,7 +159,25 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
         await run.settle()
         expect(run.loads()).toBe(1)
         expect(run.openings).toEqual(['menu'])
-        expect(click(menu, { ctrlKey: true }).prevented).toBe(false)
+        // A button has no new tab to open: every click opens the drawer.
+        expect(click(menu, { ctrlKey: true }).prevented).toBe(true)
+    })
+
+    test('opens the popover of the menu button when the drawer cannot load', async () => {
+        document.body.innerHTML = `<header>${MENU}${PAGE}<div id="site-menu" data-site-menu popover></div></header>`
+        const popover = document.querySelector<HTMLElement>('#site-menu')
+        if (popover === null) throw new Error('no popover')
+        let shown = 0
+        popover.showPopover = () => {
+            shown += 1
+        }
+        const run = started({ visible: false, fail: true })
+        const menu = document.querySelector('#menu')
+        if (menu === null) throw new Error('no menu button')
+        click(menu)
+        await run.settle()
+        expect(shown).toBe(1)
+        expect(run.followed).toEqual([])
     })
 
     test('follows the link to the folders page when the drawer cannot load', async () => {
