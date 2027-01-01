@@ -215,9 +215,11 @@ test.describe('attack 2: the veil and the layers (review of issue 176)', () => {
         await press(page, info, 'Plan of the season')
         const link = card(page, 'Plan').locator('foreignObject a').first()
         await expect(link).toBeVisible()
+        // Before the focus: the group of the beds is under the pointer since the click, and WebKit
+        // can say so after the focus, which then lit the group with the plan in it (issue 308).
+        if (isDesktop(info)) await page.mouse.move(1, 1)
         await card(page, 'garden-plan').focus()
         await expect.poll(() => dimmed(page)).toContain('Plan of the season')
-        if (isDesktop(info)) await page.mouse.move(1, 1)
         const hit = await link.evaluate((element) => {
             element.scrollIntoView({ block: 'center' })
             const box = element.getBoundingClientRect()
