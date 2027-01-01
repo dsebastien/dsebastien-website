@@ -64,7 +64,7 @@ const pages: readonly { label: string; href?: string }[] = [
             {pages.map(({ label, href }) =>
                 href === undefined ? (
                     <li class='noscript:hidden'>
-                        <button type='button' class='site-page' data-random-note>
+                        <button type='button' class='site-page invisible' data-random-note>
                             {label}
                         </button>
                     </li>

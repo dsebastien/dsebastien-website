@@ -375,7 +375,7 @@ const parts: PagePart[] = [
             {related.next !== undefined && <RelatedNotes notes={[related.next]} next />}
             {/* One tap to a random note (issue 301, R219), also in the reader mode. */}
             <p class='mt-6 noscript:hidden' data-random-place>
-                <button type='button' class='button-quiet' data-random-note>
+                <button type='button' class='button-quiet invisible' data-random-note>
                     Random note
                 </button>
             </p>

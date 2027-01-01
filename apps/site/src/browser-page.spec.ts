@@ -797,6 +797,28 @@ describe('the random note in a browser (issue 301)', () => {
         await context.close()
     })
 
+    // The shared script can fail alone, or come late: a button that does nothing would show.
+    test('shows no button while its script is missing, and each one once it runs', async () => {
+        const context = await contextOf(noTraffic())
+        const page = await context.newPage()
+        const shown = (): Promise<boolean[]> =>
+            page
+                .locator('main [data-random-note]')
+                .evaluateAll((buttons) =>
+                    buttons.map((button) => getComputedStyle(button).visibility === 'visible')
+                )
+        for (const path of ['/', pathOf(NOTES[0] ?? '')]) {
+            await page.route(/\/_astro\/page\.[^/]+\.js$/u, (route) => route.abort())
+            await page.goto(`${ORIGIN}${path}`)
+            expect(await shown(), path).toEqual([false])
+            await page.unroute(/\/_astro\/page\.[^/]+\.js$/u)
+            await page.reload()
+            await page.locator('main [data-random-note]:not(.invisible)').waitFor()
+            expect(await shown(), path).toEqual([true])
+        }
+        await context.close()
+    })
+
     test('shows no button with no script', async () => {
         const context = await contextOf(noTraffic(), { scripts: false })
         const page = await context.newPage()

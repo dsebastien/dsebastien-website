@@ -54,19 +54,25 @@ export async function randomNote(
 }
 
 /**
- * The part `random` of the shared script: each button opens a random note. It
- * opens as a link beside the button, so the menu of a phone leaves its entry
- * of the history as for a link of its own (R155, `folders/drawer.ts`).
+ * The part `random` of the shared script: a click on a button opens a random
+ * note. Each button keeps its place from the first paint, invisible until this
+ * script runs, as the Appearance button (CLS, R57): before, it can do nothing.
+ * The note opens as a link beside the button, so the menu of a phone leaves
+ * its entry of the history as for a link of its own (R155,
+ * `folders/drawer.ts`). A reader who closed the menu while the file loaded
+ * stays on the page: the button has no box any more.
  */
 export function randomNoteScript(): string {
     return `{
     const pick = ${randomNote.toString()}
     for (const button of document.querySelectorAll('[data-random-note]')) {
         let failure
+        button.classList.remove('invisible')
         button.addEventListener('click', async () => {
             failure?.remove()
             const path = await pick(${String(RANDOM_FILES)}, location.href, (file) => fetch(file))
             failure?.remove()
+            if (button.getClientRects().length === 0) return
             if (path === undefined) {
                 failure = document.createElement('span')
                 failure.setAttribute('role', 'alert')

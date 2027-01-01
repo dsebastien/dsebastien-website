@@ -158,4 +158,21 @@ describe('the button of the random note', () => {
         expect(alerts()).toEqual([])
         expect(clicked).toEqual(['/Garden/Compost'])
     })
+
+    test('opens nothing and says nothing when the menu closed while the file loaded', async () => {
+        for (const answer of [Response.json(['/Garden/Compost']), Response.error()]) {
+            const menu = window.document.querySelector('#menu')
+            if (menu === null) throw new Error('no menu')
+            menu.innerHTML = '<button type="button" data-random-note>Random note</button>'
+            const file = Promise.withResolvers<Response>()
+            run(() => file.promise)
+            button().click()
+            // A layout engine says whether the button has a box; the test says it.
+            button().getClientRects = () => [] as unknown as DOMRectList
+            file.resolve(answer)
+            await settle()
+            expect(clicked).toEqual([])
+            expect(window.document.querySelector('[role="alert"]')).toBeNull()
+        }
+    })
 })
