@@ -1,0 +1,145 @@
+name: Release
+
+# The files of a release: the Obsidian plugin and the command line program of
+# the publishing tool, with their checksums and an attestation of their origin.
+# The site itself is not part of it: it goes out with a deployment.
+#
+# A version tag starts it. Push the tag only when CI of its commit is green:
+# this workflow builds and runs no test. A run by hand is a try: it builds
+# every file and publishes nothing.
+on:
+    push:
+        tags:
+            - '[0-9]+.[0-9]+.[0-9]+'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    program:
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        strategy:
+            matrix:
+                include:
+                    # No runtime library of Microsoft to install first.
+                    - os: windows-latest
+                      target: x86_64-pc-windows-msvc
+                      flags: -C target-feature=+crt-static
+                      built: dsebastien-vault-publish.exe
+                      file: dsebastien-vault-publish-windows-x64.exe
+                    # musl: one file for every Linux, whatever its libc.
+                    - os: ubuntu-latest
+                      target: x86_64-unknown-linux-musl
+                      flags: ''
+                      built: dsebastien-vault-publish
+                      file: dsebastien-vault-publish-linux-x64
+        defaults:
+            run:
+                shell: bash
+        env:
+            TARGET: ${{ matrix.target }}
+            BUILT: ${{ matrix.built }}
+            FILE: ${{ matrix.file }}
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+
+            - name: Setup Rust
+              uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: 1.100.0
+                  targets: ${{ matrix.target }}
+
+            - name: Build
+              run: cargo build --release --locked --package dsebastien-vault-publish --target "$TARGET"
+              env:
+                  RUSTFLAGS: ${{ matrix.flags }}
+
+            - name: Start the program
+              run: |
+                  mkdir files
+                  cp "target/$TARGET/release/$BUILT" "files/$FILE"
+                  version=$(jq -r .version package.json)
+                  test "$("./files/$FILE" --version | tr -d '\r')" = "dsebastien-vault-publish $version"
+
+            - name: Keep the file
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: ${{ matrix.file }}
+                  path: files/${{ matrix.file }}
+                  if-no-files-found: error
+
+    plugin:
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+              with:
+                  bun-version-file: package.json
+
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+
+            - name: Build
+              run: bun run build:plugin
+
+            - name: Keep the files
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: plugin
+                  path: |
+                      apps/plugin/dist/main.js
+                      apps/plugin/dist/manifest.json
+                      apps/plugin/dist/styles.css
+                  if-no-files-found: error
+
+    publish:
+        if: ${{ github.ref_type == 'tag' }}
+        needs: [program, plugin]
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: write
+            id-token: write
+            attestations: write
+
+        steps:
+            - name: Get the files
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  path: files
+                  merge-multiple: true
+
+            # The manifest is in the release, so its version is the one that counts.
+            - name: Check the version and the files
+              run: |
+                  test "$(jq -r .version files/manifest.json)" = "$GITHUB_REF_NAME"
+                  cd files
+                  sha256sum dsebastien-vault-publish-linux-x64 dsebastien-vault-publish-windows-x64.exe main.js manifest.json styles.css > SHA256SUMS
+                  test "$(ls | wc -l)" = 6
+
+            - name: Attest the files
+              uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+              with:
+                  subject-path: files/*
+
+            - name: Create the release
+              run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+              env:
+                  GH_TOKEN: ${{ github.token }}

@@ -410,7 +410,7 @@ To see a note on this machine: publish it into a copy of a content store with th
 
 ## Plugin
 
-`apps/plugin`, from the Obsidian plugin template of the author. Only what the skeleton needs was taken: the entry (`src/main.ts`), the plugin class (`src/app/plugin.ts`), the manifest and the build script. The release scripts and the lint rules of the plugin catalog are not taken yet.
+`apps/plugin`, from the Obsidian plugin template of the author. Only what the skeleton needs was taken: the entry (`src/main.ts`), the plugin class (`src/app/plugin.ts`), the manifest and the build script. The release files come from the workflow of this repository (see Releases). The lint rules of the plugin catalog are not taken yet.
 
 - `manifest.json`: the id is `dsebastien-vault-publish`, the name of the Rust program too (TOOL-14). The plugin is for desktop only.
 - `bun run build:plugin` writes `main.js`, `manifest.json` and `styles.css` to `apps/plugin/dist/`. The modules that Obsidian gives at run time stay out of the bundle.
@@ -486,6 +486,16 @@ To see a note on this machine: publish it into a copy of a content store with th
     5. Open "Show the measures of the publication center", copy the text, and record it with the date, the machine and the vault in the pull request of the change (PERF-05 is the longest pause of the whole session).
 - The test of the build (`apps/plugin/src/build.spec.ts`) builds a release into `apps/plugin/.cache/`, loads the bundle with a stand-in for the `obsidian` module, and checks what the plugin adds to Obsidian: the view, its nine commands, the icon, the settings tab, the status bar item, the listeners of the renames, edits and new files, and no `data.json`; that it runs no check at load; that a rename gives a line of the journal; and that the MCP server answers with the key that the load made, on a free port, and stops at the unload. A second load drives the settings tab (issue 107): the MCP server starts on the port of the `.env` file of the vault, the toggle stops and starts it, the port with Apply moves it, a new key refuses the old one, and a `status` of an agent gives no notice.
 - A load in a real vault is a check by hand: `bun run plugin:vault` makes a test vault with the development build, or copy the three files of `dist/` into `.obsidian/plugins/dsebastien-vault-publish/` of a vault, enable the plugin, and read the errors of the developer console. In the Settings tab, use the card "Hidden properties" in the light and in the dark theme and in a narrow pane: write the start of a property name and choose it from the completion with the keys, write a whole name and press Enter, try `tags`, remove a property and close the dialog, then remove it and confirm.
+
+## Releases
+
+`.github/workflows/release.yml` makes the files that a person installs: the plugin (`main.js`, `manifest.json`, `styles.css`), the command line program for Windows and Linux (x64), and `SHA256SUMS`, each with an attestation of its origin (`gh attestation verify <file> --repo dsebastien/dsebastien-website`). The site is not in a release: it goes out with a deployment, and a release deploys nothing.
+
+1. Raise the version in the nine files that hold it: the `package.json` of the root, of `apps/plugin`, `apps/site`, `packages/deploy-progress`, `packages/resolver` and `packages/testing`, `apps/plugin/manifest.json`, `cli/Cargo.toml` and `Cargo.lock` (`cargo update --workspace --offline`). `scripts/release-workflow.spec.ts` fails when one differs. The commit: `chore(release): <version>`.
+2. Push to `main`, and wait until CI of that commit is green: the workflow runs no test.
+3. Push the tag `<version>` (no `v`). The workflow checks that it is the version of the manifest, and creates the release.
+
+`gh workflow run release.yml` is a try: it builds every file and publishes nothing.
 
 ## Publishing logic and parity
 
