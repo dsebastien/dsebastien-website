@@ -1,14 +1,4 @@
-import {
-    copyFile,
-    lstat,
-    mkdir,
-    readdir,
-    readFile,
-    rm,
-    symlink,
-    unlink,
-    writeFile
-} from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pseudoFrenchCanvas, pseudoFrenchNote } from '../apps/site/src/part/pseudo-french.ts'
@@ -37,8 +27,8 @@ const to = resolve(values.to)
 if (to === from || from.startsWith(to)) throw new Error('--to must be a folder of its own')
 const started = performance.now()
 
-/** The first folder of a name decides what happens to the file. */
-const FOLDERS = ['notes', 'canvases']
+/** The first folder of a name decides what happens to the file: the manifest stays as it is. */
+const FOLDERS = ['notes', 'canvases', 'manifest']
 const FILES = ['configuration.json', 'home.json', 'redirects.json', 'renames.json', 'stats.json']
 
 const names: string[] = []
@@ -50,20 +40,17 @@ for (const folder of FOLDERS) {
         }
     }
 }
-// The manifest of a store made before is a link to the real one: the link goes first, alone, so
+// A folder with a git history is a copy of a content store, never one that this script made.
+if ((await lstat(join(to, '.git')).catch(() => undefined)) !== undefined) {
+    throw new Error(`${to} is a copy of a content store: nothing was removed`)
+}
+// The first version of this script linked the manifest: a link goes alone, so
 // that no removal of a folder ever goes through it.
 const link = join(to, 'manifest')
-const linked = await lstat(link).catch(() => undefined)
-if (linked !== undefined) {
-    if (!linked.isSymbolicLink()) throw new Error(`${link} is not a link: this is no part store`)
-    await unlink(link)
-}
+if ((await lstat(link).catch(() => undefined))?.isSymbolicLink() === true) await unlink(link)
 await rm(to, { recursive: true, force: true })
 const folders = new Set(names.map((name) => dirname(join(to, name))))
 for (const folder of folders) await mkdir(folder, { recursive: true })
-
-// The build only reads the manifest: a link in place of a copy of every entry.
-await symlink(join(from, 'manifest'), link, 'junction')
 
 /** The type of a note at the end of its file name, such as ` (Book)`: a label, not a title. */
 const TYPE = / \([^()]*\)$/u
@@ -77,6 +64,10 @@ const work = async (): Promise<void> => {
         at += 1
         const source = join(from, name)
         const kind = name.split(/[\\/]/u)[0]
+        if (kind === 'manifest') {
+            await copyFile(source, join(to, name))
+            continue
+        }
         const text = await readFile(source, 'utf8')
         const title = (name.split(/[\\/]/u).at(-1) ?? name).replace(/\.md$/u, '').replace(TYPE, '')
         const next =
@@ -96,5 +87,5 @@ for (const file of FILES) {
     })
 }
 process.stdout.write(
-    `part store: ${String(names.length)} files, text ${(before / 1e6).toFixed(1)} MB -> ${(after / 1e6).toFixed(1)} MB (${(((after - before) / before) * 100).toFixed(1)} percent more) in ${((performance.now() - started) / 1000).toFixed(1)} s\n`
+    `part store: ${String(names.length)} files with the manifest, text ${(before / 1e6).toFixed(1)} MB -> ${(after / 1e6).toFixed(1)} MB (${(((after - before) / before) * 100).toFixed(1)} percent more) in ${((performance.now() - started) / 1000).toFixed(1)} s\n`
 )
