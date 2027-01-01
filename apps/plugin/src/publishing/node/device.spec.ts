@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { chmod, mkdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -428,12 +428,63 @@ describe('the folders of a path in the vault of a run', () => {
 // answers (a network that hangs, a question for a password that nobody sees)
 // stops the fetch after its limit.
 describe('a fetch that does not end', () => {
+    /**
+     * Gives the copy a remote that answers nothing until `end()`. It gives up
+     * after 40 s, far above the limit of a test, and then says so. `end()`
+     * removes the copy: on Windows that works only once every program of the
+     * remote is gone, and the folder of the test can be removed then too.
+     */
+    async function silentRemote(
+        stores: TestStores,
+        copy: string
+    ): Promise<{ gaveUp(): Promise<boolean>; end(): Promise<void> }> {
+        const folder = join(stores.root, 'silent-remote')
+        await mkdir(folder)
+        const script = join(folder, 'remote.ts')
+        await writeFile(
+            script,
+            `import { existsSync, rmSync, writeFileSync } from 'node:fs'
+            const at = (name: string): string => ${JSON.stringify(folder.replaceAll('\\', '/'))} + '/' + name
+            const running = 'running-' + String(process.pid)
+            writeFileSync(at(running), '')
+            for (let tries = 0; !existsSync(at('end')); tries += 1) {
+                if (tries === 800) {
+                    writeFileSync(at('gave-up'), '')
+                    break
+                }
+                await Bun.sleep(50)
+            }
+            rmSync(at(running))`
+        )
+        await git('-C', copy, 'config', 'protocol.ext.allow', 'always')
+        await git(
+            ...['-C', copy, 'remote', 'set-url', 'origin'],
+            `ext::bun ${script.replaceAll('\\', '/').replaceAll(' ', '% ')}`
+        )
+        return {
+            gaveUp: () => Bun.file(join(folder, 'gave-up')).exists(),
+            async end() {
+                await writeFile(join(folder, 'end'), '')
+                for (let tries = 0; ; tries += 1) {
+                    try {
+                        if ((await readdir(folder)).some((name) => name.startsWith('running-'))) {
+                            throw new Error('a program of the silent remote still runs')
+                        }
+                        await rm(copy, { recursive: true, force: true })
+                        return
+                    } catch (error) {
+                        if (tries === 400) throw error
+                        await Bun.sleep(50)
+                    }
+                }
+            }
+        }
+    }
+
     test('a check uses the last fetch, and a publication stops with the cause', async () => {
         await using stores = await makeTestStores()
         const copy = await makeContentStoreCopy(stores)
-        // A remote that answers nothing for 6 s, far above the limit.
-        await git('-C', copy, 'config', 'protocol.ext.allow', 'always')
-        await git('-C', copy, 'remote', 'set-url', 'origin', 'ext::bun -e setTimeout(()=>{},6000)')
+        const remote = await silentRemote(stores, copy)
         const device = nodeDevice({
             vault: await copyFixtureVault(stores),
             contentStore: copy,
@@ -441,29 +492,36 @@ describe('a fetch that does not end', () => {
             fetchLimit: 300
         })
 
-        const started = performance.now()
-        expect((await device.store.verify('try')).reached).toBe(false)
-        const message = await rejectionOf(device.store.verify('must'))
+        try {
+            expect((await device.store.verify('try')).reached).toBe(false)
+            // The limit ended the fetch, not the remote: no clock of the test
+            // says so, which a slow machine could fail (issue 308).
+            expect(await remote.gaveUp()).toBe(false)
+            const message = await rejectionOf(device.store.verify('must'))
 
-        expect(message).toContain('the content store cannot be reached')
-        expect(message).toContain('did not end within')
-        expect(performance.now() - started).toBeLessThan(5000)
-        // The programs of the remote end before the folder of the test is removed.
-        await Bun.sleep(6500)
-    }, 60_000)
+            expect(message).toContain('the content store cannot be reached')
+            expect(message).toContain('did not end within')
+            expect(await remote.gaveUp()).toBe(false)
+        } finally {
+            await remote.end()
+        }
+    }, 120_000)
 
     test('a pull that does not end stops with its time limit, and gives the lock back', async () => {
         await using stores = await makeTestStores()
         const copy = await makeContentStoreCopy(stores)
-        await git('-C', copy, 'config', 'protocol.ext.allow', 'always')
-        await git('-C', copy, 'remote', 'set-url', 'origin', 'ext::bun -e setTimeout(()=>{},6000)')
+        const remote = await silentRemote(stores, copy)
 
-        const message = await rejectionOf(pullContentStore({ contentStore: copy, limit: 300 }))
+        try {
+            const message = await rejectionOf(pullContentStore({ contentStore: copy, limit: 300 }))
 
-        expect(message).toContain('did not end within')
-        expect(await Bun.file(join(copy, '.git', 'vault-publish', 'lock')).exists()).toBe(false)
-        await Bun.sleep(6500)
-    }, 60_000)
+            expect(message).toContain('did not end within')
+            expect(await remote.gaveUp()).toBe(false)
+            expect(await Bun.file(join(copy, '.git', 'vault-publish', 'lock')).exists()).toBe(false)
+        } finally {
+            await remote.end()
+        }
+    }, 120_000)
 
     // A question for a password that nobody sees would wait with no end.
     test('git never asks a question in a terminal', () => {
