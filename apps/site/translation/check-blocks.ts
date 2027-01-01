@@ -759,7 +759,9 @@ export class BlockCheck {
             'break',
             'strong',
             'emphasis',
-            'calloutTitle'
+            'calloutTitle',
+            // A quote can be a list: its translation is the same list.
+            ...[...nodesIn(source)].map(({ type }) => type).filter((type) => /^list/u.test(type))
         ])
         for (const node of nodesIn(translation)) {
             if (allowed.has(node.type)) continue

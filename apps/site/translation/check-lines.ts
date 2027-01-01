@@ -16,7 +16,7 @@ interface Line {
 }
 
 const START =
-    /^(?:[ \t>]*(?:\[![^\]\n]*\][+-]?)?)(?:(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)[ \t]*)*(?:\[[^\]\n]\](?=[ \t]|$)[ \t]*)?(?:#{1,6}(?=[ \t]|$)[ \t]*)?/u
+    /^(?:[ \t>]*(?:\[![^[\]\n]*\][+-]?)?)(?:(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)[ \t]*)*(?:\[[^\]\n]\](?=[ \t]|$)[ \t]*)?(?:#{1,6}(?=[ \t]|$)[ \t]*)?/u
 
 function lineOf(raw: string): Line {
     const start = START.exec(raw)?.[0] ?? ''
@@ -78,7 +78,8 @@ function atomsOf(lines: readonly string[]): Map<string, string[]> {
     }
     text = text.replaceAll(/!?\[\[[^\n]*?\]\]/gu, ' ')
     take('links', /\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)/gu)
-    take('links', /https?:\/\/[^\s<>\])"»]+/gu)
+    // The signs of the sentence after an address are no part of it.
+    take('links', /https?:\/\/[^\s<>\])"»]*[^\s<>\])"».,;:!?*_'’]/gu)
     take('html', /<\/?[A-Za-z][^<>\n]*>/gu)
     take('footnotes', /\[\^[^\]\s]+\]/gu)
     add('footnotes', text.match(/\^\[/gu) ?? [])
