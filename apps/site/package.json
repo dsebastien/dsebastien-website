@@ -40,6 +40,7 @@
         "yaml": "2.9.1"
     },
     "devDependencies": {
+        "@anthropic-ai/sdk": "1.25.0",
         "@astrojs/check": "0.9.12",
         "@dsebastien-website/testing": "workspace:*",
         "@types/hast": "3.0.5",
