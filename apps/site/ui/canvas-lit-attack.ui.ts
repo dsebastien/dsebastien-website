@@ -372,6 +372,9 @@ test.describe('attack 4: the states (review of issue 176)', () => {
         await page.mouse.move(1, 1)
         await expect.poll(() => dimmed(page)).toEqual(selected)
         await page.goForward({ waitUntil: 'load' })
+        // The board writes its address 200 ms after its start, and Playwright can take that for the
+        // step forward. Without this wait the step back then cancelled the real one (issue 308).
+        await page.waitForURL((url) => url.pathname === '/', { waitUntil: 'load' })
         await page.goBack({ waitUntil: 'load' })
         await expect.poll(() => dimmed(page)).toEqual(selected)
     })
