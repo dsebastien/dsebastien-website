@@ -377,6 +377,24 @@
             "kind": "configuration.json: an entry of the private properties is not a property name"
         },
         {
+            "name": "a private property with a space of no width inside",
+            "text": "{\"denyList\": [], \"privateProperties\": [\"lent\\u200b_to\"]}",
+            "error": "configuration.json: the private properties entry \"lent​_to\" is not a property name. Write the name as the note does, with no space and no colon at its start or end, such as \"lent_to\"",
+            "kind": "configuration.json: an entry of the private properties is not a property name"
+        },
+        {
+            "name": "a private property with a word joiner inside",
+            "text": "{\"denyList\": [], \"privateProperties\": [\"lent\\u2060_to\"]}",
+            "error": "configuration.json: the private properties entry \"lent⁠_to\" is not a property name. Write the name as the note does, with no space and no colon at its start or end, such as \"lent_to\"",
+            "kind": "configuration.json: an entry of the private properties is not a property name"
+        },
+        {
+            "name": "a private property with a byte order mark inside",
+            "text": "{\"denyList\": [], \"privateProperties\": [\"lent\\ufeff_to\"]}",
+            "error": "configuration.json: the private properties entry \"lent﻿_to\" is not a property name. Write the name as the note does, with no space and no colon at its start or end, such as \"lent_to\"",
+            "kind": "configuration.json: an entry of the private properties is not a property name"
+        },
+        {
             "name": "a private property with a byte order mark",
             "text": "{\"denyList\": [], \"privateProperties\": [\"\\ufefflent_to\"]}",
             "error": "configuration.json: the private properties entry \"﻿lent_to\" is not a property name. Write the name as the note does, with no space and no colon at its start or end, such as \"lent_to\"",

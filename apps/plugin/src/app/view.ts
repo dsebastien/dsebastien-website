@@ -516,11 +516,13 @@ export class PublicationCenterView extends ItemView {
     /**
      * The card of the hidden properties (R218): the name that the author
      * types, the sentence at the field, and the one that shows when the typed
-     * name is saved. They stay through a render.
+     * name is saved. They stay through a render. The last one is the list of
+     * that render, each name in its folded form.
      */
     #propertyDraft = ''
     #propertyNote = ''
     #propertySaved = ''
+    #propertiesDrawn: ReadonlySet<string> = new Set()
     /** The line of the counts of the settings in Publish: it opens the Settings tab. */
     #settingsLine!: HTMLElement
     /** What the Log tab showed at its last render: the same history keeps its text, so a selection stays. */
@@ -3005,11 +3007,15 @@ export class PublicationCenterView extends ItemView {
             text: 'These properties stay in the notes of your vault. The site leaves them out of the page, the Markdown file, the links, the lists and the search. The text of a note stays as it is: a table or a list in it can still show such a value. A change is saved at once, and the site follows at the next deploy: click Publish, also when this is the only change. If a deploy failed, click "Deploy again" in its report.'
         })
         const hidden = new Set(names.map(foldedForm))
-        // A name that the list holds now is no draft any more.
-        if (hidden.has(foldedForm(this.#propertyDraft.trim()))) {
+        // A name that joined the list since the last render is no draft any
+        // more. One that was on it before stays, with its sentence: it can be
+        // the start of a longer name.
+        const draft = foldedForm(this.#propertyDraft.trim())
+        if (hidden.has(draft) && !this.#propertiesDrawn.has(draft)) {
             this.#propertyDraft = ''
             this.#propertyNote = this.#propertySaved
         }
+        this.#propertiesDrawn = hidden
         const adding = element.createDiv({ cls: 'vault-publish-topic-add' })
         const input = adding.createEl('input', {
             type: 'text',

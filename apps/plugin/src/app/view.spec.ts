@@ -1615,9 +1615,10 @@ describe('the Settings tab and the count line (issue 243)', () => {
             center.set({})
             await nextFrame()
             write('price')
-            enter()
             // An Enter that ends the writing of a letter (an input method) is no Enter of the author.
             enter({ isComposing: true })
+            expect(center.hidden).toEqual(['Shelf mark'])
+            enter()
             expect(center.hidden).toEqual(['Shelf mark', 'price'])
             expect(center.reviewed).toEqual([])
             expect(openedModal).toBeUndefined()
@@ -1681,6 +1682,34 @@ describe('the Settings tab and the count line (issue 243)', () => {
             await nextFrame()
             expect(field().value).toBe('')
             expect(names()).toEqual(['lent_to', 'pledged_via', 'Price'])
+        })
+
+        // `lent_to` is on the list, and it is the start of `lent_to_since` too.
+        test('a typed name that the list had before stays through a render, with its sentence', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            write('Lent_To')
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            expect(field().value).toBe('Lent_To')
+            enter()
+            const why = 'The property "Lent_To" is hidden already.'
+            expect(refusal()).toBe(why)
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            expect(field().value).toBe('Lent_To')
+            expect(refusal()).toBe(why)
+        })
+
+        test('a name that could not be saved stays in the field, never says that it is saved, and can be added again', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            write('shelf')
+            add()
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            expect(field().value).toBe('shelf')
+            expect(refusal()).toBe('')
+            add()
+            expect(center.hidden).toEqual(['shelf', 'shelf'])
         })
 
         test('a saved name that no note has says so at the field until the next key, and a name that a note has does not', async () => {
