@@ -347,24 +347,31 @@ test.describe('attack 4: the states (review of issue 176)', () => {
         expect(await litCount(page)).toBe(COMPOST_LIT)
     })
 
-    test('back and forward: the board comes back whole or with the same selection', async ({
+    test('back and forward: the board comes back with the same selection', async ({
         page
     }, info) => {
         test.skip(!isDesktop(info), 'one size')
         await openBoard(page, info)
         await press(page, info, 'Plan of the season')
+        // The click moved the board under the pointer, which then lies on the group of the beds.
+        // WebKit says so up to a quarter of a second later: after the focus, it lit the group
+        // and its four cards for as long as the pointer stayed (issue 308).
+        await page.mouse.move(1, 1)
         await card(page, 'Compost').focus()
         await expect.poll(() => litCount(page)).toBe(COMPOST_LIT)
+        // The plan has as many lit cards: the titles say which card is selected.
+        const selected = await dimmed(page)
+        // The address names the card once the selection rests. Left sooner, the page comes back
+        // whole, or on the card that was selected before.
+        const id = (await card(page, 'Compost').getAttribute('data-cv-card')) ?? ''
+        await expect.poll(() => new URL(page.url()).hash).toBe(`#${id}`)
         await page.goto('/')
         await page.goBack({ waitUntil: 'load' })
         await page.mouse.move(1, 1)
-        const back = await dimmed(page)
-        console.warn(`BACK ${info.project.name}: ${String(back.length)} dimmed cards after back`)
-        expect([0, (await page.locator(CARD).count()) - COMPOST_LIT]).toContain(back.length)
+        await expect.poll(() => dimmed(page)).toEqual(selected)
         await page.goForward({ waitUntil: 'load' })
         await page.goBack({ waitUntil: 'load' })
-        const again = await dimmed(page)
-        expect([0, back.length]).toContain(again.length)
+        await expect.poll(() => dimmed(page)).toEqual(selected)
     })
 
     test('a withheld chip is never a stop of the keys and never selected', async ({
