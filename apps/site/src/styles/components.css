@@ -511,9 +511,9 @@
         @apply overflow-x-auto rounded-control bg-well p-2 font-mono text-xs;
     }
 
-    /* The sentence around a backlink: the text of the link stands out. */
+    /* The sentence around a backlink: the text of the link stands out. A long web address breaks (issue 301). */
     .backlink-context {
-        @apply mt-1 text-muted;
+        @apply mt-1 wrap-anywhere text-muted;
     }
 
     .backlink-context mark {
