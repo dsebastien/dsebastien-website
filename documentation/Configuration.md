@@ -491,11 +491,11 @@ To see a note on this machine: publish it into a copy of a content store with th
 
 `.github/workflows/release.yml` makes the files that a person installs: the plugin (`main.js`, `manifest.json`, `styles.css`), the command line program for Windows and Linux (x64), and `SHA256SUMS`, each with an attestation of its origin (`gh attestation verify <file> --repo dsebastien/dsebastien-website`). The site is not in a release: it goes out with a deployment, and a release deploys nothing.
 
-1. Raise the version in the nine files that hold it: the `package.json` of the root, of `apps/plugin`, `apps/site`, `packages/deploy-progress`, `packages/resolver` and `packages/testing`, `apps/plugin/manifest.json`, `cli/Cargo.toml` and `Cargo.lock` (`cargo update --workspace --offline`). `scripts/release-workflow.spec.ts` fails when one differs. The commit: `chore(release): <version>`.
+1. Raise the version in the files that hold it: the `package.json` of the root, of `apps/plugin`, `apps/site`, `packages/deploy-progress`, `packages/resolver` and `packages/testing`, `apps/plugin/manifest.json`, `cli/Cargo.toml`, `Cargo.lock` (`cargo update --workspace --offline`), and the workspaces in `bun.lock`. `scripts/release-workflow.spec.ts` fails when one differs. The commit: `chore(release): <version>`.
 2. Push to `main`, and wait until CI of that commit is green: the workflow runs no test.
 3. Push the tag `<version>` (no `v`). The workflow checks that it is the version of the manifest, and creates the release.
 
-`gh workflow run release.yml` is a try: it builds every file and publishes nothing.
+`gh workflow run release.yml` is a try: it builds every file and publishes nothing, also on a tag.
 
 ## Publishing logic and parity
 

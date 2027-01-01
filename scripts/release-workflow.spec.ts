@@ -40,7 +40,9 @@ describe('the release workflow', () => {
         const triggers = recordOf((await readWorkflow())['on'], 'on')
         expect(triggers['push']).toEqual({ tags: ['[0-9]+.[0-9]+.[0-9]+'] })
         expect(Object.keys(triggers).sort()).toEqual(['push', 'workflow_dispatch'])
-        expect((await readJob('publish'))['if']).toBe("${{ github.ref_type == 'tag' }}")
+        expect((await readJob('publish'))['if']).toBe(
+            "${{ github.event_name == 'push' && github.ref_type == 'tag' }}"
+        )
     })
 
     test('can write only in the job that publishes', async () => {
@@ -105,6 +107,14 @@ describe('the version', () => {
         ]
         const found = await Promise.all(files.map(async (file) => [file, await versionOf(file)]))
         expect(found).toEqual(files.map((file) => [file, version]))
+        const locked = [
+            ...(await Bun.file(`${ROOT}/bun.lock`).text()).matchAll(
+                /"name": "@dsebastien-website\/[^"]+",\s+"version": "([^"]+)"/g
+            )
+        ].map((match) => match[1])
+        expect(locked).toEqual(
+            ['plugin', 'site', 'deploy-progress', 'resolver', 'testing'].map(() => version)
+        )
         expect(await Bun.file(`${ROOT}/Cargo.lock`).text()).toContain(
             `name = "dsebastien-vault-publish"\nversion = "${String(version)}"`
         )

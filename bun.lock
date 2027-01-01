@@ -33,7 +33,7 @@
     },
     "apps/plugin": {
       "name": "@dsebastien-website/plugin",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "dependencies": {
         "@dsebastien-website/deploy-progress": "workspace:*",
         "@dsebastien-website/resolver": "workspace:*",
@@ -46,7 +46,7 @@
     },
     "apps/site": {
       "name": "@dsebastien-website/site",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "dependencies": {
         "@astrojs/markdown-remark": "7.3.9",
         "@coderline/alphatab": "1.9.0",
@@ -88,15 +88,15 @@
     },
     "packages/deploy-progress": {
       "name": "@dsebastien-website/deploy-progress",
-      "version": "1.1.0",
+      "version": "1.2.0",
     },
     "packages/resolver": {
       "name": "@dsebastien-website/resolver",
-      "version": "1.1.0",
+      "version": "1.2.0",
     },
     "packages/testing": {
       "name": "@dsebastien-website/testing",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "dependencies": {
         "hast-util-from-parse5": "8.0.4",
         "hast-util-select": "6.0.4",
