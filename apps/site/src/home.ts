@@ -65,11 +65,31 @@ export function topicsOf(notes: readonly Linked[]): Linked[] {
 /** A card of the topics of the home page: a map of content (the automatic topics) or a tag that the author chose (R153). */
 export interface HomeTopic {
     readonly kind: 'map' | 'tag'
-    /** The title of the map, or the tag as its tag page names it (`#tag`). */
+    /** The title of the map, or the words of the tag (`wordsOfTopics()`), or the tag as its tag page names it (`#tag`). */
     readonly title: string
     /** The number of published notes that link to the map, or the number of notes of the tag page. */
     readonly count: number
     readonly path: string
+}
+
+/** A tag or the name of a map in one form: any letter case, and `_`, `-` or a space between its words. */
+function topicWords(text: string): string {
+    return foldedForm(text.replace(/[\s_-]+/gu, ' ').trim())
+}
+
+/**
+ * The names of the maps of content by their words, for the tiles of the topics
+ * (R219): a tag whose words are the name of a map shows that name
+ * (`knowledge_management`: "Knowledge Management"). Two maps with one name
+ * tell nothing, so neither is used.
+ */
+function wordsOfTopics(mapNames: readonly string[]): Map<string, string | undefined> {
+    const names = new Map<string, string | undefined>()
+    for (const name of mapNames) {
+        const words = topicWords(name)
+        names.set(words, names.has(words) ? undefined : name)
+    }
+    return names
 }
 
 /**
@@ -78,21 +98,33 @@ export interface HomeTopic {
  * address of its tag page: its notes and the notes of its nested tags. A tag
  * is found in any letter case and Unicode form, as the address of its page,
  * and a tag with no published note (no tag page) is left out, with no
- * message. With no list, or when no tag of the list has a published note,
- * the automatic topics: the maps of content that most notes link to.
+ * message. A tag shows in words when a published map of content has its name
+ * (`mapNames`: the names of the maps without the affixes of their type,
+ * R219), and still leads to its tag page. With no list, or when no tag of the
+ * list has a published note, the automatic topics: the maps of content that
+ * most notes link to.
  */
 export function homeTopicsOf(
     tags: readonly string[],
     tagLists: readonly NoteList[],
-    linked: readonly Linked[]
+    linked: readonly Linked[],
+    mapNames: readonly string[] = []
 ): HomeTopic[] {
+    const words = wordsOfTopics(mapNames)
     const pages = new Map(tagLists.map((list) => [list.key, list]))
     const chosen = tags.flatMap((tag): HomeTopic[] => {
         const list = pages.get(foldedForm(tag))
         const path = list?.pages[0]?.path
         return list === undefined || path === undefined
             ? []
-            : [{ kind: 'tag', title: list.label, count: list.count, path }]
+            : [
+                  {
+                      kind: 'tag',
+                      title: words.get(topicWords(tag)) ?? list.label,
+                      count: list.count,
+                      path
+                  }
+              ]
     })
     if (chosen.length > 0) return chosen
     return topicsOf(linked).map(({ note, backlinks }) => ({

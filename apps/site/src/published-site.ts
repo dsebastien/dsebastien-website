@@ -930,7 +930,11 @@ async function read(): Promise<PublishedSite> {
             notes.map((note) => ({
                 note: listed(note, headers.get(note.vaultPath)?.title ?? note.title),
                 backlinks: pages.backlinks(note.vaultPath).length
-            }))
+            })),
+            // The names of the maps of content, for the words of the tiles (R219).
+            notes
+                .filter((note) => note.noteType?.name === MAPS_OF_CONTENT)
+                .map((note) => headers.get(note.vaultPath)?.bareName ?? note.title)
         ),
         stats: {
             notes: notes.length,

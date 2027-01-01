@@ -116,6 +116,33 @@ describe('the topics of the home page that the author chose (R153)', () => {
         ).toEqual(['#pond'])
     })
 
+    // R219: the tile says the topic in words when a map of content has its name.
+    test('say the topic in the words of the map of content with the same name, else the tag', () => {
+        const titles = (tags: readonly string[], maps: readonly string[]) =>
+            homeTopicsOf(tags, lists, automatic, maps).map((topic) => topic.title)
+        expect(titles(['pond', 'seed-bank'], ['Pond', 'Seed Bank', 'Garden map'])).toEqual([
+            'Pond',
+            'Seed Bank'
+        ])
+        // The name is found in any letter case, with `_`, `-` or a space between its words.
+        expect(titles(['seed-bank'], ['SEED_BANK'])).toEqual(['SEED_BANK'])
+        // No map, a map with more words, and the whole tag for a nested one: the tag.
+        expect(titles(['pond', 'garden/compost'], ['Pond life', 'Compost'])).toEqual([
+            '#pond',
+            '#garden/compost'
+        ])
+        // Two maps with one name tell nothing.
+        expect(titles(['seed-bank'], ['Seed Bank', 'Seed-bank'])).toEqual([
+            lists.find((list) => list.key === 'seed-bank')?.label ?? ''
+        ])
+    })
+
+    test('keep the count and the address of the tag page with the words of a map', () => {
+        expect(homeTopicsOf(['garden'], lists, automatic, ['Garden'])).toEqual([
+            { kind: 'tag', title: 'Garden', count: 2, path: tagPagePath('garden', 1) }
+        ])
+    })
+
     test('with no list, are the automatic topics: the maps of content that most notes link to', () => {
         expect(homeTopicsOf([], lists, automatic)).toEqual([
             { kind: 'map', title: 'Garden map', count: 4, path: '/Garden map' }

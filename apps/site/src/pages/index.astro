@@ -17,7 +17,8 @@ import { SITE_NAME } from '../site.ts'
 // lists, issue 173, not on the home page; before the topics since issue 226;
 // the short rows of the recent page, issue 251),
 // the entry points by topic (the tags that the author chose in the settings of
-// the publication center, R153, else the most linked maps of content), the entry
+// the publication center, R153, in words when a map of content has their name,
+// R219, else the most linked maps of content), the entry
 // points by note type (the type hubs by family, issue 199, the notes with no
 // type, the library and the folder tree of issue 205: the crawl path from the
 // home page to every note, NAV-07), and the stats line. The "start here" block
@@ -133,16 +134,22 @@ function counted(value: number, one: string, many: string): string {
                 <h2 id='topics' class='section-title'>
                     Browse by topic
                 </h2>
-                <ul class='grid grid-cols-2 gap-3 lg:grid-cols-4' data-topics>
+                <ul class='grid gap-3 min-[22.5rem]:grid-cols-2 lg:grid-cols-4' data-topics>
                     {site.topics.map((topic) => (
                         <li>
                             <a
-                                class='card-link flex h-full flex-col justify-between gap-1'
+                                class='card-link flex h-full flex-col justify-between gap-1 max-sm:px-3'
                                 href={topic.path}
                                 data-topic={topic.kind}
                             >
-                                <span class='font-semibold break-words hyphens-auto'>
-                                    {topic.title}
+                                <span class='font-semibold break-words max-sm:text-[15px]'>
+                                    {/* A tag with no map of its name breaks after `_`, not inside a word. */}
+                                    {topic.title.split(/(?<=_)/u).map((part, index) => (
+                                        <>
+                                            {index > 0 && <wbr />}
+                                            {part}
+                                        </>
+                                    ))}
                                 </span>
                                 <span class='text-sm text-muted'>
                                     {topic.kind === 'tag'

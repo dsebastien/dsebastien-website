@@ -15,6 +15,7 @@ import {
     FOLDER_NOTE,
     HOME_FAMILY_NOTES,
     NOTES,
+    TOPIC_MAP,
     ORIGIN,
     SIGNUP_SENT,
     barBecomes,
@@ -40,7 +41,7 @@ const site = useBrowserSite()
 describe('the built site in a browser', () => {
     test('builds', () => {
         expect(site.exitCode).toBe(0)
-        expect(site.paths.size).toBe(NOTES.length + HOME_FAMILY_NOTES.length)
+        expect(site.paths.size).toBe([...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP].length)
     })
 
     test(
@@ -875,12 +876,19 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         await page.goto(`${ORIGIN}/`)
         const cards = await topicCards(page)
         // The tag with no published note is left out; a tag counts its nested tags.
-        expect(cards.map((card) => card.title)).toEqual(['#type/book', '#topic/water', '#topic'])
+        // The last topic has a map of content with its name: the tile says it in words (R219).
+        expect(cards.map((card) => card.title)).toEqual([
+            '#type/book',
+            '#topic/water',
+            '#topic',
+            'Reading list'
+        ])
         expect(cards.every((card) => card.kind === 'tag')).toBe(true)
         expect(cards.map((card) => card.href)).toEqual([
             tagPagePath('type/book', 1),
             tagPagePath('topic/water', 1),
-            tagPagePath('topic', 1)
+            tagPagePath('topic', 1),
+            tagPagePath('reading_list', 1)
         ])
         // One row on a desktop, the look of the cards of the section.
         expect(cards.every((card) => card.top === cards[0]?.top)).toBe(true)
@@ -895,7 +903,7 @@ describe('the topics of the home page that the author chose, in a browser (R153)
             expect(count, card.title).toStartWith(card.count)
             await tagPage.close()
         }
-        expect(cards.map((card) => card.count)).toEqual(['1 note', '1 note', '1 note'])
+        expect(cards.map((card) => card.count)).toEqual(['1 note', '1 note', '1 note', '1 note'])
         // Under the section, a link to every topic: the tag index.
         const all = page.locator('section[aria-labelledby="topics"] [data-all-topics]')
         expect(await all.textContent()).toContain('All topics')
@@ -913,7 +921,7 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         const page = await context.newPage()
         await page.goto(`${ORIGIN}/`)
         const cards = await topicCards(page)
-        expect(cards).toHaveLength(3)
+        expect(cards).toHaveLength(4)
         const [first, second, third] = cards
         expect(second?.top).toBe(first?.top)
         expect(second?.left ?? 0).toBeGreaterThan(first?.left ?? 0)
@@ -927,4 +935,43 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         expect(await page.locator('[data-list-title]').count()).toBe(1)
         await context.close()
     }, 30_000)
+
+    // R219: no name of a topic breaks inside a word, from 320 px up, in both
+    // themes. The test puts long names in the built tiles and counts the lines
+    // of each word.
+    test('no name of a topic breaks inside a word on a phone', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        const page = await context.newPage()
+        const broken: string[] = []
+        for (const design of ['aurora', 'signal']) {
+            await page.goto(`${ORIGIN}/?design=${design}`)
+            await page.evaluate(() => document.fonts.ready)
+            for (const width of [320, 360, 375, 390, 430]) {
+                await page.setViewportSize({ width, height: 740 })
+                const words = await page.$$eval('[data-topics] a > span:first-child', (names) => {
+                    const long = [
+                        'Entrepreneurship',
+                        'Knowledge Management',
+                        'Software Development'
+                    ]
+                    return names.slice(0, long.length).flatMap((name, index) => {
+                        name.textContent = long[index] ?? ''
+                        const text = name.firstChild
+                        if (text === null) return ['a name with no text']
+                        return [...(text.textContent ?? '').matchAll(/\S+/gu)].flatMap((word) => {
+                            const range = document.createRange()
+                            range.setStart(text, word.index)
+                            range.setEnd(text, word.index + word[0].length)
+                            return range.getClientRects().length === 1 ? [] : [word[0]]
+                        })
+                    })
+                })
+                broken.push(...words.map((word) => `${design}, ${String(width)} px: ${word}`))
+                expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+            }
+        }
+        expect(broken).toEqual([])
+        await context.close()
+    }, 60_000)
 })

@@ -73,10 +73,17 @@ export const HOME_FAMILY_NOTES = [
 /**
  * The topics of the home page that the author chose in the settings of the
  * publication center (R153), in their order: a tag with its nested tags, a
- * tag written in another letter case than its notes, and a tag with no
- * published note, which the home page leaves out.
+ * tag written in another letter case than its notes, a tag with no
+ * published note, which the home page leaves out, and a tag whose words are
+ * the name of a map of content (`TOPIC_MAP`).
  */
-export const HOME_TOPICS = ['type/book', 'Topic/Water', 'garden/nowhere', 'topic']
+export const HOME_TOPICS = ['type/book', 'Topic/Water', 'garden/nowhere', 'topic', 'reading_list']
+
+/**
+ * A map of content with the name of the last topic (R219): the copy of the
+ * vault gives it the tag, so its tile says "Reading list".
+ */
+export const TOPIC_MAP = '40 Writing/Reading list.md'
 
 /** The built site in Chrome, for the tests of one spec file. */
 export interface BrowserSite {
@@ -115,6 +122,9 @@ async function buildBrowserSite(folder: string): Promise<number> {
     try {
         const vault = await copyFixtureVault(stores)
         await writeBudgetSample(vault)
+        const map = join(vault, TOPIC_MAP)
+        const text = await Bun.file(map).text()
+        await Bun.write(map, text.replace('tags:\n', 'tags:\n  - reading_list\n'))
         const contentStore = await makeContentStoreCopy(stores)
         const device = nodeDevice({
             noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
@@ -124,7 +134,7 @@ async function buildBrowserSite(folder: string): Promise<number> {
         })
         // The canvas by its path: the queue lists no canvas (issue 164).
         const planned = await plan(device, {
-            include: [...NOTES, ...HOME_FAMILY_NOTES, FOLDER_NOTE_CANVASES.inFolder]
+            include: [...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP, FOLDER_NOTE_CANVASES.inFolder]
         })
         await publish(device, planned.id, {
             time: '2031-04-01T08:00:00Z',
@@ -184,7 +194,7 @@ export function useBrowserSite(): BrowserSite {
             // A page with no ad names no vault path: the canonical path of a note of the list tells.
             site.paths.set(
                 vaultPath ??
-                    [...NOTES, ...HOME_FAMILY_NOTES].find(
+                    [...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP].find(
                         (note) => canonicalPath(note) === canonical
                     ) ??
                     BUDGET_SAMPLE.long,

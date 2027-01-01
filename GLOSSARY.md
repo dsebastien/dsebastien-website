@@ -214,7 +214,7 @@ A vault folder of the list `noindexFolders` of the configuration of the content 
 _Avoid_: hidden folder, excluded folder
 
 **Home topics**:
-The tags of the list `homeTopics` of the configuration of the content store (R153), in their order: the topics that the home page shows, each with its number of published notes and a link to its tag page. The author sets them in the Settings tab of the publication center. A tag is written as the vault writes it, without `#`. It is not a guard. The edits `topic` (add at the end), `untopic` (remove) and `raise` (move one place up) change the list. With no list, the home page shows its automatic topics, the maps of content that most notes link to.
+The tags of the list `homeTopics` of the configuration of the content store (R153), in their order: the topics that the home page shows, each in words (the name of the published map of content with the same words, else the tag, R219) with its number of published notes and a link to its tag page. The author sets them in the Settings tab of the publication center. A tag is written as the vault writes it, without `#`. It is not a guard. The edits `topic` (add at the end), `untopic` (remove) and `raise` (move one place up) change the list. With no list, the home page shows its automatic topics, the maps of content that most notes link to.
 _Avoid_: featured tags, pinned topics, home tags
 
 **Content class**:
