@@ -20,7 +20,8 @@ import { WIDE_QUERY } from './pin.ts'
 // its header instead (`data-folders-menu`, issue 252, R219), which opens a
 // popover with the pages of the site (`SiteMenu.astro`) with no script. This
 // script makes it open the same drawer, at the same note, which takes those
-// pages over.
+// pages over. A drawer that is not there after a second, or cannot load, never
+// leaves the tap without an answer: the popover shows the pages.
 
 /** What the loader needs of the drawer. */
 export interface DrawerHandle {
@@ -41,6 +42,9 @@ async function loadDrawer(): Promise<(document: Document) => DrawerHandle> {
     const module = await import('./drawer-bundle.ts')
     return module.createDrawer
 }
+
+/** How long a reader who taps the menu button waits for the drawer before the popover shows. */
+const MENU_WAIT_MS = 1_000
 
 /** What the tests give in place of the browser. */
 export interface LoaderOptions {
@@ -67,6 +71,28 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
         return loading
     }
     const menu = document.querySelector<HTMLElement>('[data-folders-menu]')
+    /** The popover of the menu button: it holds the pages of the site until the drawer takes them. */
+    const popover = document.querySelector<HTMLElement>('[data-site-menu]')
+    /** The control of the last tap, until something shows for it. */
+    let asked: HTMLElement | undefined
+    /** The wait for the drawer, from the first tap on the menu button. */
+    let waiting: ReturnType<typeof setTimeout> | undefined
+    /** True when this control made the last tap and nothing showed for it yet; the caller then shows it. */
+    const answers = (control: HTMLElement | null): boolean => {
+        clearTimeout(waiting)
+        waiting = undefined
+        if (asked !== control) return false
+        asked = undefined
+        return true
+    }
+    /**
+     * Shows the pages of the site, which the page holds, when the drawer comes late or not at all:
+     * the next tap opens the drawer. A dialog that opened in the meantime stays alone: the popover
+     * would cover it, and take no tap.
+     */
+    const showPages = (): void => {
+        if (answers(menu) && document.querySelector('dialog[open]') === null) popover?.showPopover()
+    }
     for (const control of menu === null ? [link] : [link, menu]) {
         control.setAttribute('aria-haspopup', 'dialog')
         control.addEventListener('click', (event) => {
@@ -80,21 +106,28 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
             ) {
                 return
             }
+            // A key on the menu button closes its popover, as with no script. The popover covers the
+            // button: a tap on it began before the popover showed, and must not close it.
+            if (control === menu && popover?.matches(':popover-open') === true) {
+                if (event.detail > 0) event.preventDefault()
+                return
+            }
             event.preventDefault()
             // The Folders button of a phone is hidden: a click on it comes from the More sheet or
             // the palette, and the focus is on the control that opened them.
             const focused = document.activeElement
             const opener =
                 control.getClientRects().length > 0 ? control : (focused as HTMLElement | null)
+            asked = control
+            if (control === menu) waiting ??= setTimeout(showPages, MENU_WAIT_MS)
             drawer().then(
                 (made) => {
-                    made.open(opener === document.body ? null : opener)
+                    if (answers(control)) made.open(opener === document.body ? null : opener)
                 },
                 () => {
                     loading = undefined
-                    if (control === link) follow(link.href)
-                    // The pages of the site are in the page: the popover of the button shows them.
-                    else document.querySelector<HTMLElement>('[data-site-menu]')?.showPopover()
+                    if (control === menu) showPages()
+                    else if (answers(link)) follow(link.href)
                 }
             )
         })

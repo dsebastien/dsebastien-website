@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { startFoldersLoader, type DrawerHandle } from './loader.ts'
 
@@ -94,7 +94,7 @@ function started(
 
 function click(
     target: Element,
-    init: { button?: number; ctrlKey?: boolean } = {}
+    init: { button?: number; ctrlKey?: boolean; detail?: number } = {}
 ): { prevented: boolean } {
     const event = new window.MouseEvent('click', {
         bubbles: true,
@@ -178,6 +178,148 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
         await run.settle()
         expect(shown).toBe(1)
         expect(run.followed).toEqual([])
+    })
+
+    // A slow network (review of issue 301): a tap on the menu button shows the pages of the site,
+    // which the page holds already, and nothing moves under the finger when the drawer comes.
+    describe('with a drawer that comes late', () => {
+        const WAIT = 1_000
+        let drawerComes: () => Promise<void>
+        let drawerFails: () => Promise<void>
+        let openings: string[]
+        let popover: { shown: number; open: boolean }
+
+        beforeEach(() => {
+            jest.useFakeTimers()
+            document.body.innerHTML = `<header>${MENU}${PAGE}<div id="site-menu" data-site-menu popover></div></header>`
+            const element = document.querySelector<HTMLElement>('#site-menu')
+            if (element === null) throw new Error('no popover')
+            popover = { shown: 0, open: false }
+            element.showPopover = () => {
+                // A browser of 2023 throws on a popover that shows.
+                if (popover.open) throw new Error('the popover shows already')
+                popover = { shown: popover.shown + 1, open: true }
+            }
+            element.matches = (selector) => selector === ':popover-open' && popover.open
+            openings = []
+            const late = Promise.withResolvers<() => DrawerHandle>()
+            const turns = async (): Promise<void> => {
+                for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
+            }
+            drawerComes = () => {
+                late.resolve(() => ({
+                    open: (opener) => openings.push(opener?.id ?? 'none'),
+                    showPinned: () => undefined
+                }))
+                return turns()
+            }
+            drawerFails = () => {
+                late.reject(new Error('offline'))
+                return turns()
+            }
+            startFoldersLoader(document, {
+                load: () => late.promise,
+                wide: { matches: false, addEventListener: () => undefined }
+            })
+            for (const control of ['#menu', '#folders']) {
+                const found = document.querySelector<HTMLElement>(control)
+                if (found !== null) {
+                    found.getClientRects = () => [{}] as unknown as DOMRectList
+                }
+            }
+        })
+
+        afterEach(() => {
+            jest.useRealTimers()
+        })
+
+        const tap = (selector: string): { prevented: boolean } => {
+            const target = document.querySelector(selector)
+            if (target === null) throw new Error(`no ${selector}`)
+            return click(target)
+        }
+
+        test('shows the pages after a second, and the drawer at the next tap', async () => {
+            tap('#menu')
+            jest.advanceTimersByTime(WAIT - 1)
+            expect(popover.shown).toBe(0)
+            jest.advanceTimersByTime(1)
+            expect(popover.shown).toBe(1)
+            await drawerComes()
+            expect(openings).toEqual([])
+            popover.open = false
+            tap('#menu')
+            await drawerComes()
+            jest.advanceTimersByTime(WAIT)
+            expect(openings).toEqual(['menu'])
+            expect(popover.shown).toBe(1)
+        })
+
+        test('opens the drawer alone when it comes within the second', async () => {
+            tap('#menu')
+            jest.advanceTimersByTime(WAIT - 1)
+            await drawerComes()
+            jest.advanceTimersByTime(WAIT)
+            expect(openings).toEqual(['menu'])
+            expect(popover.shown).toBe(0)
+        })
+
+        test('counts the second from the first tap of a reader who taps again and again', async () => {
+            for (let taps = 0; taps < 4; taps += 1) {
+                tap('#menu')
+                jest.advanceTimersByTime(WAIT / 4)
+            }
+            expect(popover.shown).toBe(1)
+            await drawerComes()
+            expect(openings).toEqual([])
+        })
+
+        test('opens the drawer one time for two taps', async () => {
+            tap('#menu')
+            tap('#menu')
+            await drawerComes()
+            expect(openings).toEqual(['menu'])
+        })
+
+        test('leaves a key on the button of an open popover to the browser, which closes it, and stops a tap', async () => {
+            tap('#menu')
+            jest.advanceTimersByTime(WAIT)
+            const menu = document.querySelector('#menu')
+            if (menu === null) throw new Error('no menu button')
+            expect(click(menu, { detail: 1 }).prevented).toBe(true)
+            expect(click(menu, { detail: 0 }).prevented).toBe(false)
+            jest.advanceTimersByTime(WAIT)
+            await drawerComes()
+            expect(popover.shown).toBe(1)
+            expect(openings).toEqual([])
+        })
+
+        test('opens what the last tap asked for', async () => {
+            tap('#menu')
+            tap('#folders')
+            jest.advanceTimersByTime(WAIT)
+            expect(popover.shown).toBe(0)
+            await drawerComes()
+            expect(openings).toEqual(['folders'])
+        })
+
+        test('shows nothing over a dialog that opened in the meantime', async () => {
+            tap('#menu')
+            document.body.append(document.createElement('dialog'))
+            document.querySelector('dialog')?.setAttribute('open', '')
+            jest.advanceTimersByTime(WAIT)
+            await drawerComes()
+            expect(popover.shown).toBe(0)
+            expect(openings).toEqual([])
+        })
+
+        test('shows the pages one time when the drawer fails after them', async () => {
+            tap('#menu')
+            jest.advanceTimersByTime(WAIT)
+            popover.open = false
+            await drawerFails()
+            expect(popover.shown).toBe(1)
+        })
     })
 
     test('follows the link to the folders page when the drawer cannot load', async () => {
