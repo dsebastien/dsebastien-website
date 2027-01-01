@@ -784,6 +784,23 @@ describe('the random note in a browser (issue 301)', () => {
         await context.close()
     })
 
+    // The file holds the open page and one other note, and the pick always takes the first one.
+    test('opens from the palette another note than the open page', async () => {
+        const context = await contextOf(noTraffic())
+        const page = await context.newPage()
+        await page.addInitScript(() => {
+            Math.random = () => 0
+        })
+        const [here, other] = [pathOf(NOTES[0] ?? ''), pathOf(NOTES[2] ?? '')]
+        await page.goto(`${ORIGIN}${here}`)
+        await page.route('**/-/search/random/*', (route) => route.fulfill({ json: [here, other] }))
+        await page.keyboard.press('Control+k')
+        await page.locator('dialog[open] input').fill('> random')
+        await page.keyboard.press('Enter')
+        await page.waitForURL((url) => url.pathname === other, { timeout: 10_000 })
+        await context.close()
+    })
+
     test('says so when no note can be picked, and stays on the page', async () => {
         const context = await contextOf(noTraffic())
         const page = await context.newPage()
@@ -959,24 +976,34 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         await page.goto(`${ORIGIN}/`)
         const cards = await topicCards(page)
         // The tag with no published note is left out; a tag counts its nested tags.
-        // The last topic has a map of content with its name: the tile says it in words (R219).
+        // A topic that has a map of content with its name says it in words, without the affixes of
+        // the type of the map. A note of another type with the name of a tag gives no words (R219).
         expect(cards.map((card) => card.title)).toEqual([
             '#type/book',
             '#topic/water',
             '#topic',
-            'Reading list'
+            'Reading list',
+            '#drip_irrigation'
         ])
+        // A tag in its own form can break after its `_`, and nowhere else.
+        expect(
+            await page.$$eval('[data-topics] a', (links) =>
+                links.map((link) => link.querySelectorAll('wbr').length)
+            )
+        ).toEqual([0, 0, 0, 0, 1])
         expect(cards.every((card) => card.kind === 'tag')).toBe(true)
         expect(cards.map((card) => card.href)).toEqual([
             tagPagePath('type/book', 1),
             tagPagePath('topic/water', 1),
             tagPagePath('topic', 1),
-            tagPagePath('reading_list', 1)
+            tagPagePath('reading_list', 1),
+            tagPagePath('drip_irrigation', 1)
         ])
-        // One row on a desktop, the look of the cards of the section.
-        expect(cards.every((card) => card.top === cards[0]?.top)).toBe(true)
+        // Rows of four on a desktop, the look of the cards of the section.
+        const row = cards.slice(0, 4)
+        expect(row.every((card) => card.top === cards[0]?.top)).toBe(true)
         expect(
-            cards.every((card, index) => index === 0 || card.left > (cards[index - 1]?.left ?? 0))
+            row.every((card, index) => index === 0 || card.left > (cards[index - 1]?.left ?? 0))
         ).toBe(true)
         // The count of a card is the count of the tag page that it leads to.
         for (const card of cards) {
@@ -986,7 +1013,7 @@ describe('the topics of the home page that the author chose, in a browser (R153)
             expect(count, card.title).toStartWith(card.count)
             await tagPage.close()
         }
-        expect(cards.map((card) => card.count)).toEqual(['1 note', '1 note', '1 note', '1 note'])
+        expect(cards.every((card) => card.count === '1 note')).toBe(true)
         // Under the section, a link to every topic: the tag index.
         const all = page.locator('section[aria-labelledby="topics"] [data-all-topics]')
         expect(await all.textContent()).toContain('All topics')
@@ -1004,7 +1031,7 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         const page = await context.newPage()
         await page.goto(`${ORIGIN}/`)
         const cards = await topicCards(page)
-        expect(cards).toHaveLength(4)
+        expect(cards).toHaveLength(5)
         const [first, second, third] = cards
         expect(second?.top).toBe(first?.top)
         expect(second?.left ?? 0).toBeGreaterThan(first?.left ?? 0)

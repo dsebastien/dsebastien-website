@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect } from 'bun:test'
-import { readdir } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Page, Route } from 'playwright-core'
@@ -74,16 +74,53 @@ export const HOME_FAMILY_NOTES = [
  * The topics of the home page that the author chose in the settings of the
  * publication center (R153), in their order: a tag with its nested tags, a
  * tag written in another letter case than its notes, a tag with no
- * published note, which the home page leaves out, and a tag whose words are
- * the name of a map of content (`TOPIC_MAP`).
+ * published note, which the home page leaves out, a tag whose words are the
+ * name of a map of content (`TOPIC_MAP`), and a tag whose words are the name
+ * of a note that is no map (the first of `NOTES`).
  */
-export const HOME_TOPICS = ['type/book', 'Topic/Water', 'garden/nowhere', 'topic', 'reading_list']
+export const HOME_TOPICS = [
+    'type/book',
+    'Topic/Water',
+    'garden/nowhere',
+    'topic',
+    'reading_list',
+    'drip_irrigation'
+]
 
 /**
- * A map of content with the name of the last topic (R219): the copy of the
- * vault gives it the tag, so its tile says "Reading list".
+ * A map of content with the name of a topic (R219): the copy of the vault
+ * gives it the tag, and the suffix that the maps have in this site, so its
+ * tile says "Reading list".
  */
-export const TOPIC_MAP = '40 Writing/Reading list.md'
+const READING_LIST = '40 Writing/Reading list.md'
+const MAP_SUFFIX = ' (Map)'
+export const TOPIC_MAP = `40 Writing/Reading list${MAP_SUFFIX}.md`
+
+/** Gives two notes of the vault the tags of `HOME_TOPICS`, and its maps the suffix. Returns the file of the note types. */
+async function prepareTopics(vault: string, folder: string): Promise<string> {
+    const tagged = async (from: string, to: string, tag: string): Promise<void> => {
+        const text = await Bun.file(join(vault, from)).text()
+        await rm(join(vault, from))
+        await Bun.write(join(vault, to), text.replace('tags:\n', `tags:\n  - ${tag}\n`))
+    }
+    await tagged(READING_LIST, TOPIC_MAP, 'reading_list')
+    await tagged(NOTES[0] ?? '', NOTES[0] ?? '', 'drip_irrigation')
+    const types = (await Bun.file(FIXTURE_NOTE_TYPES).json()) as {
+        noteTypes: { name: string }[]
+        notes: Record<string, string>
+    }
+    const file = join(folder, 'note-types.json')
+    await Bun.write(
+        file,
+        JSON.stringify({
+            noteTypes: types.noteTypes.map((type) =>
+                type.name === 'maps-of-content' ? { ...type, suffix: MAP_SUFFIX } : type
+            ),
+            notes: { ...types.notes, [TOPIC_MAP]: 'maps-of-content' }
+        })
+    )
+    return file
+}
 
 /** The built site in Chrome, for the tests of one spec file. */
 export interface BrowserSite {
@@ -122,12 +159,10 @@ async function buildBrowserSite(folder: string): Promise<number> {
     try {
         const vault = await copyFixtureVault(stores)
         await writeBudgetSample(vault)
-        const map = join(vault, TOPIC_MAP)
-        const text = await Bun.file(map).text()
-        await Bun.write(map, text.replace('tags:\n', 'tags:\n  - reading_list\n'))
+        const noteTypes = await prepareTopics(vault, stores.root)
         const contentStore = await makeContentStoreCopy(stores)
         const device = nodeDevice({
-            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            noteTypes: fileNoteTypes(noteTypes),
             vault,
             contentStore,
             attachmentStorage: stores.attachmentStorage

@@ -1187,6 +1187,25 @@ describe('folder tree', () => {
             // The random note needs its script, so it is a button that shows with scripts only.
             const random = select('[data-site-pages] li > button[data-random-note]', page)
             expect(textOf(random)).toBe('Random note')
+            const entry = selectAll('[data-site-pages] li', page).find(
+                (item) => select('button[data-random-note]', item) !== undefined
+            )
+            expect(classOf(entry ?? ({ properties: {} } as Element))).toContain('noscript:hidden')
+        }
+    })
+
+    // R219: a screen reader says which page of the menu is the open one.
+    test('marks in the menu the page that the reader is on, and no other', async () => {
+        for (const [file, marked] of [
+            [join('-', 'types.html'), ['Note types']],
+            [join('-', 'tags.html'), ['Tags']],
+            [join('-', 'recent.html'), ['Recent notes']],
+            [join('-', 'folders.html'), []],
+            ['index.html', []]
+        ] as const) {
+            const page = fromHtml(await readFile(join(outDir ?? '', file), 'utf8'))
+            const links = selectAll('[data-site-menu] a[aria-current="page"]', page)
+            expect(links.map(textOf), file).toEqual([...marked])
         }
     })
 

@@ -324,6 +324,11 @@ describe('the drawer as the menu of a phone (issue 301)', () => {
         expect(dialog().querySelector('[data-folders-reveal]')?.nextElementSibling).toBe(
             pinButton()
         )
+        closer().click()
+        // The More sheet of a note and the palette: the focus was on no control of the folders.
+        drawer.open(null)
+        await settle()
+        expect(headings()).toEqual(['Folders'])
     })
 
     test('a page of the menu opens in place of the entry of the drawer, and the focus comes back', async () => {
