@@ -17,7 +17,7 @@ import {
     type TranslationStore
 } from './cache.ts'
 import { checkTranslation, isRefused } from './check.ts'
-import { cutNote, PartError, type CutNote, type Part } from './parts.ts'
+import { cutNote, PartError, textOfKey, type CutNote, type Part } from './parts.ts'
 import {
     AnswerError,
     messageOf,
@@ -71,7 +71,7 @@ const MOST_COUNTED = 60
 
 interface StoredSegment {
     readonly noteId: string
-    /** The texts of the parts with their marks: the answer is stored by them. */
+    /** The keys of the parts: the answer is stored by them. */
     readonly parts: readonly string[]
 }
 
@@ -271,18 +271,18 @@ export class Runner {
                     continue
                 }
                 const parts = work.missing.filter((part) => {
-                    const key = failureKey(note.id, to, part.text)
+                    const key = failureKey(note.id, to, part.key)
                     return !inFlight.has(key) && (failures[key]?.count ?? 0) < MOST_ATTEMPTS
                 })
                 if (parts.length === 0) {
                     const isInFlight = work.missing.some((part) =>
-                        inFlight.has(failureKey(note.id, to, part.text))
+                        inFlight.has(failureKey(note.id, to, part.key))
                     )
                     counts[isInFlight ? 'waiting' : 'stuck'] += 1
                     continue
                 }
                 counts.send += 1
-                for (const part of parts) uses.set(part.text, (uses.get(part.text) ?? 0) + 1)
+                for (const part of parts) uses.set(part.key, (uses.get(part.key) ?? 0) + 1)
                 const near = examplesFor(cut, record, work)
                 const isLong = sizeOf(cut.parts) > LARGEST_NOTE
                 let before: string[] = []
@@ -304,28 +304,29 @@ export class Runner {
                 }
             }
             const common = new Set(
-                [...uses].filter(([, count]) => count >= SHARED_FROM).map(([text]) => text)
+                [...uses].filter(([, count]) => count >= SHARED_FROM).map(([key]) => key)
             )
             const segments: Segment[] = []
             const later: Segment[] = []
             if (common.size > 0) {
-                const parts = [...common].map((text, index): Part => ({
+                const parts = [...common].map((key, index): Part => ({
                     index,
                     kind: 'heading',
-                    text
+                    text: textOfKey(key),
+                    key
                 }))
                 segments.push({
                     noteId: SHARED_ID,
                     title: 'Headings and labels that many notes share, each on its own',
                     parts: parts.filter(
-                        ({ text }) =>
-                            !inFlight.has(failureKey(SHARED_ID, to, text)) &&
-                            (failures[failureKey(SHARED_ID, to, text)]?.count ?? 0) < MOST_ATTEMPTS
+                        ({ key }) =>
+                            !inFlight.has(failureKey(SHARED_ID, to, key)) &&
+                            (failures[failureKey(SHARED_ID, to, key)]?.count ?? 0) < MOST_ATTEMPTS
                     )
                 })
             }
             for (const { segment, isLater } of open) {
-                const parts = segment.parts.filter(({ text }) => !common.has(text))
+                const parts = segment.parts.filter(({ key }) => !common.has(key))
                 if (parts.length > 0) (isLater ? later : segments).push({ ...segment, parts })
             }
             for (const plan of packed(segments, from, to)) {
@@ -450,7 +451,7 @@ export class Runner {
                         customId: `${id}-${String(index)}`,
                         segments: plan.segments.map(({ noteId, parts }) => ({
                             noteId,
-                            parts: parts.map(({ text }) => text)
+                            parts: parts.map(({ key }) => key)
                         }))
                     })),
                     reserved,
@@ -665,12 +666,12 @@ export class Runner {
     ): { text: string; findings: string[]; bad: string[] } {
         const bad: string[] = []
         const findings: string[] = []
-        for (const { index, text } of cut.parts) {
+        for (const { index, key } of cut.parts) {
             try {
                 cut.checkPart(index, texts.get(index) ?? '')
             } catch (error) {
                 if (!(error instanceof PartError)) throw error
-                bad.push(text)
+                bad.push(key)
                 findings.push(error.message)
             }
         }
@@ -691,19 +692,19 @@ export class Runner {
             findings.push(`${rule}: ${where}: ${message}`)
             const line = Number(/result line (\d+)/u.exec(where)?.[1] ?? Number.NaN)
             for (const index of lines.get(line) ?? []) {
-                const source = cut.parts[index]?.text
+                const source = cut.parts[index]?.key
                 if (source !== undefined) bad.push(source)
             }
         }
         // No line names a part: the whole note goes again.
-        return { text, findings, bad: bad.length > 0 ? bad : cut.parts.map((part) => part.text) }
+        return { text, findings, bad: bad.length > 0 ? bad : cut.parts.map((part) => part.key) }
     }
 }
 
 /** The shared translations that a note uses, so that its record holds the whole note. */
 function sharedOf(cut: CutNote, shared: readonly PartTranslation[]): PartTranslation[] {
-    const texts = new Set(cut.parts.map(({ text }) => text))
-    return shared.filter(({ source }) => texts.has(source))
+    const keys = new Set(cut.parts.map(({ key }) => key))
+    return shared.filter(({ source }) => keys.has(source))
 }
 
 /** The characters of requests with what stands around each: for the share of a price. */
@@ -719,7 +720,7 @@ function planOf(run: Run, request: StoredRequest): RequestPlan {
         segments: request.segments.map(({ noteId, parts }) => ({
             noteId,
             title: '',
-            parts: parts.map((text, index) => ({ index, kind: 'text' as const, text }))
+            parts: parts.map((key, index) => ({ index, kind: 'text' as const, text: '', key }))
         }))
     }
 }

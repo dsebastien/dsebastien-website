@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { CutNote, Part } from './parts.ts'
+import { textOfKey, type CutNote, type Part } from './parts.ts'
 import type { Example } from './request.ts'
 import type { Language, SourceNote } from './source.ts'
 
@@ -34,7 +34,7 @@ export function translationKey(note: SourceNote, recipe: Recipe): string {
 }
 
 export interface PartTranslation {
-    /** The text of the source with its marks: what the model read. */
+    /** The key of the part: the text of the source with its marks, and for a repeat the heading above it. */
     readonly source: string
     /** The translation with its marks. */
     readonly text: string
@@ -154,7 +154,7 @@ export function workFor(
     const missing: Part[] = []
     let isOlder = false
     for (const part of cut.parts) {
-        const translation = known.get(part.text)
+        const translation = known.get(part.key)
         if (translation === undefined) missing.push(part)
         else {
             texts.set(part.index, translation.text)
@@ -174,7 +174,7 @@ const MOST_EXAMPLES = 8
  */
 export function examplesFor(cut: CutNote, record: TranslationRecord, work: Work): Example[] {
     if (record.parts.length === 0) return []
-    const present = new Set(cut.parts.map((part) => part.text))
+    const present = new Set(cut.parts.map((part) => part.key))
     const places = new Map(record.parts.map((part, index) => [part.source, index]))
     const wanted = new Set<number>()
     for (const part of work.missing) {
@@ -195,7 +195,9 @@ export function examplesFor(cut: CutNote, record: TranslationRecord, work: Work)
         .sort((left, right) => left - right)
         .flatMap((at) => {
             const part = record.parts[at]
-            return part === undefined ? [] : [{ source: part.source, translation: part.text }]
+            return part === undefined
+                ? []
+                : [{ source: textOfKey(part.source), translation: part.text }]
         })
 }
 
@@ -218,7 +220,7 @@ export function termsFor(parts: readonly Part[], record: TranslationRecord): Exa
     for (const { text } of parts) {
         for (const word of termsIn(text)) uses.set(word, (uses.get(word) ?? 0) + 1)
     }
-    const own = new Set(parts.map(({ text }) => text))
+    const own = new Set(parts.map(({ key }) => key))
     const known = record.parts
         .filter(({ source }) => source.length <= LONGEST_TERM_TEXT && !own.has(source))
         .map((part) => ({
@@ -246,7 +248,7 @@ export function termsFor(parts: readonly Part[], record: TranslationRecord): Exa
         size += best.part.source.length + best.part.text.length
         if (size > MOST_TERM_TEXT) return examples
         for (const word of best.words) shown.add(word)
-        examples.push({ source: best.part.source, translation: best.part.text })
+        examples.push({ source: textOfKey(best.part.source), translation: best.part.text })
     }
 }
 
@@ -257,7 +259,7 @@ function placeNear(
     places: ReadonlyMap<string, number>
 ): number | undefined {
     for (let at = index + step; at >= 0 && at < parts.length; at += step) {
-        const place = places.get(parts[at]?.text ?? '')
+        const place = places.get(parts[at]?.key ?? '')
         if (place !== undefined) return place
     }
     return undefined
@@ -276,8 +278,8 @@ export function withTexts(
     }
     if (cut === undefined) return { ...record, parts: [...known.values()] }
     const parts: PartTranslation[] = []
-    for (const { text } of cut.parts) {
-        const part = known.get(text)
+    for (const { key } of cut.parts) {
+        const part = known.get(key)
         if (part !== undefined) parts.push(part)
     }
     // A part that left the note stays until the note is complete: it is the example of the new text.
@@ -287,7 +289,7 @@ export function withTexts(
             ...record,
             parts: [...known.values()].filter(
                 (part) =>
-                    present.has(part.source) || !cut.parts.some(({ text }) => text === part.source)
+                    present.has(part.source) || !cut.parts.some(({ key }) => key === part.source)
             )
         }
     }

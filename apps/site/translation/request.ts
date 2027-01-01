@@ -49,6 +49,7 @@ export function sizeOf(parts: readonly Part[]): number {
 
 /** Cuts the parts of a note into pieces that a request can hold, at a heading when one is near. */
 export function piecesOf(parts: readonly Part[], largest = LARGEST_NOTE): Part[][] {
+    if (sizeOf(parts) <= largest) return parts.length === 0 ? [] : [[...parts]]
     const pieces: Part[][] = []
     let piece: Part[] = []
     let size = 0

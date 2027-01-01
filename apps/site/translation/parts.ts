@@ -28,6 +28,20 @@ export interface Part {
     readonly kind: PartKind
     /** What the model reads: the text with its marks. */
     readonly text: string
+    /**
+     * What its translation is stored by: the text. A line that stands again
+     * under another heading has the heading in its key too, because the same
+     * words can need another translation there.
+     */
+    readonly key: string
+}
+
+/** Stands between the text and the heading in a key. */
+const KEY_SIGN = '\uE001'
+
+/** The text of a key. */
+export function textOfKey(key: string): string {
+    return key.split(KEY_SIGN)[0] ?? ''
 }
 
 /** A note, cut into the parts to translate. */
@@ -125,10 +139,13 @@ class Cutter {
     readonly parts: Part[] = []
     readonly #marked: MarkedText[] = []
     readonly #byText = new Map<string, number>()
+    readonly #sections: string[] = []
     readonly pieces: Piece[] = []
     readonly note: SourceNote
 
     readonly unchanged: boolean
+    /** The last heading above the text that is read. */
+    section = ''
 
     constructor(note: SourceNote, { unchanged = false }: CutOptions) {
         this.note = note
@@ -151,16 +168,24 @@ class Cutter {
         else this.pieces.push({ part, write })
     }
 
-    /** The part of a text, or `undefined` when there is nothing to translate in it. The same text is one part. */
+    /** The part of a text, or `undefined` when there is nothing to translate in it. The same text under one heading is one part. */
     partOf(kind: PartKind, source: string, given?: MarkedText): number | undefined {
         const text = given ?? marked(source, kind === 'row')
         if (!needsTranslation(text.text, source)) return undefined
-        const known = this.#byText.get(source)
+        const first = this.#byText.get(source)
+        const isApart =
+            first !== undefined &&
+            (kind === 'item' || kind === 'text') &&
+            this.#sections[first] !== this.section
+        const name = isApart ? `${source}${KEY_SIGN}${this.section}` : source
+        const known = this.#byText.get(name)
         if (known !== undefined) return known
         const index = this.parts.length
-        this.parts.push({ index, kind, text: text.text })
+        const key = isApart ? `${text.text}${KEY_SIGN}${this.section}` : text.text
+        this.parts.push({ index, kind, text: text.text, key })
         this.#marked.push(text)
-        this.#byText.set(source, index)
+        this.#sections.push(this.section)
+        this.#byText.set(name, index)
         return index
     }
 
@@ -658,6 +683,7 @@ class BodyCutter {
         const { note } = this.#cutter
         const isFirst = this.#isFirstHeading && signs.trim() === '#'
         this.#section = text.trim().toLowerCase()
+        this.#cutter.section = this.#section
         if (isFirst) this.#isFirstHeading = false
         if (
             (isFirst && NAMED_TYPES.has(note.noteType ?? '')) ||

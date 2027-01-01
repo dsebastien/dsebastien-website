@@ -286,6 +286,43 @@ describe('the batch', () => {
         expect(start().plan(notes).requests).toHaveLength(0)
     })
 
+    test('a note that fits in one request is not cut', () => {
+        const nights = Array.from(
+            { length: 150 },
+            (_, at) => `${first} The number of this night is ${String(at + 100)}.`
+        )
+        const notes = [noteOf([...nights, '## The second half', ...nights.slice(0, 80)], 'note-2')]
+        expect(start().plan(notes).requests).toHaveLength(1)
+    })
+
+    test('a line that stands again under another heading has its own translation', async () => {
+        const drawn = noteOf([`## Comics\n\n- ${first}\n\n## Albums\n\n- ${first}\n- ${first}`])
+        await pass([drawn])
+        expect(partsOf(service.requests[0]?.message)).toEqual([
+            title,
+            'Comics',
+            first,
+            'Albums',
+            first
+        ])
+        const store = new TranslationStore(folder)
+        const record = store.record(drawn.id, 'en', 'fr')
+        const [one, two] = record.parts.filter(({ source }) => source.startsWith(first))
+        store.write({
+            ...record,
+            key: '',
+            parts: record.parts.map((part) =>
+                part.source === two?.source ? { ...part, text: 'La cloche des albums.' } : part
+            )
+        })
+        expect(one?.source).toBe(first)
+        const [done] = start().finish([drawn])
+        expect(done?.text).toContain(
+            `## Comics\n\n- ${WORDS[first as keyof typeof WORDS]}\n\n## Albums\n\n- La cloche des albums.\n- La cloche des albums.`
+        )
+        expect(start().plan([drawn]).requests).toHaveLength(0)
+    })
+
     test('a translation that the check refuses is not shown, and only its parts go again', async () => {
         const wrong = new FakeService({ ...WORDS, [second]: second })
         const right = service

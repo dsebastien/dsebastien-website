@@ -432,8 +432,8 @@ async function write(values: {
                 const texts = new Map(record.parts.map((part) => [part.source, part.text]))
                 result = cut.restore(
                     new Map(
-                        cut.parts.flatMap(({ index, text }) => {
-                            const translation = texts.get(text)
+                        cut.parts.flatMap(({ index, key }) => {
+                            const translation = texts.get(key)
                             return translation === undefined ? [] : [[index, translation] as const]
                         })
                     )
