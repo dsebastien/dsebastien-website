@@ -69,6 +69,37 @@ describe('the mobile rules (issue 91)', () => {
         )
     }, 300_000)
 
+    // Issue 300 gave the line under a title one line (`.palette-option-line`),
+    // but the rule of the excerpt came after it and won. The description of the
+    // fixture note is short, so the test makes the line long in the step that
+    // measures it: the palette draws its rows again while the answers arrive.
+    test('a description in the palette takes one line', async () => {
+        await atOnce(
+            [...WIDTHS, 1280],
+            (width) => `${String(width)} px, dark`,
+            (width) =>
+                withPhone(width, 'dark', async (page) => {
+                    await visit(page, canonicalPath(WIDE))
+                    await page.locator('[data-palette]').first().tap()
+                    await page.getByRole('dialog').getByRole('combobox').fill('seeds of time')
+                    await page.locator('dialog .palette-option-line').first().waitFor()
+                    const line = await page.evaluate(() => {
+                        const element = document.querySelector('dialog .palette-option-line')
+                        if (element === null) throw new Error('no description in the palette')
+                        element.textContent = 'A long description of an invented note. '.repeat(8)
+                        return {
+                            text: element.scrollHeight,
+                            shown: element.getBoundingClientRect().height,
+                            height: parseFloat(getComputedStyle(element).lineHeight)
+                        }
+                    })
+                    expect(line.text).toBeGreaterThan(1.5 * line.height)
+                    expect(line.shown).toBeGreaterThan(0.5 * line.height)
+                    expect(line.shown).toBeLessThan(1.5 * line.height)
+                })
+        )
+    }, 120_000)
+
     // Story 8 (PAGE-04): on a screen without the left rail, a bar under the
     // header names the current section; a tap on it opens the outline.
     test('a long note shows the current section in a bar under the header', async () => {
