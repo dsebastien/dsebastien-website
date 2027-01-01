@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
 import { noteHeader } from './note-header.ts'
 import {
@@ -175,6 +175,18 @@ describe('dates of a note, from its text to its page', () => {
         // Early in the morning at +02:00 is the day before in UTC: the band keeps the day of the vault.
         expect(header.created.shown).toBe('2031-03-09')
         expect(header.updated.shown).toBe('2031-04-02')
+    })
+})
+
+describe('the warnings of the reader of the properties', () => {
+    test('never reach the output of the build: they quote the note', () => {
+        const warn = spyOn(process, 'emitWarning').mockImplementation(() => undefined)
+        try {
+            expect(readProperties(note('? [Ada, Quill]\n: 1'))).toEqual({ '[ Ada, Quill ]': 1 })
+            expect(warn).not.toHaveBeenCalled()
+        } finally {
+            warn.mockRestore()
+        }
     })
 })
 

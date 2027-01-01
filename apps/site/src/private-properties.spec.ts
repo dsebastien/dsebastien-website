@@ -491,12 +491,23 @@ describe('a private key that is no property at the top of the block form', () =>
         check(note(['  a: 1', '  b: {Lent_To: Ada}']), note(['a: 1', 'b: {}']))
     })
 
+    // A link that goes over two lines is no link for the reader of the attachments.
+    test('has a long text written again on one line', () => {
+        const long = `cover: "![[${'a long name '.repeat(20)}.png]]"`
+        check(note(['loan: {lent_to: Ada}', long]), note(['loan: {}', long]))
+    })
+
     valueCases([
         ['in the flow form', ['{ "lent_to": "Ada", "tags": [], "a": 1 }'], { tags: [], a: 1 }],
         [
             'in the flow form on several lines',
             ['{', '"a": 1, # x', '"lent_to": Ada,', '"b": 2', '}'],
             { a: 1, b: 2 }
+        ],
+        [
+            'in the flow form, next to a key with no value on its line',
+            ['{', 'lent_to: Ada, title,', 'b: 2', '}'],
+            { title: null, b: 2 }
         ],
         ['in the flow form with an escape', ['{"a": 1, "lent\\u005fto": {"b": "Bo"}}'], { a: 1 }],
         ['in the flow form with no value', ['{a: 1, lent_to}'], { a: 1 }],
@@ -728,6 +739,16 @@ describe('a note that names a private property and that cannot be read', () => {
             'properties that are a list': note(['- lent_to: Ada Quill']),
             'properties that are a text': note(['lent_to = Ada Quill']),
             'a private key inside a key': note(['? { lent_to: Ada Quill }', ': 1']),
+            'an alias of a map in place of a key': note([
+                'base: &base { lent_to: Ada Quill }',
+                '*base : 1'
+            ]),
+            'block text in place of properties': note(['|', 'lent_to: Ada Quill', 'b: 1']),
+            'a set in place of properties': note(['!!set', 'lent_to:', 'Ada_Quill:']),
+            'an anchor on a line of its own': note(['a: 1', '&x', 'lent_to: Ada Quill', 'b: 1']),
+            'a pair in the value of a plain line': note(['lent_to: Ada: Quill', 'b: 1']),
+            // Written again, the key would be a merge key: no property may change.
+            'a key `<<` in quotes': note(['"<<": { a: 1 }', 'loan: { lent_to: Ada Quill }']),
             'a line `---` with more text': note(['a: 1', '---b: 2', 'lent_to: Ada Quill']),
             'a value that starts with `---`': note(['lent_to: |', '  x', '--- Ada Quill', 'b: 1']),
             'an opening line with more text': '--- lent_to: Ada Quill\n---\nText\n',
