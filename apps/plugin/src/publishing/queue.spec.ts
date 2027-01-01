@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as files from 'node:fs/promises'
 import { chmod, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    expectLinear,
     makeContentStoreCopy,
     makeMemoryStores,
     rejectionOf,
@@ -416,30 +418,44 @@ describe('status of the fixture vault', () => {
         }
     )
 
-    // When the scan listed the folder of each note again, this status took
-    // about 20 s. It now takes far less than the budget, which leaves room for
-    // a slow runner.
+    // When the scan listed the folder of each note again, the status of 6,000
+    // notes took about 20 s. A limit of 3 s was too near on a slow machine
+    // (issue 308): the test counts the listings, and compares the growth of
+    // the time.
     test('takes a time that grows with the number of notes in a folder, not with its square', async () => {
         await using stores = await makeMemoryStores()
-        const vault = join(stores.root, 'vault')
-        await mkdir(join(vault, 'Big'), { recursive: true })
-        for (let index = 0; index < 6000; index++) {
-            await writeFile(join(vault, 'Big', `${String(index).padStart(4, '0')}.md`), 'Text\n')
-        }
         const copy = await makeContentStoreCopy(stores)
         await pushToStore(copy, { 'configuration.json': JSON.stringify({ denyList: [] }) })
-        const device = testDevice({
-            vault,
-            contentStore: copy,
-            attachmentStorage: stores.attachmentStorage
-        })
+        const deviceWith = async (notes: number): Promise<Device> => {
+            const vault = join(stores.root, `vault-${String(notes)}`)
+            await mkdir(join(vault, 'Big'), { recursive: true })
+            for (let index = 0; index < notes; index += 100) {
+                await Promise.all(
+                    Array.from({ length: 100 }, (_, more) => {
+                        const name = `${String(index + more).padStart(4, '0')}.md`
+                        return writeFile(join(vault, 'Big', name), 'Text\n')
+                    })
+                )
+            }
+            return testDevice({
+                vault,
+                contentStore: copy,
+                attachmentStorage: stores.attachmentStorage
+            })
+        }
+        const devices = { 1: await deviceWith(500), 4: await deviceWith(2000) }
 
-        const start = performance.now()
-        const queue = await status(device)
-        const time = performance.now() - start
+        const listings = spyOn(files, 'readdir')
+        try {
+            expect((await status(devices[4])).counts.new).toBe(2000)
+            const ofBig = listings.mock.calls.filter(([folder]) => /Big$/u.test(String(folder)))
+            expect(ofBig.length).toBeGreaterThan(0)
+            expect(ofBig.length).toBeLessThanOrEqual(2)
+        } finally {
+            listings.mockRestore()
+        }
 
-        expect(queue.counts.new).toBe(6000)
-        expect(time).toBeLessThan(3000)
+        await expectLinear((scale) => status(devices[scale]))
     }, 120_000)
 })
 
