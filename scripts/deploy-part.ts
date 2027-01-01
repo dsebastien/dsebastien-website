@@ -34,7 +34,8 @@ import {
 //     bun scripts/deploy-part.ts --target <file> --content-store <copy> --work <folder>
 //                                [--salt <text>] [--built] [--dry-run] [--revision <commit>]
 //
-// `--work` gets the store of the part and its output (about 2.5 GB). `--built`
+// `--work` gets the store of the part and its output (about 2.5 GB). It is on
+// the disk of the clone: Astro moves files from one to the other. `--built`
 // deploys the output that is there. `--dry-run` checks the bundle with
 // wrangler and reaches no host. The token comes from the same variables as for
 // `bun run deploy`. Nothing is written into the content store, the attachment

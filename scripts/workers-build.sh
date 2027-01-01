@@ -99,10 +99,13 @@ env -u VAULT_PUBLISH_SEAL_KEY -u CLOUDFLARE_API_TOKEN \
 
 stamp 'deploy of the French part'
 status=0
+# Astro moves files from the clone to the output, so both are on one disk.
+part="${PWD}/.cache/part"
+mkdir -p "${part}"
 # The salt makes every page differ from the pages that are on the host already,
 # so this run measures the upload of a whole part.
 bun scripts/deploy-part.ts --target "${work}/target.json" --content-store "${work}/store" \
-    --work "${work}/part" --salt "${PART_SALT:-cloud-1}" 2>&1 \
+    --work "${part}" --salt "${PART_SALT:-cloud-1}" 2>&1 \
     | while IFS= read -r line; do printf '%(%H:%M:%S)T %s\n' -1 "${line}"; done \
     || status=$?
 
