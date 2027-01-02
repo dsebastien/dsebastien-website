@@ -1,4 +1,4 @@
-import { smallLetters } from '@dsebastien-website/resolver'
+import { isLanguageName, smallLetters } from '@dsebastien-website/resolver'
 import { sortByCodePoint } from './order.ts'
 
 // The root names of the site (documentation/Canonical Form.md, section "The
@@ -16,13 +16,18 @@ function asciiLower(text: string): string {
 
 /**
  * True when a name at the root of the site is reserved: `-` (the prefix of the
- * generated pages), a name that starts with a dot, or the name of a file of
- * the site (`robots.txt`, a sitemap, `llms.txt`, a file of a search engine).
+ * generated pages), a name that starts with a dot, the name of a file of
+ * the site (`robots.txt`, a sitemap, `llms.txt`, a file of a search engine), or
+ * the name of a language of the site (`/fr/` and `/en/` hold the translations,
+ * decision R220).
  */
 export function isReservedRootName(name: string): boolean {
     const lower = asciiLower(name)
     return (
-        lower === '-' || lower.startsWith('.') || RESERVED_ENDS.some((end) => lower.endsWith(end))
+        lower === '-' ||
+        lower.startsWith('.') ||
+        RESERVED_ENDS.some((end) => lower.endsWith(end)) ||
+        isLanguageName(lower)
     )
 }
 
@@ -30,6 +35,32 @@ export function isReservedRootName(name: string): boolean {
 export function firstPart(text: string): string {
     const slash = text.indexOf('/')
     return slash < 0 ? text : text.slice(0, slash)
+}
+
+/** The part of a path that takes a reserved root name, with the name as the path has it. */
+export interface ReservedPart {
+    readonly part: 'file name' | 'first folder'
+    readonly name: string
+}
+
+/**
+ * The part of a path that takes a reserved root name of the site, the file
+ * name first. A file name counts in every folder, because the file name alone
+ * is a URL of the note (URL-23). The name of a language of the site counts only
+ * at the root: the resolver gives no such URL to a note in a folder, so
+ * `Languages/fr` stays possible (decision R220).
+ *
+ * @param text the vault path of a note without `.md`, or of a canvas
+ */
+export function reservedPartOf(text: string): ReservedPart | undefined {
+    const name = text.slice(text.lastIndexOf('/') + 1)
+    const folder = text.includes('/') ? firstPart(text) : undefined
+    if (isReservedRootName(name) && (folder === undefined || !isLanguageName(name))) {
+        return { part: 'file name', name }
+    }
+    return folder !== undefined && isReservedRootName(folder)
+        ? { part: 'first folder', name: folder }
+        : undefined
 }
 
 /**

@@ -75,6 +75,11 @@
         {
             "path": "10 Garden/🌱 Seedlings.md",
             "aliases": []
+        },
+        {
+            "path": "20 Library/Languages/FR.md",
+            "aliases": [],
+            "text": "# FR\n\nAn invented note in a folder, with the name of a language of the site.\n"
         }
     ],
     "removed": [
@@ -482,6 +487,32 @@
             "status": 301,
             "location": "/10+Garden/Compost+basics",
             "cacheControl": "public, max-age=3600"
+        },
+        {
+            "name": "the canonical URL of a note in a folder with the name of a language of the site (issue 311)",
+            "request": "/20+Library/Languages/FR",
+            "status": 200,
+            "page": "note:20 Library/Languages/FR.md",
+            "canonical": "/20+Library/Languages/FR"
+        },
+        {
+            "name": "the path of that note in small letters",
+            "request": "/20+library/languages/fr",
+            "status": 301,
+            "location": "/20+Library/Languages/FR",
+            "cacheControl": "public, max-age=3600"
+        },
+        {
+            "name": "the name of a language of the site alone is no address of that note",
+            "request": "/FR",
+            "status": 404,
+            "suggestions": []
+        },
+        {
+            "name": "the name of a language of the site alone, in small letters and with a slash, is no address of that note",
+            "request": "/fr/",
+            "status": 404,
+            "suggestions": []
         },
         {
             "name": "an alias",

@@ -32,14 +32,13 @@ import type { Targets } from './links.ts'
 import { isPublishedFingerprint, keepsOlderFingerprint } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
 import {
-    firstPart,
     foldedForm,
     isChangedByObsidian,
     isChangedByWindows,
     isRefusedByWindows,
-    isReservedRootName,
     obsidianPath,
-    obsidianTwins
+    obsidianTwins,
+    reservedPartOf
 } from './names.ts'
 import { askable, readNoteTypes, sameNoteType } from './note-types.ts'
 import type { NoteType } from './note-types.ts'
@@ -1484,8 +1483,7 @@ export async function applyMoves(
             })
             continue
         }
-        const name = withoutSuffix(to.slice(to.lastIndexOf('/') + 1))
-        if (isReservedRootName(name) || (to.includes('/') && isReservedRootName(firstPart(to)))) {
+        if (reservedPartOf(withoutSuffix(to)) !== undefined) {
             warnings.push({
                 path: from,
                 message: `the rename journal moves the note to "${to}", whose name is a reserved root name of the site: it does not move`

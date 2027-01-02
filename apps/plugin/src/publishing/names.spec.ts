@@ -7,7 +7,8 @@ import {
     isRefusedByWindows,
     isReservedRootName,
     obsidianPath,
-    obsidianTwins
+    obsidianTwins,
+    reservedPartOf
 } from './names.ts'
 
 // The root names of the site (documentation/Canonical Form.md). The Rust
@@ -16,6 +17,7 @@ const CASES = fileURLToPath(new URL('../../../../fixtures/canonical/names.json',
 
 interface Cases {
     reserved: { name: string; text: string; reserved: boolean }[]
+    reservedParts: { name: string; text: string; part: 'file name' | 'first folder' | null }[]
     folded: { name: string; one: string; two: string; equal: boolean }[]
     obsidian: { name: string; text: string; path: string }[]
     twins: { name: string; paths: string[]; twins: Record<string, string> }[]
@@ -46,6 +48,21 @@ describe('reserved root names', () => {
     test.each(cases.reserved.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
         expect(isReservedRootName(entry.text)).toBe(entry.reserved)
     })
+
+    test.each(cases.reservedParts.map((entry) => [entry.name, entry] as const))(
+        'the part of a path: %s',
+        (_name, entry) => {
+            expect(reservedPartOf(entry.text)?.part ?? null).toBe(entry.part)
+        }
+    )
+
+    test('the part comes with its name, as the path has it', () => {
+        expect(reservedPartOf('Fr/Deep/Page')).toEqual({ part: 'first folder', name: 'Fr' })
+        expect(reservedPartOf('Notes/Robots.txt')).toEqual({
+            part: 'file name',
+            name: 'Robots.txt'
+        })
+    })
 })
 
 describe('folded form', () => {
@@ -55,6 +72,7 @@ describe('folded form', () => {
 
     test('the shared file has cases of each kind', () => {
         expect(cases.reserved.length).toBeGreaterThan(10)
+        expect(cases.reservedParts.length).toBeGreaterThan(10)
         expect(cases.folded.length).toBeGreaterThan(5)
         expect(cases.obsidian.length).toBeGreaterThan(10)
     })

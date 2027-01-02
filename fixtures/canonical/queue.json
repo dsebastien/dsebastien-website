@@ -16958,6 +16958,163 @@
             ]
         },
         {
+            "name": "the names of the languages of the site are reserved as the first part of a path and of an alias only (issue 311)",
+            "denyList": [],
+            "vault": {
+                "fr.md": "A note at the root with the name of a language of the site\n",
+                "EN/Inside.md": "A note in a first folder with the name of a language of the site\n",
+                "Languages/FR.md": "---\naliases:\n  - FR\n  - En/Home\n  - French word\n  - Languages/en\n---\nA note about a language\n",
+                "Languages/en/Page.md": "A note in a deeper folder with the name of a language of the site\n",
+                "French.md": "French\n",
+                "En route.md": "En route\n",
+                "Free/Note.md": "Free\n",
+                "Moves.md": "Moves\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "a longer name, and the name of a language after the first part, stay possible. Each alias whose first part is such a name gets no URL, with a warning",
+                    "selection": {
+                        "include": [
+                            "En route.md",
+                            "Free/Note.md",
+                            "French.md",
+                            "Languages/FR.md",
+                            "Languages/en/Page.md",
+                            "Moves.md"
+                        ]
+                    },
+                    "time": "2031-10-01T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [
+                            "En route.md",
+                            "Free/Note.md",
+                            "French.md",
+                            "Languages/FR.md",
+                            "Languages/en/Page.md",
+                            "Moves.md"
+                        ],
+                        "published": [
+                            "En route.md",
+                            "Free/Note.md",
+                            "French.md",
+                            "Languages/FR.md",
+                            "Languages/en/Page.md",
+                            "Moves.md"
+                        ],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": ["Languages/FR.md", "Languages/FR.md"],
+                        "moved": []
+                    },
+                    "warningTexts": [
+                        {
+                            "path": "Languages/FR.md",
+                            "message": "the alias \"En/Home\" is a reserved root name of the site: it gets no URL"
+                        },
+                        {
+                            "path": "Languages/FR.md",
+                            "message": "the alias \"FR\" is a reserved root name of the site: it gets no URL"
+                        }
+                    ]
+                },
+                {
+                    "do": "expect",
+                    "why": "the entry holds the other aliases",
+                    "vault": {},
+                    "store": {
+                        "manifest/34acc39b2dd24cee.json": "{\n  \"aliases\": [\n    \"French word\",\n    \"Languages/en\"\n  ],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:3e91da74e8746a4bc96197aa915c89ad1a7a5c03a4f6aba79a579c2c3a502b1d\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:3e91da74e8746a4bc96197aa915c89ad1a7a5c03a4f6aba79a579c2c3a502b1d\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-10-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"34acc39b2dd24cee\",\n  \"lastPublished\": \"2031-10-01T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Languages/FR.md\",\n  \"sourceHash\": \"sha256:3e91da74e8746a4bc96197aa915c89ad1a7a5c03a4f6aba79a579c2c3a502b1d\",\n  \"state\": \"published\"\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a note at the root with the name of a language of the site",
+                    "selection": {
+                        "include": ["fr.md"]
+                    },
+                    "refused": true,
+                    "says": "its file name \"fr\" is a reserved root name of the site"
+                },
+                {
+                    "do": "plan",
+                    "why": "a note whose first folder is the name of a language of the site, in capital letters",
+                    "selection": {
+                        "include": ["EN/Inside.md"]
+                    },
+                    "refused": true,
+                    "says": "its first folder \"EN\" is a reserved root name of the site"
+                },
+                {
+                    "do": "write",
+                    "why": "one note moves into a first folder with the name of a language of the site, another one into a deeper folder with that name",
+                    "files": {
+                        "Fr/Moves.md": "---\npublic_note: true\n---\nMoves\n",
+                        "Languages/en/French.md": "---\npublic_note: true\n---\nFrench\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Moves.md\",\"kind\":\"note\",\"time\":\"2031-10-02T08:00:00Z\",\"to\":\"Fr/Moves.md\"}\n{\"from\":\"French.md\",\"kind\":\"note\",\"time\":\"2031-10-02T09:00:00Z\",\"to\":\"Languages/en/French.md\"}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the two notes left their old paths",
+                    "paths": ["Moves.md", "French.md"]
+                },
+                {
+                    "do": "publish",
+                    "why": "only the move to the deeper folder happens. The note of the other move stays at its old path, so its file at the new path is no published note and loses the state property",
+                    "selection": {
+                        "include": []
+                    },
+                    "time": "2031-10-03T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": ["Fr/Moves.md"],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": ["Moves.md"],
+                        "moved": [
+                            {
+                                "from": "French.md",
+                                "to": "Languages/en/French.md"
+                            }
+                        ]
+                    },
+                    "warningTexts": [
+                        {
+                            "path": "Moves.md",
+                            "message": "the rename journal moves the note to \"Fr/Moves.md\", whose name is a reserved root name of the site: it does not move"
+                        }
+                    ]
+                },
+                {
+                    "do": "plan",
+                    "why": "a pairing with such a first folder stops the plan, as a new note does",
+                    "selection": {
+                        "include": [],
+                        "pair": [
+                            {
+                                "from": "Moves.md",
+                                "to": "Fr/Moves.md"
+                            }
+                        ]
+                    },
+                    "refused": true,
+                    "says": "its first folder \"Fr\" is a reserved root name of the site"
+                }
+            ]
+        },
+        {
             "name": "a note with a reserved alias and a live query gets both warnings, in this order and with these texts (issue 111)",
             "denyList": [],
             "vault": {

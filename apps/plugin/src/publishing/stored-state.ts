@@ -37,9 +37,10 @@ import type { Turns } from './turns.ts'
  * reads `public_ghost_blog_news_ignore` (issue 191). 3: a note whose line
  * ends mix has the state property set when its line is right (issue 239).
  * 4: a note keeps the shapes of the lists that read the state property
- * (issue 186).
+ * (issue 186). 5: an alias whose first part is `fr` or `en` is a reserved one
+ * (issue 311).
  */
-export const SCAN_RULES_VERSION = 4
+export const SCAN_RULES_VERSION = 5
 
 /**
  * The version of the form of the files of the stored state. 3: the stored

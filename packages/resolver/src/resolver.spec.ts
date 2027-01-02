@@ -788,6 +788,61 @@ describe('resolver of former paths', () => {
     })
 })
 
+// Issue 311, decision R220: `/fr` and `/en` are the parts of the site in
+// French and in English, so the file name alone of a note is no address there.
+describe('the names of the languages of the site', () => {
+    const files: SiteFiles = {
+        home: 'index.html',
+        notFound: '404.html',
+        gone: '410.html',
+        robots: 'robots.txt',
+        icon: 'favicon.ico',
+        page: (path) => `page:${path}`,
+        markdown: (path) => `markdown:${path}`,
+        folder: (path) => `folder:${path}`,
+        choice: (paths) => `choice:${paths.join('|')}`
+    }
+    const ROOTS = ['/fr', '/FR', '/fr/', '/Fr.md', '/en', '/EN', '/en/', '/eN.md']
+    const NOT_FOUND: Resolution = { kind: 'not-found', suggestions: [], file: '404.html' }
+    const notes = ['FR', 'en', 'French'].map((name) => ({
+        path: `Languages/${name}.md`,
+        aliases: []
+    }))
+
+    test('a note in a folder keeps its path, and its file name alone is no address', () => {
+        const map = resolverMapOf(notes, files)
+        for (const root of ROOTS) {
+            expect(resolve(root, map), root).toEqual(NOT_FOUND)
+        }
+        expect(resolve('/Languages/FR', map).kind).toBe('page')
+        expect(resolve('/languages/fr', map)).toMatchObject({ location: '/Languages/FR' })
+        expect(resolve('/-/md/Languages/en.md', map).kind).toBe('file')
+        // A longer name is a file name as every other.
+        expect(resolve('/french', map)).toMatchObject({ location: '/Languages/French' })
+    })
+
+    test('two notes with such a name make no page of choices', () => {
+        const map = resolverMapOf([...notes, { path: 'Words/fr.md', aliases: [] }], files)
+        expect(resolve('/fr', map)).toEqual(NOT_FOUND)
+        expect(map.choices).toEqual({})
+    })
+
+    test('a former file name, and the file name of an unpublished note, are no address either', () => {
+        const map = resolverMapOf(
+            [{ path: 'Words/Frisian.md', aliases: [], formerPaths: ['Words/fr.md'] }],
+            files,
+            {},
+            {},
+            [{ path: 'Words/En.md', aliases: [] }]
+        )
+        for (const root of ROOTS) {
+            expect(resolve(root, map), root).toEqual(NOT_FOUND)
+        }
+        expect(resolve('/Words/fr', map)).toMatchObject({ location: '/Words/Frisian' })
+        expect(resolve('/Words/En', map).kind).toBe('gone')
+    })
+})
+
 // The page of a canvas (issue 165, D21): the address of its vault path with
 // `.canvas`, read as a note `<path>.canvas.md` would be, with its variants.
 describe('the address of a canvas', () => {

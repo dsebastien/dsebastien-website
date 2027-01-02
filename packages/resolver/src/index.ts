@@ -26,6 +26,7 @@ export {
     type Release,
     type StoredFile
 } from './handler.ts'
+export { isLanguageName } from './languages.ts'
 export { RESOLVER_MAP_FILE, resolverMapFrom } from './map.ts'
 export {
     MAP_HEAD_FILE,

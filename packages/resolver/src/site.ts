@@ -1,3 +1,4 @@
+import { isLanguageName } from './languages.ts'
 import {
     foldedForm,
     goneKey,
@@ -187,6 +188,17 @@ function byFolded(entries: Iterable<[string, string]>): Map<string, string[]> {
     return new Map([...groups].map(([key, paths]) => [key, sorted(paths)]))
 }
 
+/**
+ * The file name alone of a note, as an address that leads to it (URL-23).
+ * None for the name of a language of the site: `/fr` and `/en` are the
+ * parts of the site in these languages (R220), so such a note has its whole
+ * path only.
+ */
+function shortNamesOf(vaultPath: string): string[] {
+    const name = nameOf(vaultPath).slice(0, -'.md'.length)
+    return isLanguageName(name) ? [] : [name]
+}
+
 /** The file names and the aliases of the notes, each with the vault paths of its notes. */
 function namesAndAliases(notes: readonly SiteNote[]): {
     names: Map<string, string[]>
@@ -194,10 +206,9 @@ function namesAndAliases(notes: readonly SiteNote[]): {
 } {
     return {
         names: byFolded(
-            notes.map((note): [string, string] => [
-                nameOf(note.path).slice(0, -'.md'.length),
-                note.path
-            ])
+            notes.flatMap((note) =>
+                shortNamesOf(note.path).map((name): [string, string] => [name, note.path])
+            )
         ),
         aliases: byFolded(
             notes.flatMap((note) =>
@@ -276,10 +287,9 @@ function formersOf(notes: readonly SiteNote[]): {
         texts,
         names: unique(
             byFolded(
-                pairs.map(([former, path]): [string, string] => [
-                    nameOf(former).slice(0, -'.md'.length),
-                    path
-                ])
+                pairs.flatMap(([former, path]) =>
+                    shortNamesOf(former).map((name): [string, string] => [name, path])
+                )
             )
         )
     }

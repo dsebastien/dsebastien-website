@@ -15,8 +15,7 @@ use crate::edits::Event;
 use crate::guards::{Guard, IGNORE_PROPERTY, guard_of_path};
 use crate::manifest::{ManifestEntry, State};
 use crate::names::{
-    first_part, folded_form, is_changed_by_obsidian, is_refused_by_windows, is_reserved_root_name,
-    obsidian_path,
+    folded_form, is_changed_by_obsidian, is_refused_by_windows, obsidian_path, reserved_part_of,
 };
 use crate::order::sort_by_code_point;
 use crate::queue::{Move, Scan};
@@ -639,16 +638,9 @@ fn refuse_root_names(scan: &Scan, plan: &PublicationPlan, pairs: &[Move]) -> Res
         .iter()
         .chain(pairs.iter().map(|pairing| &pairing.to))
     {
-        let name = without_suffix(path.rsplit('/').next().unwrap_or(path));
-        if is_reserved_root_name(name) {
+        if let Some((part, name)) = reserved_part_of(without_suffix(path)) {
             return Err(format!(
-                "\"{path}\" cannot be published: its file name \"{name}\" is a reserved root name of the site"
-            ));
-        }
-        if path.contains('/') && is_reserved_root_name(first_part(path)) {
-            return Err(format!(
-                "\"{path}\" cannot be published: its first folder \"{}\" is a reserved root name of the site",
-                first_part(path)
+                "\"{path}\" cannot be published: its {part} \"{name}\" is a reserved root name of the site"
             ));
         }
     }

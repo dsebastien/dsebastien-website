@@ -23,8 +23,8 @@ use crate::hash::{bytes_hash, content_hash};
 use crate::links::{LinkIndex, Targets, is_canvas, link_paths_of, resolve_links, same_links};
 use crate::manifest::{ManifestEntry, State, is_published_fingerprint, keeps_older_fingerprint};
 use crate::names::{
-    first_part, folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
-    is_reserved_root_name, obsidian_path, obsidian_twins,
+    folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
+    obsidian_path, obsidian_twins, reserved_part_of,
 };
 use crate::note_types::{NoteType, StarterKit, askable, note_types_of};
 use crate::originals::{PostProperties, post_from, post_properties_of};
@@ -1658,8 +1658,7 @@ struct Moves {
 /// Windows cannot hold it, Obsidian changes the path, or another file has its
 /// Obsidian path (rule 3 of the moves, R72, issue 115).
 fn refused_target(to: &str, twin: Option<String>) -> Option<String> {
-    let name = without_suffix(to.rsplit('/').next().unwrap_or(to));
-    if is_reserved_root_name(name) || (to.contains('/') && is_reserved_root_name(first_part(to))) {
+    if reserved_part_of(without_suffix(to)).is_some() {
         return Some("whose name is a reserved root name of the site: it does not move".to_owned());
     }
     if is_refused_by_windows(to) {

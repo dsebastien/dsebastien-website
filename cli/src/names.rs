@@ -12,19 +12,51 @@ use unicode_normalization::UnicodeNormalization;
 /// The ends of the names of the files that the site answers at its root.
 const RESERVED_ENDS: [&str; 5] = [".html", ".ico", ".json", ".txt", ".xml"];
 
+/// The names of the languages of the site (decision R220, issue 311), in small
+/// letters. The TypeScript twin is `packages/resolver/src/languages.ts`.
+const LANGUAGE_NAMES: [&str; 2] = ["en", "fr"];
+
+/// True when a text is the name of a language of the site, in any letter
+/// case: `fr` or `en`, and no longer text.
+fn is_language_name(text: &str) -> bool {
+    LANGUAGE_NAMES.contains(&small_letters(text).as_str())
+}
+
 /// True when a name at the root of the site is reserved: `-` (the prefix of
-/// the generated pages), a name that starts with a dot, or the name of a file
+/// the generated pages), a name that starts with a dot, the name of a file
 /// of the site (`robots.txt`, a sitemap, `llms.txt`, a file of a search
-/// engine).
+/// engine), or the name of a language of the site (`/fr/` and `/en/` hold the
+/// translations, decision R220).
 pub fn is_reserved_root_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower == "-" || lower.starts_with('.') || RESERVED_ENDS.iter().any(|end| lower.ends_with(end))
+    lower == "-"
+        || lower.starts_with('.')
+        || RESERVED_ENDS.iter().any(|end| lower.ends_with(end))
+        || is_language_name(&lower)
 }
 
 /// The first part of a path: the text before its first slash, or the whole
 /// text when it has none.
 pub fn first_part(text: &str) -> &str {
     text.split('/').next().unwrap_or(text)
+}
+
+/// The part of a path that takes a reserved root name of the site (`file name`
+/// or `first folder`, the file name first), with the name as the path has it.
+/// A file name counts in every folder, because the file name alone is a URL of
+/// the note (URL-23). The name of a language of the site counts only at the
+/// root: the resolver gives no such URL to a note in a folder, so
+/// `Languages/fr` stays possible (decision R220). `text` is the vault path of a
+/// note without `.md`, or of a canvas.
+pub fn reserved_part_of(text: &str) -> Option<(&'static str, &str)> {
+    let name = text.rsplit('/').next().unwrap_or(text);
+    let folder = text.contains('/').then(|| first_part(text));
+    if is_reserved_root_name(name) && (folder.is_none() || !is_language_name(name)) {
+        return Some(("file name", name));
+    }
+    folder
+        .filter(|folder| is_reserved_root_name(folder))
+        .map(|folder| ("first folder", folder))
 }
 
 /// The folded form of a text: the composed Unicode form, then small letters.
@@ -137,7 +169,7 @@ pub fn obsidian_twins<'a>(paths: impl IntoIterator<Item = &'a String>) -> BTreeM
 mod tests {
     use super::{
         folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
-        is_reserved_root_name, obsidian_path, obsidian_twins,
+        is_reserved_root_name, obsidian_path, obsidian_twins, reserved_part_of,
     };
     use serde_json::Value;
 
@@ -169,6 +201,28 @@ mod tests {
                 text(case, "name")
             );
         }
+    }
+
+    #[test]
+    fn finds_the_reserved_part_of_a_path_as_the_file_states() {
+        let cases = cases("reservedParts");
+        assert!(cases.len() > 10);
+        for case in &cases {
+            assert_eq!(
+                reserved_part_of(text(case, "text")).map(|(part, _)| part),
+                case["part"].as_str(),
+                "{}",
+                text(case, "name")
+            );
+        }
+        assert_eq!(
+            reserved_part_of("Fr/Deep/Page"),
+            Some(("first folder", "Fr"))
+        );
+        assert_eq!(
+            reserved_part_of("Notes/Robots.txt"),
+            Some(("file name", "Robots.txt"))
+        );
     }
 
     #[test]

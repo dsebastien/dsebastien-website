@@ -819,6 +819,18 @@
             "reserved": ["-/one", ".well-known/x", "robots.txt/a"]
         },
         {
+            "name": "an alias with the name of a language of the site, in any letter case (issue 311)",
+            "note": "---\naliases:\n  - fr\n  - EN\n  - En/Home\n  - fR/Page\n  - Kept\n---\nText\n",
+            "aliases": ["Kept"],
+            "reserved": ["EN", "En/Home", "fR/Page", "fr"]
+        },
+        {
+            "name": "an alias that only starts with the name of a language of the site, or has it after the first part",
+            "note": "---\naliases:\n  - free\n  - French\n  - English\n  - En route\n  - fr-BE\n  - Languages/fr\n---\nText\n",
+            "aliases": ["En route", "English", "French", "Languages/fr", "fr-BE", "free"],
+            "reserved": []
+        },
+        {
             "name": "a reserved name after the first part is no reserved alias",
             "note": "---\naliases:\n  - a/robots.txt\n---\nText\n",
             "aliases": ["a/robots.txt"],

@@ -41,3 +41,4 @@ When a new business rule is mentioned:
 2. Use a concise format (single line or brief paragraph)
 3. Maintain precision - do not lose important details for brevity
 4. Include rationale where it adds clarity
+5. **`/fr/` and `/en/` are for the translations.** No note, folder or alias takes `fr` or `en` as the first part of its address, in any letter case (decision of the author R220, issue 311): a plan that publishes such a note stops with the message of the reserved root names, such an alias gets no URL, and the file name alone is no address of a note named `fr` or `en` in a folder. Longer names (`French`, `En route`) and a deeper folder or note with that name stay possible.

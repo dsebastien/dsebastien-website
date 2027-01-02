@@ -7,12 +7,11 @@ import type { EditEvent } from './edits.ts'
 import { guardOfPath, IGNORE_PROPERTY } from './guards.ts'
 import type { ManifestEntry } from './manifest.ts'
 import {
-    firstPart,
     foldedForm,
     isChangedByObsidian,
     isRefusedByWindows,
-    isReservedRootName,
-    obsidianPath
+    obsidianPath,
+    reservedPartOf
 } from './names.ts'
 import { sortByCodePoint } from './order.ts'
 import { compareCodePoints } from './order.ts'
@@ -469,17 +468,10 @@ function refuseRootNames(scan: Scan, plan: PublicationPlan, pairs: readonly Move
         return
     }
     for (const path of [...plan.publish, ...pairs.map((pairing) => pairing.to)]) {
-        const name = withoutSuffix(path.slice(path.lastIndexOf('/') + 1))
-        if (isReservedRootName(name)) {
+        const reserved = reservedPartOf(withoutSuffix(path))
+        if (reserved !== undefined) {
             throw new SelectionError(
-                `"${path}" cannot be published: its file name "${name}" is a reserved root name of the site`,
-                path,
-                'name'
-            )
-        }
-        if (path.includes('/') && isReservedRootName(firstPart(path))) {
-            throw new SelectionError(
-                `"${path}" cannot be published: its first folder "${firstPart(path)}" is a reserved root name of the site`,
+                `"${path}" cannot be published: its ${reserved.part} "${reserved.name}" is a reserved root name of the site`,
                 path,
                 'name'
             )
