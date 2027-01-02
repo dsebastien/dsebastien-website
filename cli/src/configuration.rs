@@ -43,37 +43,7 @@ pub struct Configuration {
     /// such a type is under a guard, as a note of the deny list is. No key:
     /// an empty list, and no question about the types of the new notes.
     pub excluded_note_types: Vec<String>,
-    /// The private properties (R218, issue 6): the properties that no output
-    /// of the site shows, in the order of the file. The site build applies
-    /// them; the program only checks them, and the seal names a change of them.
-    /// No key: `DEFAULT_PRIVATE_PROPERTIES`. An empty list is a choice of the
-    /// author: nothing is hidden.
-    pub private_properties: Vec<String>,
 }
-
-/// The private properties when the configuration names none (R217): never an
-/// empty list.
-pub const DEFAULT_PRIVATE_PROPERTIES: [&str; 2] = ["lent_to", "pledged_via"];
-
-/// The properties that a page needs (R218): its title, its description, its
-/// dates, its language, its tags, its other names, its original on the main
-/// site and its noindex, and the properties that steer the publishing tool.
-/// They can never be private. Each is in its folded form.
-const NEEDED_PROPERTIES: [&str; 13] = [
-    "aliases",
-    "created",
-    "description",
-    "language",
-    "public_ghost_blog_news_ignore",
-    "public_ghost_blog_news_url",
-    "public_note",
-    "publish_ignore",
-    "publish_noindex",
-    "tags",
-    "title",
-    "updated",
-    "url",
-];
 
 /// The properties that the fingerprint of a note leaves out when the
 /// configuration names none (R108).
@@ -93,7 +63,6 @@ impl Default for Configuration {
             home_topics: Vec::new(),
             name_patterns: Vec::new(),
             excluded_note_types: Vec::new(),
-            private_properties: DEFAULT_PRIVATE_PROPERTIES.map(str::to_owned).to_vec(),
         }
     }
 }
@@ -178,12 +147,6 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
     if let Some(list) = object.and_then(|object| object.get("allRightsReservedNoteTypes")) {
         note_type_names_of(list, "all-rights-reserved note types")?;
     }
-    // An optional list (R218): no key is the start value, and a wrong list is
-    // never read as an empty one, which would hide nothing.
-    let private_properties = match object.and_then(|object| object.get("privateProperties")) {
-        Some(list) => private_properties_of(list)?,
-        None => Configuration::default().private_properties,
-    };
     Ok(Configuration {
         deny_list,
         noindex_folders,
@@ -192,12 +155,11 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         home_topics,
         name_patterns,
         excluded_note_types,
-        private_properties,
     })
 }
 
 /// The keys that the tool reads (rule 8 of the configuration).
-const KNOWN_KEYS: [&str; 10] = [
+const KNOWN_KEYS: [&str; 9] = [
     "allRightsReservedNoteTypes",
     "denyList",
     "excludedNoteTypes",
@@ -206,75 +168,8 @@ const KNOWN_KEYS: [&str; 10] = [
     "ignoredPaths",
     "namePatterns",
     "noindexFolders",
-    "privateProperties",
     "thirdPartyNoteTypes",
 ];
-
-/// How to write the name of a private property.
-const PROPERTY_FORM: &str = "Write the name as the note does, with no space and no colon at its start or end, such as \"lent_to\"";
-
-/// True when the text is the name of a property, for the private properties
-/// (R218): not empty, no space of any kind (the property `White_Space`), no
-/// colon and no character that does not show at an end, no control character
-/// (`Cc`) and no space of no width anywhere. A colon or such a character at an
-/// end is the mistake of a copied line: the property has no such name, so the
-/// entry would hide nothing. Inside a name a joiner can be a part of an emoji,
-/// and U+FE0F can end one.
-pub fn is_property_name(text: &str) -> bool {
-    let never_at_an_end = |letter: char| {
-        letter == ':'
-            || letter.is_whitespace()
-            || matches!(
-                letter,
-                '\u{ad}'
-                    | '\u{61c}'
-                    | '\u{180e}'
-                    | '\u{200b}'..='\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}'
-                    | '\u{feff}'
-            )
-    };
-    !text.is_empty()
-        && !text.starts_with(never_at_an_end)
-        && !text.ends_with(never_at_an_end)
-        && !text.chars().any(|letter| {
-            letter.is_control() || matches!(letter, '\u{200b}' | '\u{2060}' | '\u{feff}')
-        })
-}
-
-/// The names of the list `privateProperties`, in their order, or an error
-/// (rule 14 of the configuration): each entry, in its order, must be the name
-/// of a property and no property that a page needs, and the list names one
-/// property one time, in any letter case and Unicode form.
-fn private_properties_of(list: &Value) -> Result<Vec<String>, String> {
-    let not_a_list =
-        || format!("{CONFIGURATION_FILE}: the private properties must be a list of property names");
-    let mut names = Vec::new();
-    for entry in list.as_array().ok_or_else(not_a_list)? {
-        names.push(entry.as_str().ok_or_else(not_a_list)?.to_owned());
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for name in &names {
-        if !is_property_name(name) {
-            return Err(format!(
-                "{CONFIGURATION_FILE}: the private properties entry \"{name}\" is not a property name. {PROPERTY_FORM}"
-            ));
-        }
-        let folded = folded_form(name);
-        if NEEDED_PROPERTIES.contains(&folded.as_str()) {
-            return Err(format!(
-                "{CONFIGURATION_FILE}: the site needs the property \"{name}\", so it cannot be hidden"
-            ));
-        }
-        if !seen.insert(folded) {
-            return Err(format!(
-                "{CONFIGURATION_FILE}: the private properties name \"{name}\" two times"
-            ));
-        }
-    }
-    Ok(names)
-}
 
 /// How to write a name pattern.
 pub const PATTERN_FORM: &str = "Write a pattern for the name of a note, such as \"Draft *\"";
@@ -473,32 +368,12 @@ fn folders_of(list: Option<&Value>, name: &str) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_property_name, parse_configuration};
+    use super::parse_configuration;
     use serde_json::Value;
 
     /// The cases that the TypeScript implementation reads too
     /// (`apps/plugin/src/publishing/configuration.spec.ts`).
     const CASES: &str = include_str!("../../fixtures/canonical/configuration.json");
-
-    /// The same list as in `configuration.spec.ts`: such an entry looks right
-    /// and hides nothing.
-    #[test]
-    fn a_character_that_does_not_show_is_refused_at_both_ends_of_a_property_name() {
-        for (first, last) in [
-            ('\u{ad}', '\u{ad}'),
-            ('\u{61c}', '\u{61c}'),
-            ('\u{180e}', '\u{180e}'),
-            ('\u{200b}', '\u{200f}'),
-            ('\u{202a}', '\u{202e}'),
-            ('\u{2060}', '\u{206f}'),
-            ('\u{feff}', '\u{feff}'),
-        ] {
-            for letter in first..=last {
-                assert!(!is_property_name(&format!("lent_to{letter}")), "{letter:?}");
-                assert!(!is_property_name(&format!("{letter}lent_to")), "{letter:?}");
-            }
-        }
-    }
 
     #[test]
     fn reads_and_refuses_the_texts_of_the_shared_cases() {
@@ -578,21 +453,6 @@ mod tests {
                     });
             assert_eq!(
                 configuration.excluded_note_types, excluded,
-                "{}",
-                case["name"]
-            );
-            // No key: the start value, never an empty list (R218).
-            let private: Vec<String> = case["privateProperties"].as_array().map_or_else(
-                || vec!["lent_to".to_owned(), "pledged_via".to_owned()],
-                |names| {
-                    names
-                        .iter()
-                        .map(|name| name.as_str().expect("a property name").to_owned())
-                        .collect()
-                },
-            );
-            assert_eq!(
-                configuration.private_properties, private,
                 "{}",
                 case["name"]
             );

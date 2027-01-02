@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { expectLinear } from '@dsebastien-website/testing'
 import type { Row, RowGroup } from './center.ts'
 import { NO_CHOICES } from './center.ts'
 import type { QueueLists } from './queue.ts'
@@ -169,46 +168,20 @@ describe('the tree of the shown rows', () => {
         ])
     })
 
-    /** The rows of `count` notes, 7 levels deep, in a number of folders that grows with the notes. */
-    function manyRows(count: number): Row[] {
-        return Array.from({ length: count }, (_, index) => {
-            const note = String(index)
-            const topic = String(index % Math.ceil(count / 100))
-            return rowOf(
-                `Area ${String(index % 9)}/Topic ${topic}/Part ${String(index % 5)}/Year ${String(index % 3)}/Month ${String(index % 2)}/Day/Note ${note}.md`,
-                'unchanged'
-            )
-        })
-    }
-
-    // A limit of 400 ms failed on a slow machine of CI (issue 308). The real
-    // lists have about 20,000 notes (issue 235): the larger tree here.
-    test('a tree of the size of the real lists takes a time that grows with its rows, not with their square', async () => {
-        const sizes = { 1: manyRows(5_000), 4: manyRows(20_000) }
-        await expectLinear((scale) => {
-            const lines = treeLines(folderTree(sizes[scale]), ALL_OPEN)
-            expect(lines.filter((line) => line.kind === 'note')).toHaveLength(scale * 5_000)
-        })
-    })
-
-    test('the tree and its lines read each row a fixed number of times, whatever the number of rows', () => {
-        const readsPerRow = (count: number): number => {
-            let reads = 0
-            const counted = manyRows(count).map(
-                (row) =>
-                    new Proxy(row, {
-                        get(target, key) {
-                            reads += 1
-                            return Reflect.get(target, key) as unknown
-                        }
-                    })
-            )
-            treeLines(folderTree(counted), ALL_OPEN)
-            return reads / count
+    test('a tree of the size of the real lists builds and shows in a short time', () => {
+        // About 20,000 notes in about 1,800 folders, 7 levels deep (issue 235).
+        const big: Row[] = []
+        for (let index = 0; index < 20_000; index += 1) {
+            const folder = `Area ${String(index % 9)}/Topic ${String(index % 41)}/Part ${String(index % 5)}/Year ${String(index % 3)}/Month ${String(index % 2)}/Day`
+            big.push(rowOf(`${folder}/Note ${String(index)}.md`, 'unchanged'))
         }
-        // 18 today: the counts of each of the 7 levels, the path and the group.
-        expect(readsPerRow(500)).toBeLessThan(27)
-        expect(readsPerRow(2_000)).toBe(readsPerRow(500))
+        const start = performance.now()
+        const tree = folderTree(big)
+        const lines = treeLines(tree, ALL_OPEN)
+        const spent = performance.now() - start
+        expect(lines.filter((line) => line.kind === 'note').length).toBe(20_000)
+        // 12 ms in the mockup; a slow machine of CI gets room.
+        expect(spent).toBeLessThan(400)
     })
 })
 

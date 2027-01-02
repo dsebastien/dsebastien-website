@@ -80,40 +80,7 @@ export interface Configuration {
      * and the publishing tool only checks it. No key: an empty list.
      */
     readonly allRightsReservedNoteTypes: readonly string[]
-    /**
-     * The private properties (R218, issue 6): the properties that no output of
-     * the site shows, in the order of the file. The site build applies them;
-     * the publishing tool only checks them. No key:
-     * `DEFAULT_PRIVATE_PROPERTIES`. An empty list is a choice of the author:
-     * nothing is hidden.
-     */
-    readonly privateProperties: readonly string[]
 }
-
-/** The private properties when the configuration names none (R217): never an empty list. */
-export const DEFAULT_PRIVATE_PROPERTIES: readonly string[] = ['lent_to', 'pledged_via']
-
-/**
- * The properties that a page needs (R218): its title, its description, its
- * dates, its language, its tags, its other names, its original on the main
- * site and its noindex, and the properties that steer the publishing tool. They
- * can never be private. Each is in its folded form.
- */
-export const NEEDED_PROPERTIES: readonly string[] = [
-    'aliases',
-    'created',
-    'description',
-    'language',
-    'public_ghost_blog_news_ignore',
-    'public_ghost_blog_news_url',
-    'public_note',
-    'publish_ignore',
-    'publish_noindex',
-    'tags',
-    'title',
-    'updated',
-    'url'
-]
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
 export const DEFAULT_FINGERPRINT_IGNORED_PROPERTIES: readonly string[] = ['created', 'updated']
@@ -139,8 +106,7 @@ export function parseConfiguration(text: string | undefined): Configuration {
             namePatterns: [],
             excludedNoteTypes: [],
             thirdPartyNoteTypes: [],
-            allRightsReservedNoteTypes: [],
-            privateProperties: DEFAULT_PRIVATE_PROPERTIES
+            allRightsReservedNoteTypes: []
         }
     }
     let value: unknown
@@ -184,12 +150,6 @@ export function parseConfiguration(text: string | undefined): Configuration {
                   'all-rights-reserved note types'
               )
             : []
-    // An optional list (R218): no key is the start value, and a wrong list is
-    // never read as an empty one, which would hide nothing.
-    const privateProperties =
-        'privateProperties' in object
-            ? privatePropertiesOf(object['privateProperties'])
-            : DEFAULT_PRIVATE_PROPERTIES
     return {
         denyList,
         noindexFolders,
@@ -199,8 +159,7 @@ export function parseConfiguration(text: string | undefined): Configuration {
         namePatterns,
         excludedNoteTypes,
         thirdPartyNoteTypes,
-        allRightsReservedNoteTypes,
-        privateProperties
+        allRightsReservedNoteTypes
     }
 }
 
@@ -214,90 +173,8 @@ const KNOWN_KEYS = [
     'ignoredPaths',
     'namePatterns',
     'noindexFolders',
-    'privateProperties',
     'thirdPartyNoteTypes'
 ]
-
-/** How to write the name of a private property. */
-export const PROPERTY_FORM =
-    'Write the name as the note does, with no space and no colon at its start or end, such as "lent_to"'
-
-/**
- * What the name of a property never has at its start or its end: a space of
- * any kind, a colon, or a character that does not show and that a copied text
- * can bring (a soft hyphen, a joiner, a mark of the direction of the text).
- * Inside a name some of them are right: an emoji can hold a joiner. U+FE0F is
- * not one of them, because an emoji can end with it.
- */
-const NEVER_AT_AN_END =
-    '[\\p{White_Space}:\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]'
-
-/** A text that is no name of a property: the rule of the two ends, and a control character or a space of no width anywhere. */
-const NOT_A_PROPERTY_NAME = new RegExp(
-    `^${NEVER_AT_AN_END}|${NEVER_AT_AN_END}$|[\\p{Cc}\\u200B\\u2060\\uFEFF]`,
-    'u'
-)
-
-/**
- * True when the text is the name of a property, for the private properties
- * (R218). A name can hold spaces, quotes and signs, as in Obsidian. A colon or
- * a character that does not show at an end is the mistake of a copied line:
- * the property has no such name, so the entry would hide nothing.
- */
-export function isPropertyName(text: string): boolean {
-    return text !== '' && !NOT_A_PROPERTY_NAME.test(text)
-}
-
-/** True when a page needs the property, in any letter case and Unicode form: it can never be private. */
-export function isNeededProperty(name: string): boolean {
-    return NEEDED_PROPERTIES.includes(foldedForm(name))
-}
-
-/** Why a property that a page needs cannot be private. */
-export function neededPropertyText(name: string): string {
-    return `the site needs the property "${name}", so it cannot be hidden`
-}
-
-/**
- * The names of the list `privateProperties`, in their order, or an error
- * (rule 14 of the configuration): each entry, in its order, must be the name
- * of a property and no property that a page needs, and the list names one
- * property one time, in any letter case and Unicode form.
- */
-function privatePropertiesOf(list: unknown): readonly string[] {
-    if (
-        !Array.isArray(list) ||
-        !list.every((name: unknown): name is string => typeof name === 'string')
-    ) {
-        throw new ConfigurationError(
-            `${CONFIGURATION_FILE}: the private properties must be a list of property names`
-        )
-    }
-    const seen = new Set<string>()
-    for (const name of list) {
-        if (!isPropertyName(name)) {
-            throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: the private properties entry "${name}" is not a property name. ${PROPERTY_FORM}`,
-                `${CONFIGURATION_FILE}: an entry of the private properties is not a property name`
-            )
-        }
-        if (isNeededProperty(name)) {
-            throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: ${neededPropertyText(name)}`,
-                `${CONFIGURATION_FILE}: an entry of the private properties is a property that the site needs`
-            )
-        }
-        const folded = foldedForm(name)
-        if (seen.has(folded)) {
-            throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: the private properties name "${name}" two times`,
-                `${CONFIGURATION_FILE}: the private properties name an entry two times`
-            )
-        }
-        seen.add(folded)
-    }
-    return list
-}
 
 /** How to write a name pattern. */
 export const PATTERN_FORM = 'Write a pattern for the name of a note, such as "Draft *"'

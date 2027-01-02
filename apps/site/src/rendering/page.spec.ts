@@ -672,7 +672,7 @@ after</p>`)
         const site = pages(
             note(
                 'Self.md',
-                `<h2 id="a">A ${mark}</h2><ul><li>One two ${mark}</li></ul><h2 id="b">B</h2><p>Two</p><h2 id="c">C</h2><p>Three</p>`
+                `<h2 id="a">A ${mark}</h2><ul><li>One two ${mark}</li></ul><h2 id="b">B</h2><h2 id="c">C</h2>`
             )
         )
         expect(site.page('Self.md').outline?.map((item) => item.text)).toEqual([
@@ -680,8 +680,7 @@ after</p>`)
             'B',
             'C'
         ])
-        // One, two, Two, Three.
-        expect(site.ownWords('Self.md')).toBe(4)
+        expect(site.ownWords('Self.md')).toBe(2)
     })
 
     test('a link of a property to a published canvas leads to its page', () => {
@@ -1016,12 +1015,12 @@ describe('page of a note', () => {
     })
 
     test('keeps an H1 that is not at the top, and a first heading of another level', () => {
-        expect(pageOf('<p>Intro.</p>\n<h1 id="later">Later</h1><p>Text.</p>')).toEqual({
-            html: `<p>Intro.</p>\n<h1 id="later">${linked('later', 'Later')}</h1><p>Text.</p>`,
+        expect(pageOf('<p>Intro.</p>\n<h1 id="later">Later</h1>')).toEqual({
+            html: `<p>Intro.</p>\n<h1 id="later">${linked('later', 'Later')}</h1>`,
             sectionLinks: true
         })
-        expect(pageOf('<h2 id="part">Part</h2><p>Text.</p>')).toEqual({
-            html: `<h2 id="part">${linked('part', 'Part')}</h2><p>Text.</p>`,
+        expect(pageOf('<h2 id="part">Part</h2>')).toEqual({
+            html: `<h2 id="part">${linked('part', 'Part')}</h2>`,
             sectionLinks: true
         })
     })
@@ -1030,7 +1029,7 @@ describe('page of a note', () => {
     // id, glued to its last word, and adds no text to the heading.
     test('ends each heading of the note with a link to its section, glued to its last word', () => {
         const page = pageOf(
-            '<h1 id="self">Self</h1><h2 id="soil-and-water">Soil and water</h2><h3 id="clay">Clay <em>beds</em></h3><h4 id="sur-lîle">Sur l’île </h4><h5 id="empty"></h5><p>Text.</p>'
+            '<h1 id="self">Self</h1><h2 id="soil-and-water">Soil and water</h2><h3 id="clay">Clay <em>beds</em></h3><h4 id="sur-lîle">Sur l’île </h4><h5 id="empty"></h5>'
         )
 
         expect(page.sectionLinks).toBe(true)
@@ -1038,11 +1037,9 @@ describe('page of a note', () => {
             `<h2 id="soil-and-water">Soil and ${linked('soil-and-water', 'water', 'Soil and water')}</h2>` +
                 `<h3 id="clay">Clay <em>beds</em>${LINK('clay', 'Clay beds')}</h3>` +
                 `<h4 id="sur-lîle">Sur ${linked('sur-l%C3%AEle', 'l’île', 'Sur l’île')}</h4>` +
-                `<h5 id="empty">${LINK('empty', '')}</h5><p>Text.</p>`
+                `<h5 id="empty">${LINK('empty', '')}</h5>`
         )
-        const outlined = pageOf(
-            '<h2 id="a">A</h2><p>One</p><h2 id="b">B</h2><h3 id="c">C c</h3><p>Two</p>'
-        )
+        const outlined = pageOf('<h2 id="a">A</h2><h2 id="b">B</h2><h3 id="c">C c</h3>')
         expect(outlined.outline).toEqual([
             { depth: 0, text: 'A', id: 'a' },
             { depth: 0, text: 'B', id: 'b' },
@@ -1066,7 +1063,7 @@ describe('page of a note', () => {
     test('gives the headings of an embedded note one level less, so the page has no H1 in its body', () => {
         const deep = note(
             'Deep.md',
-            '<h1 id="deep">Deep</h1>\n<h5 id="five">Five</h5>\n<p>Text</p>\n<h6 id="six">Six</h6>\n<p><note-link data-link="Rain%20barrel" data-embed="">Rain barrel</note-link></p>',
+            '<h1 id="deep">Deep</h1>\n<h5 id="five">Five</h5>\n<h6 id="six">Six</h6>\n<p><note-link data-link="Rain%20barrel" data-embed="">Rain barrel</note-link></p>',
             LINKS
         )
         const html = pageOf(
@@ -1113,7 +1110,7 @@ describe('outline of a page', () => {
     test('lists the headings of levels 1 to 3 with their ids, and their depth below the highest level', () => {
         expect(
             outlineOf(
-                '<h1 id="self">Self</h1><h2 id="soil">Soil <em>and</em> water</h2><h3 id="clay">Clay</h3><h4 id="deep">Deep</h4><p>One</p><h2 id="light">Light</h2><p>Two</p>'
+                '<h1 id="self">Self</h1><h2 id="soil">Soil <em>and</em> water</h2><h3 id="clay">Clay</h3><h4 id="deep">Deep</h4><h2 id="light">Light</h2>'
             )
         ).toEqual([
             { depth: 0, text: 'Soil and water', id: 'soil' },
@@ -1125,7 +1122,7 @@ describe('outline of a page', () => {
     test('an item holds no number of a footnote', () => {
         expect(
             outlineOf(
-                '<h2 id="soil1">Soil<sup><a href="#fn-1" data-footnote-ref="">1</a></sup> and water</h2><p>One</p><h2 id="b">B</h2><p>Two</p><h2 id="c">C</h2><p>Three</p>'
+                '<h2 id="soil1">Soil<sup><a href="#fn-1" data-footnote-ref="">1</a></sup> and water</h2><h2 id="b">B</h2><h2 id="c">C</h2>'
             )
         ).toEqual([
             { depth: 0, text: 'Soil and water', id: 'soil1' },
@@ -1143,7 +1140,7 @@ describe('outline of a page', () => {
     test('the H1 of the title band is no item, and a later H1 is one', () => {
         expect(
             outlineOf(
-                '<h1 id="self">Self</h1><h1 id="part-one">Part one</h1><h2 id="soil">Soil</h2><p>One</p><h1 id="part-two">Part two</h1><p>Two</p>'
+                '<h1 id="self">Self</h1><h1 id="part-one">Part one</h1><h2 id="soil">Soil</h2><h1 id="part-two">Part two</h1>'
             )
         ).toEqual([
             { depth: 0, text: 'Part one', id: 'part-one' },
@@ -1164,20 +1161,6 @@ describe('outline of a page', () => {
                 guide
             )
         ).toBeUndefined()
-    })
-
-    // Issue 297, PAGE-15: the page and the outline read the same headings.
-    test('an empty section is no item and does not show', () => {
-        const page = new SitePages([
-            note(
-                'Self.md',
-                '<h1 id="self">Self</h1><h2 id="a">A</h2><p>One</p><h2 id="quotes">Quotes</h2><ul><li></li></ul><h2 id="b">B</h2><p>Two</p><h2 id="c">C</h2><p>Three</p><h2 id="related">Related</h2>',
-                LINKS
-            )
-        ]).page('Self.md')
-        expect(page.outline?.map((item) => item.text)).toEqual(['A', 'B', 'C'])
-        expect(page.html).not.toContain('Quotes')
-        expect(page.html).not.toContain('Related')
     })
 })
 
@@ -1402,48 +1385,6 @@ describe('backlinks of a note', () => {
         ])
     })
 
-    // Issue 299 (R213): a sentence that is only the link says nothing.
-    test('a sentence with only the link, its punctuation or a symbol is no sentence of the backlink', () => {
-        const pages = new SitePages([
-            BARREL,
-            note(
-                'Index.md',
-                [
-                    `<ul><li>${mark('Rain barrel')}</li><li>→ «${mark('Water butt', 'the butt')}» 🌱…</li></ul>`,
-                    `<h2>${mark('Rain barrel', 'the barrel')}!</h2>`
-                ].join(''),
-                BARREL_LINKS
-            )
-        ])
-
-        expect(pages.backlinks('Rain barrel.md')).toEqual([
-            { vaultPath: 'Index.md', path: '/Index', contexts: [] }
-        ])
-    })
-
-    test('a backlink keeps its real sentences, also after three links that stand alone', () => {
-        const pages = new SitePages([
-            BARREL,
-            note(
-                'Index.md',
-                [
-                    `<p>${mark('Rain barrel')}</p>`,
-                    `<p>${mark('Rain barrel', 'one')}</p>`,
-                    `<p>${mark('Rain barrel', 'two')}</p>`,
-                    `<p>Water: ${mark('Rain barrel')}</p>`,
-                    `<p>${mark('Rain barrel')} (2)</p>`
-                ].join(''),
-                BARREL_LINKS
-            )
-        ])
-
-        // A label before the link and a number after it are text.
-        expect(pages.backlinks('Rain barrel.md')[0]?.contexts).toEqual([
-            { before: 'Water: ', link: 'Rain barrel', after: '' },
-            { before: '', link: 'Rain barrel', after: ' (2)' }
-        ])
-    })
-
     test('an embed and a link to a heading are backlinks of the note', () => {
         const pages = new SitePages([
             BARREL,
@@ -1597,46 +1538,5 @@ describe('own words of a note (R116)', () => {
             )
         ])
         expect(pages.ownWords('Self.md')).toBe(0)
-    })
-})
-
-// The notes that the text of a map of content links to (issue 299, PAGE-09).
-describe('links of the text of a note', () => {
-    const mark = (linkPath: string, more = ''): string =>
-        `<note-link data-link="${encodeURIComponent(linkPath)}"${more}>${linkPath}</note-link>`
-
-    test('are the published notes, each one time, in the order of the text', () => {
-        const pages = new SitePages([
-            note(
-                'Map.md',
-                [
-                    `<h2>${mark('Zinnia')}</h2>`,
-                    `<ul><li>${mark('Aster')}</li><li>${mark('Aster', ' data-fragment="Care"')}</li></ul>`,
-                    `<p>${mark('Embed', ' data-embed=""')} ${mark('Zinnia')}</p>`
-                ].join(''),
-                { Zinnia: 'Zinnia.md', Aster: 'Aster.md', Embed: 'Embed.md' }
-            ),
-            ...['Zinnia', 'Aster', 'Embed'].map((name) => note(`${name}.md`, '<p>Text.</p>'))
-        ])
-
-        expect(pages.textLinks('Map.md')).toEqual(['Zinnia.md', 'Aster.md', 'Embed.md'])
-    })
-
-    test('hold no link of a property, no attachment, no note that is not published and not the note itself', () => {
-        const pages = new SitePages([
-            {
-                ...note(
-                    'Map.md',
-                    `<p>${mark('Map')} ${mark('Frost dates')} ${mark('Nobody')} ${mark('Plan')}</p>`,
-                    { 'Map': 'Map.md', 'Aster': 'Aster.md', 'Frost dates': 'Frost dates.md' },
-                    { Plan: { url: '/-/attachments/x/plan.pdf', name: 'plan.pdf' } }
-                ),
-                propertyLinks: [{ name: 'Up', linkPath: 'Aster', text: 'Aster' }]
-            },
-            note('Aster.md', '<p>Text.</p>')
-        ])
-
-        expect(pages.textLinks('Map.md')).toEqual([])
-        expect(() => pages.textLinks('Frost dates.md')).toThrow('not published')
     })
 })

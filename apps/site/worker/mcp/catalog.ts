@@ -1,5 +1,4 @@
 import { foldedForm, GRAPH_DATA_PATH, GRAPH_FACTS_PATH } from '@dsebastien-website/resolver'
-import { CANVAS_LABEL } from '../../src/canvas/label.ts'
 import {
     decodeEdges,
     EDGE_WAYS,
@@ -30,7 +29,7 @@ export interface Row {
     readonly path: string
     /** In a list of canvases: the address of its page. */
     readonly url?: string
-    /** The label of its note type, or `Canvas`. */
+    /** The label of its note type. */
     readonly type?: string
     /** The day of its last update. */
     readonly updated?: string
@@ -128,8 +127,6 @@ export class Catalog {
                 title,
                 path,
                 url: siteUrl(path),
-                // The type that the title index gives a canvas, so `find_notes` shows the same.
-                type: CANVAS_LABEL,
                 ...updatedOf(updated)
             }))
         return { rows, total: canvases.length }
@@ -363,19 +360,11 @@ export function keptCatalog(now: () => number): (site: Site) => Promise<Catalog>
                 waited = true
             }
             // The release can have left the site during the wait (a takedown).
-            const left = async (): Promise<boolean> =>
-                waited && (await liveRelease(site)).key !== live.key
-            if (kept?.key === live.key) {
-                const { catalog } = kept
-                if (await left()) continue
-                return catalog
-            }
-            // The place is taken before any other read: a wait between the look and the
-            // place would let every call that waited start a load.
+            if (waited && (await liveRelease(site)).key !== live.key) continue
+            if (kept?.key === live.key) return kept.catalog
             const own = { key: live.key, start: now() }
             loads.push(own)
             try {
-                if (await left()) continue
                 const catalog = await load(site, live)
                 if (catalog !== undefined) {
                     if (live.content !== null) kept = { key: live.key, catalog }

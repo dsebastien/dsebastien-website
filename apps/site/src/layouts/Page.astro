@@ -11,7 +11,6 @@ import { BAR_MEDIA, modeScript, type Mode } from '../mode.ts'
 import { PAGE_SCRIPT_PATH } from 'virtual:page-script'
 import { partsAttribute, type PagePart } from '../page-script.ts'
 import { shareTitle } from '../page-titles.ts'
-import { partOfBuild } from '../part/part.ts'
 import { MAIN_ID } from '../rendering/anchors.ts'
 import { AUTHOR, SITE_NAME, X_ACCOUNT } from '../site.ts'
 import { BAR_COLORS } from '../styles/themes/aurora-bar.ts'
@@ -100,7 +99,7 @@ const {
     noindex = false,
     path,
     original,
-    lang = partOfBuild()?.language ?? 'en',
+    lang = 'en',
     bare = false,
     scriptless = false,
     pageView = 'page',
@@ -123,13 +122,11 @@ const views: Readonly<Record<PageViewKind, PagePart>> = {
     'not-found': 'not-found-view',
     'gone': 'gone-view'
 }
-// The footer has links to the store, which send `cta_clicked` (issue 201), and
-// the menu of a phone has the random note (R219).
+// The footer has links to the store, which send `cta_clicked` (issue 201).
 const pageParts = partsAttribute([
     ...(analytics === undefined ? [] : [views[pageView]]),
     ...parts,
     'cta',
-    'random',
     'mode-switch'
 ])
 // The `page` of the events of the footer: the vault path of a note, else the path of the page.

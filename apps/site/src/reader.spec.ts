@@ -86,28 +86,14 @@ describe('the style of the settings', () => {
         expect(css).toContain(":root[data-reader][data-reader-font='serif'] .note-text {")
     })
 
-    test('the reader mode keeps the related content, at the width of the text: the lead, the canvases of a folder note, "Read next", the random note, the related notes and the backlinks', async () => {
+    test('the reader mode keeps the related content: the canvases of a folder note, the related notes and the backlinks', async () => {
         const css = await readFile(new URL('styles/components.css', import.meta.url), 'utf8')
         const start = css.indexOf(':root[data-reader]\n    :is(')
         expect(start).toBeGreaterThan(-1)
         const hidden = css.slice(start, css.indexOf('}', start))
         expect(hidden).toContain('[data-type-badge]')
-        // The button of the random note stays too (R219); it needs no width of its own.
-        expect(hidden).not.toContain('data-random')
-        const width = css.slice(
-            css.indexOf('}', start),
-            css.indexOf('max-width: var(--reader-width)')
-        )
-        for (const part of [
-            '[data-note-lead]',
-            '[data-folder-canvases]',
-            '[data-read-next]',
-            '[data-related]',
-            '[data-backlinks]'
-        ]) {
+        for (const part of ['[data-folder-canvases]', '[data-related]', '[data-backlinks]']) {
             expect(hidden).not.toContain(part)
-            // Each takes the width of the text.
-            expect(width).toContain(part)
         }
     })
 })

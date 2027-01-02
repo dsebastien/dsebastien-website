@@ -66,5 +66,5 @@ test('an embed of a canvas whose card leads to another card names no id and no e
     expect(html).toContain('data-cv-embed')
     const root = { type: 'root' as const, children: fromHtml(html, { fragment: true }).children }
     expect(selectAll('[aria-describedby]', root as never)).toEqual([])
-    expect(selectAll('[data-cv-ends],[data-cv-group],[data-cv-chip]', root as never)).toEqual([])
+    expect(selectAll('[data-cv-ends]', root as never)).toEqual([])
 })

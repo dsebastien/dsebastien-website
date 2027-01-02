@@ -4,7 +4,7 @@ import { fromHtml } from 'hast-util-from-html'
 import { select, selectAll } from 'hast-util-select'
 import { toText } from 'hast-util-to-text'
 import { createHash } from 'node:crypto'
-import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -29,14 +29,13 @@ import {
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET, withFixedHashes } from './budgets.ts'
-import { RANDOM_FILES } from './random-note.ts'
 import { createSearch } from './search/engine.ts'
 import { indexedHtml } from './search/index-text.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
 import { indexedPagesOf, writeFullTextIndex } from './search/search-index.ts'
 import { siteSources } from './search/site-sources.ts'
-import { foldedWords, isTitleRow, partFileName, type PartRow } from './search/titles.ts'
+import { foldedWords, partFileName, type TitleRow } from './search/titles.ts'
 import { startServer } from '../server/serve.ts'
 import { startSiteBuild } from './test-build.ts'
 
@@ -133,7 +132,7 @@ function searchOfOutput(): ReturnType<typeof createSearch> {
             const hash = parts[key]
             return hash === undefined
                 ? undefined
-                : ((await json(`-/search/titles/${partFileName(key, hash)}.json`)) as PartRow[])
+                : ((await json(`-/search/titles/${partFileName(key, hash)}.json`)) as TitleRow[])
         },
         fullText: pagefindEngine(pathToFileURL(join(dir, '-', 'search', 'pagefind')).href + '/')
     })
@@ -158,14 +157,11 @@ async function rawGet(base: string, path: string): Promise<string> {
     })
 }
 
-/** The copy of the fixture vault of these tests. */
-let vault = ''
-
 /** The words of the notes that stay in the vault and of no published note. */
 async function wordsOfNotesInTheVault(): Promise<string[]> {
     const publishedWords = new Set<string>()
     for (const path of published) {
-        for (const word of foldedWords(await readFile(join(vault, path), 'utf8'))) {
+        for (const word of foldedWords(await readFile(join(FIXTURE_VAULT, path), 'utf8'))) {
             publishedWords.add(word)
         }
     }
@@ -178,24 +174,10 @@ async function wordsOfNotesInTheVault(): Promise<string[]> {
     return [...words]
 }
 
-/** Invented notes of the random note: one word under its floor, and at it. */
-const TOO_SHORT = '10 Garden/Plinth short.md'
-const LONG_ENOUGH = '10 Garden/Plinth long.md'
-/** Notes that say noindex, each for another reason, which get a long text. */
-const LONG_AND_HIDDEN = [NOINDEX, ...NOT_VERIFIED.slice(0, 1), ...IN_NOINDEX_FOLDER.slice(1)]
-
 beforeAll(async () => {
     stores = await makeTestStores()
-    vault = await copyFixtureVault(stores)
+    const vault = await copyFixtureVault(stores)
     const contentStore = await makeContentStoreCopy(stores)
-    // The random note (R219): a note one word under its floor and one at it, and a long text in the
-    // notes that it must never open.
-    const words = (count: number): string => `${Array(count).fill('plinth').join(' ')}.\n`
-    await writeFile(join(vault, TOO_SHORT), words(49))
-    await writeFile(join(vault, LONG_ENOUGH), words(50))
-    for (const path of LONG_AND_HIDDEN) {
-        await appendFile(join(vault, path), `\n${words(60)}`)
-    }
     // The main site of the test answers for no post: the check of the
     // originals opens no connection, and its result is the same on each machine.
     const posts = join(stores.root, 'main-site.json')
@@ -257,18 +239,6 @@ beforeAll(async () => {
                 .map((type) => type.name)
                 .filter((name) => name !== 'recipes'),
             allRightsReservedNoteTypes: ['recipes', 'movies']
-        })
-    )
-    // R212 (issue 297): the author also chooses the "start here" notes; one of
-    // them is under a guard, so it is not published.
-    await writeFile(
-        join(contentStore, 'home.json'),
-        JSON.stringify({
-            startHere: [
-                '40 Writing/Reading list.md',
-                '90 Locked Shed/Key.md',
-                '10 Garden/Compost basics.md'
-            ]
         })
     )
     classedDir = await mkdtemp(join(cache, 'search-spec-classed-'))
@@ -563,8 +533,8 @@ describe('the ways to the search page', () => {
         }
     })
 
-    test('the link of the header does not move when the Appearance button shows (CLS, R57)', async () => {
-        // The Appearance button is hidden until its script runs at the end of the page:
+    test('the link of the header does not move when the switch of the mode shows (CLS, R57)', async () => {
+        // The switch is hidden until its script runs at the end of the page:
         // nothing may stand after it in the row that it widens.
         const page = await served(canonicalPath(BARREL))
         const link = select('header [data-search-link]', page)
@@ -572,14 +542,23 @@ describe('the ways to the search page', () => {
             element.children.some((child) => child === link)
         )
         const items = (row?.children ?? []).filter((child) => child.type === 'element')
-        // The Appearance button (issue 138, R219) comes first. On a note
-        // page the toggle of the reader mode of a phone comes before it: the
+        // The switch of the theme (DES-10) is hidden in the same way, before
+        // it, and the Appearance button of a phone first (issue 138). On a note
+        // page the toggle of the reader mode of a phone comes before them: the
         // style sheet gives it its place before the first paint, from the mode
         // that the head sets, and it is only invisible until its script runs (issue 4).
         // The folders button (issue 205) and the graph button (issue 52) are
-        // plain links that always show, after them: the row grows to the
+        // plain links that always show, after the switches: the row grows to the
         // left, so they move no more than the link.
-        expect(items.map((item) => item.tagName)).toEqual(['button', 'div', 'a', 'a', 'a'])
+        expect(items.map((item) => item.tagName)).toEqual([
+            'button',
+            'div',
+            'select',
+            'button',
+            'a',
+            'a',
+            'a'
+        ])
         expect(items.at(-3)?.properties['dataFoldersLink']).toBeDefined()
         expect(items.at(-3)?.properties['hidden']).toBeUndefined()
         expect(items.at(-2)?.properties['dataGraphLink']).toBeDefined()
@@ -588,41 +567,25 @@ describe('the ways to the search page', () => {
         const toggle = select('header [data-reader-toggle="header"]', page)
         expect(toggle?.properties['hidden']).toBeUndefined()
         expect(toggle?.properties['className']).toContain('invisible')
-        // The button keeps its place from the first paint, invisible until its script runs (R57).
-        const appearance = select('header [data-appearance]', page)
-        expect(appearance?.properties['hidden']).toBeUndefined()
-        expect(appearance?.properties['className']).toContain('invisible')
-    })
-
-    // R219: the words follow the site name, as plain links, from the small breakpoint.
-    test('the header links to the maps of content and to the page about the author', async () => {
-        for (const path of ['/', canonicalPath(BARREL), '/no/such/page']) {
-            const words = select('header nav[aria-label="Site"]', await served(path))
-            const links = selectAll('a', words ?? fromHtml('')).map((link) => [
-                toText(link),
-                link.properties['href'],
-                link.properties['ariaCurrent']
-            ])
-            expect(links, path).toEqual([
-                ['Maps', '/-/types/maps-of-content', undefined],
-                ['About', 'https://www.dsebastien.net/about/', undefined]
-            ])
+        // The switches keep their place from the first paint, invisible until their script runs (R57).
+        for (const control of ['[data-appearance]', '[data-design-switch]', '[data-mode-switch]']) {
+            const element = select(`header ${control}`, page)
+            expect(element?.properties['hidden'], control).toBeUndefined()
+            expect(element?.properties['className'], control).toContain('invisible')
         }
-        const hub = await served('/-/types/maps-of-content')
-        expect(select('header nav[aria-label="Site"] a', hub)?.properties['ariaCurrent']).toBe(
-            'page'
-        )
     })
 
-    // Issue 138 and R219: one Appearance button holds the theme and the mode, at every width.
-    test('the header has one Appearance button with a panel of the theme and the mode', async () => {
+    // Issue 138: below the small breakpoint one Appearance button takes the
+    // place of the switch of the theme and of the mode; from it, the two switches.
+    test('a phone has one Appearance button with a panel of the theme and the mode', async () => {
         const page = await served(canonicalPath(BARREL))
         const classes = (selector: string): string[] => {
             const value = select(selector, page)?.properties['className']
             return Array.isArray(value) ? value.map(String) : []
         }
-        expect(classes('header [data-appearance]')).not.toContain('sm:hidden')
-        expect(select('header select, header [data-mode-switch]', page)).toBeUndefined()
+        expect(classes('header [data-appearance]')).toContain('sm:hidden')
+        expect(classes('header [data-design-switch]')).toContain('max-sm:hidden')
+        expect(classes('header [data-mode-switch]')).toContain('max-sm:hidden')
 
         const button = select('header [data-appearance-button]', page)
         expect(button?.tagName).toBe('button')
@@ -736,8 +699,7 @@ describe('the ways to the search page', () => {
         for (const text of texts) {
             expect(text).not.toContain('pagefind')
             expect(text).not.toContain('data-search')
-            // The files of the random note (R219) are no part of the search: one loads at a click.
-            expect(text.replaceAll('/-/search/random/', '')).not.toContain('/-/search')
+            expect(text).not.toContain('/-/search')
         }
     })
 })
@@ -844,42 +806,18 @@ describe('the command palette', () => {
     })
 })
 
-// R219: a note of 50 words or more that is not noindex, whatever the reason.
-describe('the files of the random note (SRCH-05)', () => {
-    const all = async (): Promise<string[]> => {
-        const files: string[][] = []
-        for (let file = 0; file < RANDOM_FILES; file += 1) {
-            files.push((await json(`-/search/random/${String(file)}.json`)) as string[])
-        }
-        return files.flat()
-    }
-
-    test('hold the notes of 50 words or more, and no shorter one', async () => {
-        const listed = new Set(await all())
-        expect(listed).toContain(canonicalPath(LONG_ENOUGH))
-        expect(listed).toContain(canonicalPath('40 Writing/Reading list.md'))
-        expect(listed).not.toContain(canonicalPath(TOO_SHORT))
-        expect(listed).not.toContain(canonicalPath('10 Garden/Seed swap day.md'))
-        const notes = new Set([...published].map(canonicalPath))
-        expect([...listed].filter((path) => !notes.has(path))).toEqual([])
-    })
-
-    // A note with publish_noindex (R85), a note on the main site without a verified original
-    // (IDX-13, R90) and a note of a noindex folder (R103).
-    test('hold no note that search engines must not index, for any reason', async () => {
-        expect([...notVerified].sort()).toEqual(NOT_VERIFIED)
-        const listed = await all()
-        for (const path of [NOINDEX, ...NOT_VERIFIED, ...IN_NOINDEX_FOLDER]) {
-            expect(listed, path).not.toContain(canonicalPath(path))
-        }
-    })
-})
-
 describe('the title index (SRCH-02)', () => {
-    // The random note reads files of its own (R219), so the first search carries nothing of it.
-    test('holds no list of the notes that search engines must not index', async () => {
+    // The random note of the palette never opens such a note (issue 122, R85):
+    // a note with publish_noindex, and a note on the main site without a
+    // verified original (IDX-13, R90).
+    test('names the notes that search engines must not index, and no other', async () => {
+        expect([...notVerified].sort()).toEqual(NOT_VERIFIED)
+        // The list has its own file, which only the random note reads (issue 275).
         expect(Object.keys((await json('-/search/titles.json')) as object)).not.toContain('noindex')
-        expect(await readdir(join(outDir ?? '', '-', 'search'))).not.toContain('noindex.json')
+        const index = (await json('-/search/noindex.json')) as { noindex: string[] }
+        expect(index.noindex).toEqual(
+            [NOINDEX, ...NOT_VERIFIED, ...IN_NOINDEX_FOLDER].map(canonicalPath).sort()
+        )
     })
 
     test('answers with the display title, the type and an alias', async () => {
@@ -904,10 +842,9 @@ describe('the title index (SRCH-02)', () => {
         const paths = new Set<string>()
         const texts = new Set<string>()
         for (const part of parts) {
-            for (const row of (await json(`-/search/titles/${part}`)) as PartRow[]) {
-                // The description of a note (issue 300) is a row of its own.
-                paths.add(isTitleRow(row) ? row[1] : row[0])
-                texts.add(isTitleRow(row) ? row[0] : row[1])
+            for (const row of (await json(`-/search/titles/${part}`)) as TitleRow[]) {
+                paths.add(row[1])
+                texts.add(row[0])
             }
         }
         expect([...paths].sort()).toEqual([...published].map(canonicalPath).sort())
@@ -1196,27 +1133,5 @@ describe('the noindex folders of the configuration', () => {
             `"${OTHER_CASE_FOLDER}" of configuration.json covers no published note: did you mean "20 Library/20.04 Books"?`
         )
         expect(buildErrors).not.toContain(`"${NOINDEX_FOLDER}" of configuration.json`)
-    })
-})
-
-// The "start here" block of the home page (NAV-02, R212, issue 297).
-describe('the "start here" block of a built home page', () => {
-    const homeOf = async (dir: string | undefined): Promise<Root> =>
-        fromHtml(await readFile(join(dir ?? '', 'index.html'), 'utf8'))
-
-    test('shows the published notes of the list, in its order, right after the hero', async () => {
-        expect(classedExit).toBe(0)
-        const home = await homeOf(classedDir)
-        expect(
-            selectAll('[data-start-here] a', home).map((link) => link.properties['href'])
-        ).toEqual(['/40+Writing/Reading+list', '/10+Garden/Compost+basics'])
-        const titles = selectAll('main h2[id]', home).map((title) => title.properties['id'])
-        expect(titles[titles.indexOf('start-here') + 1]).toBe('recent-added')
-    })
-
-    test('is not there without the list, and the hero says who writes', async () => {
-        const home = await homeOf(outDir)
-        expect(select('[data-start-here]', home)).toBeUndefined()
-        expect(select('[data-home-author] a', home)?.properties['href']).toEndWith('/about/')
     })
 })

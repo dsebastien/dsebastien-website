@@ -8,7 +8,6 @@ import {
     buildHeapVariable,
     checkOutputAnalytics,
     checkOutputPolicy,
-    checkOutputServer,
     deploymentRecordFrom,
     deployToken,
     headersFile,
@@ -732,12 +731,10 @@ async function deploy(target: DeployTarget, values: DeployValues): Promise<Deplo
             headers: headersFile(target),
             build: async (release) => {
                 if (store === undefined) {
-                    // A built output keeps the analytics and the host of its
-                    // build: they must be the ones of the target (AN-01, issue 23).
+                    // A built output keeps the analytics of its build: they
+                    // must be the ones of the target (AN-01).
                     const dist = resolve(values.dist ?? '')
-                    const refusal =
-                        (await checkOutputAnalytics(dist, target)) ??
-                        (await checkOutputServer(dist, target))
+                    const refusal = await checkOutputAnalytics(dist, target)
                     if (refusal !== undefined) {
                         throw new Error(refusal)
                     }

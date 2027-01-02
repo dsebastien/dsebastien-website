@@ -97,14 +97,8 @@
 /* A page that covers the safe areas (the graph, issue 52): the header and the
    footer keep their content inside them, at the left and right edges of a
    phone in landscape. Out of the layers, so that it wins over the padding of
-   the markup. The header of a phone starts 4 px from the edges, as on every
-   page: with more, its site name was cut (issue 301). */
-:root[data-safe-areas] .site-header > div {
-    padding-left: max(0.25rem, env(safe-area-inset-left));
-    padding-right: max(0.25rem, env(safe-area-inset-right));
-}
-
-:root[data-safe-areas] body > footer > div {
+   the markup. */
+:root[data-safe-areas] :is(.site-header, body > footer) > div {
     padding-left: max(1rem, env(safe-area-inset-left));
     padding-right: max(1rem, env(safe-area-inset-right));
 }

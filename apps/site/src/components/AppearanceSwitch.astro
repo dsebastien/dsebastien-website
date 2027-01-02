@@ -3,14 +3,14 @@ import { DESIGNS } from '../designs.ts'
 import { INSTALL_STEPS } from '../pwa/install.ts'
 import { APPEARANCE_PANEL_ID } from '../rendering/anchors.ts'
 
-// The Appearance button of the header (issue 138): one button for the theme
-// (DES-10) and the mode (MODE-01), at every width (R219; before, a tablet and
-// a desktop had a select and a mode button). It opens a small panel with the
-// theme and the mode, each a radio group, with the current choice checked. It
-// keeps its place from the first paint, invisible until its script runs
-// (`appearanceScript`), so nothing moves when it shows (CLS, R57). The panel
-// hangs under the header, over the page, so it does not change the row: from
-// the right edge of the screen on a phone, from its button on a wider screen.
+// The Appearance button of a phone (issue 138): below the small breakpoint
+// it replaces the select of the theme (DES-10) and the mode button (MODE-01),
+// which keep their place from the small breakpoint. It opens a small panel
+// under the header with the theme and the mode, each a radio group, with the
+// current choice checked. It keeps its place from the first paint,
+// invisible until its script runs (`appearanceScript`), as the switches, so
+// nothing moves when it shows (CLS, R57). The panel hangs from the header
+// (the sticky header holds it), so it does not change the row.
 // Issue 109 (R118): under the groups, the item that installs the site as an
 // app, hidden until the browser can install it (`startPwa()` of
 // `pwa/install.ts`); on iOS its button shows the two steps of the Share menu.
@@ -24,12 +24,11 @@ const groups = [
 ]
 ---
 
-<div class='invisible noscript:hidden sm:relative' data-appearance>
+<div class='invisible sm:hidden noscript:hidden' data-appearance>
     <button
         type='button'
-        class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+        class='button-quiet h-11 w-11 p-0'
         aria-label='Appearance'
-        title='Appearance'
         aria-expanded='false'
         aria-controls={APPEARANCE_PANEL_ID}
         data-appearance-button

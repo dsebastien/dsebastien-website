@@ -11,7 +11,7 @@ import {
     TEXT_LENGTH
 } from './limits.ts'
 import type { ObjectSchema, Schema } from './schema.ts'
-import { isCanvasPath, notePath, siteUrl, type NoteText, type NoText, type Site } from './site.ts'
+import { notePath, siteUrl, type NoteText, type NoText, type Site } from './site.ts'
 
 // The commands of the MCP server of the site (issue 23): each one is a name, a
 // schema that the tool `search` shows and `execute` checks, and a function. A
@@ -355,13 +355,10 @@ const COMMANDS: readonly Command[] = [
                 path: string
                 way?: 'out' | 'in' | 'both'
             }
-            const at = notePath(from)
-            if (isCanvasPath(at)) {
-                throw new FaultOfCaller(
-                    'A canvas has no links in this server: only a note has them. Read what is on the canvas with read_canvas.'
-                )
+            return {
+                ...(await call.catalog()).links(notePath(from), way, wantedOf(params)),
+                of: from
             }
-            return { ...(await call.catalog()).links(at, way, wantedOf(params)), of: from }
         }
     },
     {

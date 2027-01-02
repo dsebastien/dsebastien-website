@@ -1,5 +1,5 @@
 import { toCanonicalJson } from './canonical.ts'
-import { isPropertyName, isTopicTag, isVaultPath } from './configuration.ts'
+import { isTopicTag, isVaultPath } from './configuration.ts'
 import { isNamePattern } from './glob.ts'
 import { sha256Hex } from './hash.ts'
 import { parseJson } from './json.ts'
@@ -25,8 +25,7 @@ export const EDITS_FILE = 'edits.json'
  * types (R176), which are guards as the deny list is, and the two edits of
  * the third-party note types (R179) and the two edits of the
  * all-rights-reserved note types (R182), which change the content class of
- * the pages of the next deploy only, and the two edits of the private
- * properties (R218), which change what the pages of the next deploy show.
+ * the pages of the next deploy only.
  */
 export const EDIT_ACTIONS = [
     'deny',
@@ -45,9 +44,7 @@ export const EDIT_ACTIONS = [
     'thirdparty',
     'unthirdparty',
     'reserved',
-    'unreserved',
-    'hide',
-    'show'
+    'unreserved'
 ] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
@@ -70,7 +67,7 @@ export type EditEvent = {
     readonly face: Face
     /** 16 small hexadecimal digits of the SHA-256 of the event without `id`, in the canonical form. */
     readonly id: string
-    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), the tag (`topic`, `untopic`, `raise`), or the name pattern (`pattern`, `unpattern`), or the canonical name of the note type (`type`, `untype`, `thirdparty`, `unthirdparty`, `reserved`, `unreserved`), or the name of the property (`hide`, `show`). */
+    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), the tag (`topic`, `untopic`, `raise`), or the name pattern (`pattern`, `unpattern`), or the canonical name of the note type (`type`, `untype`, `thirdparty`, `unthirdparty`, `reserved`, `unreserved`). */
     readonly path: string
     /** For `confirmed` and `rejected`: the id of the proposal. */
     readonly proposal?: string
@@ -171,16 +168,6 @@ export function isReservedEdit(action: EditAction): action is 'reserved' | 'unre
  */
 export function isClassEdit(action: EditAction): boolean {
     return isThirdPartyEdit(action) || isReservedEdit(action)
-}
-
-/**
- * True for an edit of the list `privateProperties` of the configuration
- * (R218): `hide` adds the name of a property at its end, `show` removes it.
- * It is no guard: it applies at once, and it takes no page away. Only the
- * card of the publication center writes it, as an edit of a content class.
- */
-export function isPropertyEdit(action: EditAction): action is 'hide' | 'show' {
-    return action === 'hide' || action === 'show'
 }
 
 /** True for an edit of the guard of one file: the ignore property of a note, or the ignored paths for a canvas (R129). */
@@ -404,11 +391,6 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
         if (!isCanonicalName(path)) {
             return refuse('has a path that is not the name of a note type')
         }
-    } else if (isPropertyEdit(edit)) {
-        // An edit of the private properties names a property (R218).
-        if (!isPropertyName(path)) {
-            return refuse('has a path that is not the name of a property')
-        }
     } else if (
         // An ignore and an unignore guard a note, or a canvas by the list of ignored paths (R129).
         !isVaultPath(path) ||
@@ -467,10 +449,6 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
         return refuse(
             'has a list "removes", which an edit of the all-rights-reserved note types never has'
         )
-    }
-    // Nor does a change of the private properties (R218).
-    if (isPropertyEdit(edit) && item['removes'] !== undefined) {
-        return refuse('has a list "removes", which an edit of the private properties never has')
     }
     const removes = pathListOf(
         item['removes'],

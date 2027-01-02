@@ -771,21 +771,6 @@ describe('the seal of the copy of a deployment', () => {
         expect((await sealOfCopy(copy, key)).refusal).toContain('Secret note.md')
     })
 
-    test('counts the private properties that left and that joined the list in the cloud, with no name', async () => {
-        await using stores = await makeTestStores()
-        const copy = await makeContentStoreCopy(stores)
-        const file = join(copy, 'configuration.json')
-        const before = JSON.parse(await readFile(file, 'utf8')) as object
-        const list = ['lent_to', 'Shelf mark']
-        await writeFile(file, JSON.stringify({ ...before, privateProperties: list }))
-        await git(copy, 'add', '--all')
-        await commit(copy, 'A commit by hand')
-        const { refusal } = await sealOfCopy(copy, key, undefined, 'cloud')
-        expect(refusal).toContain('settings of the guards: 2,')
-        expect(refusal).not.toMatch(/pledged_via|shelf mark/iu)
-        expect((await sealOfCopy(copy, key)).refusal).toContain('"pledged_via"')
-    })
-
     // The owner decision of item 3: no confirmation for a new copy, the live
     // revision of the host is its lower bound.
     test('takes the live revision as the lower bound of a copy with no mark', async () => {

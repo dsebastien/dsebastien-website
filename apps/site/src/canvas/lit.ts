@@ -8,76 +8,63 @@
 //   click on a card also flies to it, `board.ts`). Escape, when the board
 //   takes it to show the whole canvas, takes the selection away too; `0` keeps
 //   it. In the full screen, Escape is for the full screen only.
-// - A pointer over a card or a group lights it while it stays there, and only while the
+// - A pointer over a card lights it while it stays there, and only while the
 //   screen has a hover: the listeners follow the change of the media, so a
 //   screen with none has no hover listener (R95).
 //
-// The lit part, its edges and what they reach keep their colors. A card also
-// has the edges of the groups that hold it, and a group those of what it holds;
-// a group at the other end of an edge is lit with what it holds. A card that
-// connects to nothing changes nothing. All the rest (issue 306: the titles, the
-// groups with their names, the labels and the chips too) is dimmed with paint that makes no layer (the rule of
+// The selected card, its edges and the cards that they reach keep their
+// colors; the rest is dimmed with paint that makes no layer (the rule of
 // WebKit, point 9): no opacity and no filter on a card or in its HTML. The
 // line of a dimmed card (the `rect` that is a child of the card, drawn over
 // its `foreignObject`) is a veil over the text of the card: the fill of the
 // page (`var(--color-background)`, so a change of the mode or of the design
 // repaints it with no script) with an opacity of its fill, and a faint
 // stroke. The line takes no pointer, so a click or a tap reaches the text
-// under the veil (a link of a dimmed card opens). Each other dimmed part gets
-// a faint stroke and fill. An edge names its two ends (`data-cv-ends`) and a
-// group what it holds (`data-cv-group`) by their numbers among the groups, the
-// cards and the chips of the board.
+// under the veil (a link of a dimmed card opens). A dimmed edge gets a faint
+// stroke and fill. No label is dimmed: the titles from far (drawn over the
+// line), the labels of the edges and of the groups, and the chip of a
+// withheld card stay as they are, and so do the frames of the groups. An
+// edge names its two ends by their numbers among the cards of the board
+// (`data-cv-ends`, `-1` for an end that is no card): nothing of a withheld
+// card.
 //
 // The picture of a canvas (point 12) is the canvas, not a state of the page:
 // while one is made, the script of the page marks the board (`data-cv-plain`)
 // and says so (`cv-plain`), and the board shows with no selection and no lit
 // card under a pointer. The selection shows again after it.
 
-/** The opacity of a dimmed part, and of the veil over the text of a dimmed card. */
+/** The opacity of a dimmed line or edge, and of the veil over the text of a dimmed card. */
 const FAINT = '.2'
 const VEIL = '.8'
 
 const CARD = '[data-cv-card]'
-const GROUP = '[data-cv-group]'
 
 /**
- * Lights `part`, a card or a group, with what it connects to in `picture`, and
- * dims the rest; with no part, or a card that connects to nothing, the whole
- * board shows as it is.
+ * Lights `card` with its edges and its neighbors in `picture`, and dims the
+ * rest; with no card, the whole board shows as it is.
  */
-function light(picture: Element, part: Element | null): void {
-    const parts = [...picture.querySelectorAll(`${GROUP},${CARD},[data-cv-chip]`)]
-    const named = (element: Element, name: string): Element[] =>
-        (element.getAttribute(name)?.match(/\d+/gu) ?? []).flatMap((at) => parts[Number(at)] ?? [])
-    const held = (one: Element): Element[] => named(one, 'data-cv-group')
-    const near = new Set<Element>()
-    const edges = [...picture.querySelectorAll('[data-cv-ends]')]
-    if (part !== null && !picture.hasAttribute('data-cv-plain')) {
-        // The part itself, what it holds, and the groups that hold it.
-        const own = [part, ...held(part), ...parts.filter((one) => held(one).includes(part))]
-        for (const edge of edges) {
-            const ends = named(edge, 'data-cv-ends')
-            if (!ends.some((end) => own.includes(end))) continue
-            near.add(edge)
-            for (const end of ends) {
-                if (!own.includes(end)) for (const one of [end, ...held(end)]) near.add(one)
-            }
+function light(picture: Element, selected: Element | null): void {
+    const card = picture.hasAttribute('data-cv-plain') ? null : selected
+    const cards = [...picture.querySelectorAll(CARD)]
+    const near = new Set([card])
+    for (const edge of picture.querySelectorAll('[data-cv-ends]')) {
+        const ends = (edge.getAttribute('data-cv-ends') ?? '')
+            .split(' ')
+            .map((at) => cards[Number(at)])
+        const on = card === null || ends.includes(card)
+        if (on) for (const end of ends) near.add(end ?? null)
+        // The group of the edge holds its line and its arrows.
+        for (const name of ['stroke-opacity', 'fill-opacity']) {
+            edge.parentElement?.setAttribute(name, on ? '1' : FAINT)
         }
-        if (near.size > 0 || part.matches(GROUP)) for (const one of own) near.add(one)
     }
-    for (const one of [...edges, ...parts]) {
-        const dim = near.size > 0 && !near.has(one)
-        // A card has its line and its title from far; an edge, a group and a chip are one part.
-        const line = one.matches(CARD) ? one.querySelector<SVGElement>(':scope > rect') : null
-        // Only a part that changes is written: a board can hold thousands of cards.
-        if (((line ?? one).getAttribute('stroke-opacity') === FAINT) === dim) continue
-        for (const piece of line ? [one.querySelector('[data-cv-far]'), line] : [one]) {
-            piece?.setAttribute('stroke-opacity', dim ? FAINT : '1')
-            piece?.setAttribute('fill-opacity', dim ? FAINT : '1')
-        }
+    for (const one of cards) {
+        const dim = !near.has(one) && card !== null
+        const line = one.querySelector<SVGElement>(':scope > rect')
+        line?.style.setProperty('fill', dim ? 'var(--color-background)' : '')
         line?.setAttribute('fill-opacity', VEIL)
         line?.setAttribute('pointer-events', 'none')
-        line?.style.setProperty('fill', dim ? 'var(--color-background)' : '')
+        line?.setAttribute('stroke-opacity', dim ? FAINT : '1')
     }
 }
 
@@ -130,9 +117,9 @@ export function startLight(picture: Element, named?: Element): void {
     const card =
         (focused !== null && picture.contains(focused) ? focused.closest(CARD) : null) ?? named
     if (card) select(card)
-    // A pointer over a card or a group, only while the screen has a hover (R95): a mouse can come and go.
+    // A pointer over a card, only while the screen has a hover (R95): a mouse can come and go.
     const over = (event: Event): void => {
-        light(picture, (event.target as Element).closest(`${CARD},${GROUP}`) ?? selected)
+        light(picture, (event.target as Element).closest(CARD) ?? selected)
     }
     const leave = (): void => {
         light(picture, selected)
@@ -147,9 +134,5 @@ export function startLight(picture: Element, named?: Element): void {
         leave()
     }
     hover.addEventListener('change', follow)
-    if (hover.matches) {
-        follow()
-        // The pointer that started the board is on its part already, so no event follows (issue 306).
-        if (!card) light(picture, picture.querySelector(`${CARD}:hover,${GROUP}:hover`))
-    }
+    if (hover.matches) follow()
 }

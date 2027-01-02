@@ -75,11 +75,12 @@ export const modeScript = `{
 
 /**
  * The script of the controls of the mode, a part of the shared script
- * (`page-script.ts`), which runs when the page is parsed: it marks the mode
- * in the Appearance panel (issue 138, R219). Its function `choose` is the one
- * way to change the mode: the radio group of the panel and the command of the
- * palette (which clicks a choice of it) go through it. It shows the
- * mode, stores the choice, and marks it. Without a stored
+ * (`page-script.ts`), which runs when the page is parsed: it shows
+ * the mode button of a tablet and a desktop and the mode of the Appearance
+ * panel of a phone (issue 138). Its function `choose` is the one way to
+ * change the mode: the button, the radio group of the panel and the command
+ * of the palette (which clicks the button) all go through it. It shows the
+ * mode, stores the choice, and marks it in every control. Without a stored
  * choice the page follows a change of the mode of the system. The script
  * also holds the script of the theme (`designSwitchScript`) and of the panel
  * (`appearanceScript`). It is one block, so it declares no global name.
@@ -89,8 +90,11 @@ export const modeSwitchScript = `{
     const key = ${JSON.stringify(MODE_KEY)}
     const show = (mode) => (${SHOW_MODE})(mode, document)
     const current = () => (root.dataset.theme === 'light' ? 'light' : 'dark')
+    const label = (mode) => (mode === 'dark' ? 'Switch to the light mode' : 'Switch to the dark mode')
+    const buttons = document.querySelectorAll('[data-mode-switch]')
     const choices = document.querySelectorAll('[data-mode-choice]')
     const mark = (mode) => {
+        for (const button of buttons) button.setAttribute('aria-label', label(mode))
         for (const choice of choices) choice.checked = choice.value === mode
     }
     const choose = (mode) => {
@@ -102,6 +106,10 @@ export const modeSwitchScript = `{
     }
     show(current())
     mark(current())
+    for (const button of buttons) {
+        button.classList.remove('invisible')
+        button.addEventListener('click', () => choose(current() === 'dark' ? 'light' : 'dark'))
+    }
     for (const choice of choices) {
         choice.addEventListener('change', () => choose(choice.value))
     }

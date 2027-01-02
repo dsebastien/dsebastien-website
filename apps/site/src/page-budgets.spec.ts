@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url'
 import { brotliDecompressSync } from 'node:zlib'
 import type { Element, Root } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
-import { select, selectAll } from 'hast-util-select'
-import { toText } from 'hast-util-to-text'
 import {
     FIXTURE_NOTE_TYPES,
     BUDGET_SAMPLE,
@@ -124,31 +122,6 @@ const TAG_SAMPLE = '97 Tag sample/Tags of one letter.md'
 const TAG_SAMPLE_COUNT = 450
 const SYLLABLES = ['sa', 'le', 'mor', 'ti', 'ven', 'ka', 'lu', 'rin', 'do', 'pel', 'stra', 'qui']
 
-/**
- * The list sample (issue 300): notes of one tag, more than a page of a list
- * holds. Each writes a description longer than a card shows, and links to four
- * of the first twelve, so the tag page has every part of a long list at its size.
- */
-const LIST_SAMPLE = '98 List sample'
-const LIST_SAMPLE_COUNT = 104
-const LIST_SAMPLE_LETTERS = 'abcdefghijklmnopqrstuvwxyz'
-
-/** The title of a note of the list sample: its first letters go from A to Z. */
-function listSampleTitle(index: number): string {
-    const letter = LIST_SAMPLE_LETTERS.charAt(Math.floor(index / 4))
-    return `${letter.toUpperCase()}${SYLLABLES[index % SYLLABLES.length] ?? ''} list sample ${String(index)}`
-}
-
-/** The text of a note of the list sample. */
-function listSampleText(index: number): string {
-    const words = Array.from(
-        { length: 45 },
-        (_item, word) => SYLLABLES[(index * 5 + word * word) % SYLLABLES.length]
-    )
-    const links = [0, 1, 2, 3].map((step) => `[[${listSampleTitle((index + step) % 12)}]]`)
-    return `---\ntags:\n  - list_sample\ndescription: ${words.join(' ')} ${String(index)}\n---\n${links.join(', ')}\n`
-}
-
 /** The invented tags of the tag sample: all start with S, all different. */
 function sampleTags(): string[] {
     return Array.from({ length: TAG_SAMPLE_COUNT }, (_item, index) => {
@@ -249,12 +222,6 @@ async function setUp(): Promise<void> {
     })
     await mkdir(join(vault, '96 Id traps'), { recursive: true })
     await Bun.write(join(vault, ID_TRAPS), ID_TRAPS_TEXT)
-    for (let index = 0; index < LIST_SAMPLE_COUNT; index += 1) {
-        await Bun.write(
-            join(vault, LIST_SAMPLE, `${listSampleTitle(index)}.md`),
-            listSampleText(index)
-        )
-    }
     await mkdir(join(vault, '97 Tag sample'), { recursive: true })
     await Bun.write(
         join(vault, TAG_SAMPLE),
@@ -692,16 +659,6 @@ describe('budgets of the note page', () => {
         expect(checks.get(file)?.measure.backlinks).toBe(PAGE_BUDGET.backlinks)
         const page = await readFile(join(dist, '-', 'note', file), 'utf8')
         expect(count(page)).toBe(50)
-        // Ten show, and the 40 others are in a fold of the browser: in the
-        // HTML, with no script (issue 299, R213). The link to all of them is
-        // outside it.
-        const section = select('[data-backlinks]', fromHtml(page))
-        expect(selectAll(':scope > ul > [data-backlink]', section)).toHaveLength(10)
-        const fold = select(':scope > details[data-backlinks-fold]', section)
-        expect(fold?.properties['open']).toBeUndefined()
-        expect(selectAll('[data-backlink]', fold)).toHaveLength(40)
-        expect(select('a[href^="/-/backlinks/"]', fold)).toBeUndefined()
-        expect(select('script', section)).toBeUndefined()
         expect(page).toContain(
             `Notes that link here <span class="ml-1">${String(BUDGET_SAMPLE_BACKLINKS)}</span>`
         )
@@ -716,7 +673,6 @@ describe('budgets of the note page', () => {
         expect(await readdir(join(dist, '-', 'backlinks'))).toEqual([file])
         const all = await readFile(join(dist, '-', 'backlinks', file), 'utf8')
         expect(count(all)).toBe(BUDGET_SAMPLE_BACKLINKS)
-        expect(all).not.toContain('data-backlinks-fold')
         expect(all).toContain('<meta name="robots" content="noindex, follow">')
         expect(all).not.toContain('rel="canonical"')
         expect(all).toMatch(
@@ -838,11 +794,6 @@ describe('budgets of the parents of the lists', () => {
         { file: join('-', 'tags.html'), budget: LIST_PARENT_BUDGET.tagsHtmlBrotli },
         { file: join('-', 'tags', 'letter', 's.html'), budget: LIST_PARENT_BUDGET.tagsHtmlBrotli },
         { file: join('-', 'recent.html'), budget: LIST_PARENT_BUDGET.recentHtmlBrotli },
-        // A long tag page with every part of its start (issue 300) has the budgets of a page.
-        {
-            file: listPageFile({ kind: 'tag', key: 'list_sample' }, 1),
-            budget: PAGE_BUDGET.htmlBrotli
-        },
         // The hub of the canvases has the budgets of a type hub: the ones of a page.
         { file: join('-', 'types', 'canvas.html'), budget: PAGE_BUDGET.htmlBrotli }
     ]
@@ -868,53 +819,6 @@ describe('budgets of the parents of the lists', () => {
         const links = html.match(/<a class="chip" href="\/-\/tags\/s[a-z]+-\d+/gu) ?? []
         // The 450 tags, and the parent level of each nested one.
         expect(links.length).toBeGreaterThanOrEqual(TAG_SAMPLE_COUNT)
-    })
-})
-
-describe('the start of a long list (issue 300)', () => {
-    const pageOf = async (number: number): Promise<Root> =>
-        fromHtml(
-            await readFile(
-                join(outDir ?? '', listPageFile({ kind: 'tag', key: 'list_sample' }, number)),
-                'utf8'
-            )
-        )
-    const textOf = (node: Element | undefined): string =>
-        node === undefined ? '' : toText(node).replace(/\s+/gu, ' ').trim()
-
-    test('shows the most linked notes on page 1 only, each with its links and its description', async () => {
-        const first = await pageOf(1)
-        const cards = selectAll('[data-most-linked] [data-listed-note]', first)
-        expect(cards).toHaveLength(12)
-        for (const card of cards) {
-            expect(textOf(select('[data-listed-links]', card) ?? undefined)).toMatch(
-                /^3\d notes link here$/u
-            )
-            const description = textOf(select('[data-listed-description]', card) ?? undefined)
-            expect(description.endsWith('…')).toBe(true)
-            expect(description.length).toBeLessThanOrEqual(120)
-        }
-        // One switch for the two lists.
-        expect(selectAll('[data-list-view-switch]', first)).toHaveLength(1)
-        const second = await pageOf(2)
-        expect(selectAll('[data-most-linked]', second)).toHaveLength(0)
-        expect(selectAll('[data-list-view-switch]', second)).toHaveLength(1)
-    })
-
-    test('leads each letter to its first note, on every page', async () => {
-        const pages = [await pageOf(1), await pageOf(2)]
-        for (const page of pages) {
-            const letters = selectAll('[data-list-letters] li', page)
-            expect(letters).toHaveLength(27)
-            expect(selectAll('[data-list-letters] a', page)).toHaveLength(26)
-            expect(selectAll('[data-list-letters] [data-empty-letter]', page)).toHaveLength(1)
-        }
-        for (const link of selectAll('[data-list-letters] a', pages[1])) {
-            const [path, id] = String(link.properties['href']).split('#')
-            const target = pages[path?.endsWith('/page/2') === true ? 1 : 0]
-            const place = select(`[data-list] > #${id ?? ''}`, target)
-            expect(textOf(place ?? undefined).charAt(0)).toBe(textOf(link))
-        }
     })
 })
 

@@ -17,15 +17,11 @@ import type { CanonicalValue } from './canonical.ts'
 import {
     CONFIGURATION_FILE,
     configurationText,
-    isNeededProperty,
-    isPropertyName,
     isTopicTag,
     isVaultPath,
-    neededPropertyText,
     NOTE_TYPE_FORM,
     parseConfiguration,
     PATTERN_FORM,
-    PROPERTY_FORM,
     TAG_FORM
 } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
@@ -38,7 +34,6 @@ import {
     isAlwaysProposed,
     isNoteEdit,
     isPatternEdit,
-    isPropertyEdit,
     isReservedEdit,
     isThirdPartyEdit,
     isTopicEdit,
@@ -315,8 +310,7 @@ async function readConfiguration(
         namePatterns: configuration.namePatterns,
         excludedNoteTypes: configuration.excludedNoteTypes,
         thirdPartyNoteTypes: configuration.thirdPartyNoteTypes,
-        allRightsReservedNoteTypes: configuration.allRightsReservedNoteTypes,
-        privateProperties: configuration.privateProperties
+        allRightsReservedNoteTypes: configuration.allRightsReservedNoteTypes
     })
     // A folder of the deny list that the new lines of the journals moved is
     // denied at its new path, at the end of the list, and the next
@@ -495,8 +489,6 @@ export interface StoreSettings {
     readonly thirdPartyNoteTypes: readonly string[]
     /** The all-rights-reserved note types (R182): no guard either. */
     readonly allRightsReservedNoteTypes: readonly string[]
-    /** The private properties (R218): no guard either. */
-    readonly privateProperties: readonly string[]
 }
 
 /** What a read of the state gives along the way. */
@@ -642,8 +634,7 @@ async function readState(
         namePatterns: configuration.namePatterns,
         excludedNoteTypes: configuration.excludedNoteTypes,
         thirdPartyNoteTypes: configuration.thirdPartyNoteTypes,
-        allRightsReservedNoteTypes: configuration.allRightsReservedNoteTypes,
-        privateProperties: configuration.privateProperties
+        allRightsReservedNoteTypes: configuration.allRightsReservedNoteTypes
     })
     return {
         scan,
@@ -4262,15 +4253,6 @@ export const THIRD_PARTY_BY_THE_AUTHOR =
 export const RESERVED_BY_THE_AUTHOR =
     'the all-rights-reserved note types are set by the author in the publication center of Obsidian, never by an agent or the command line program'
 
-/**
- * Why an agent and the command line program cannot change the private
- * properties (R218): a `show` puts the values of a property on every page
- * that has it, so only the card of the publication center writes the two
- * edits, as for R179.
- */
-export const PROPERTIES_BY_THE_AUTHOR =
-    'the hidden properties are set by the author in the publication center of Obsidian, never by an agent or the command line program'
-
 /** An edit of the guards: its action and its path (a folder, or the vault path of a note). */
 export interface EditRequest {
     readonly action: EditAction
@@ -4603,8 +4585,6 @@ async function scansOfOneRead(
                 thirdPartyNoteTypes: [],
                 // Nor the all-rights-reserved note types (R182).
                 allRightsReservedNoteTypes: [],
-                // Nor the private properties (R218).
-                privateProperties: [],
                 // The guard of the names (R175): an edit of the patterns changes it.
                 namePatterns,
                 // The guard of the types (R176): only for an edit of the types.
@@ -4901,12 +4881,6 @@ async function checkEdit(
     if (isReservedEdit(action)) {
         // No guard either: it changes the class of the pages of the next deploy (R182).
         checkReservedEdit(context, action, path)
-        refuseOpenProposal(context, action, path, open)
-        return { removes: [], affects: [] }
-    }
-    if (isPropertyEdit(action)) {
-        // No guard either: it changes what the pages of the next deploy show (R218).
-        checkPropertyEdit(context, action, path)
         refuseOpenProposal(context, action, path, open)
         return { removes: [], affects: [] }
     }
@@ -5223,31 +5197,6 @@ function checkReservedEdit(context: EditContext, action: EditAction, name: strin
 }
 
 /**
- * Checks an edit of the private properties (R218): the path is the name of a
- * property; a `hide` names no property that a page needs, and none that the
- * list holds in any letter case and Unicode form; a `show` names an entry of
- * the list, as it is written. A name that no note has is no error: the entry
- * does nothing. The configuration must be written again with the same bytes in
- * both implementations (rule 8).
- */
-function checkPropertyEdit(context: EditContext, action: EditAction, name: string): void {
-    const { privateProperties } = context.configuration
-    if (!isPropertyName(name)) {
-        throw new Error(`"${name}" is not the name of a property. ${PROPERTY_FORM}`)
-    }
-    if (action === 'show') {
-        if (!privateProperties.includes(name)) {
-            throw new Error(`"${name}" is not an entry of the private properties`)
-        }
-    } else if (isNeededProperty(name)) {
-        throw new Error(neededPropertyText(name))
-    } else if (privateProperties.map(foldedForm).includes(foldedForm(name))) {
-        throw new Error(`"${name}" is already in the private properties`)
-    }
-    refuseInexactNumbers(context.configurationText)
-}
-
-/**
  * Checks an edit of the name patterns (R175): a `pattern` names a text that is
  * not empty and has no `/`, and that the list does not hold (in the composed
  * Unicode form); an `unpattern` names an entry of the list, as it is written.
@@ -5283,8 +5232,7 @@ function configurationWith(
         | 'namePatterns'
         | 'excludedNoteTypes'
         | 'thirdPartyNoteTypes'
-        | 'allRightsReservedNoteTypes'
-        | 'privateProperties',
+        | 'allRightsReservedNoteTypes',
     folders: readonly string[]
 ): string {
     // Also for an allow: TypeScript cannot tell 1.0 from 1 (rule 8).
@@ -5538,18 +5486,6 @@ function configurationAfter(context: EditContext, event: EditEvent): string | un
                 'allRightsReservedNoteTypes',
                 context.configuration.allRightsReservedNoteTypes.filter((one) => one !== event.path)
             )
-        // A file with no list has the list of the start (R218): the first edit writes it too.
-        case 'hide':
-            return configurationWith(context.configurationText, 'privateProperties', [
-                ...context.configuration.privateProperties,
-                event.path
-            ])
-        case 'show':
-            return configurationWith(
-                context.configurationText,
-                'privateProperties',
-                context.configuration.privateProperties.filter((one) => one !== event.path)
-            )
         case 'ignore':
         case 'unignore':
             // The guard of a canvas is the list of ignored paths (R129).
@@ -5683,9 +5619,6 @@ export async function edit(
     }
     if (isReservedEdit(request.action)) {
         throw new Error(RESERVED_BY_THE_AUTHOR)
-    }
-    if (isPropertyEdit(request.action)) {
-        throw new Error(PROPERTIES_BY_THE_AUTHOR)
     }
     return await withLock(device, editHolder(run), async (ownLock) => {
         const { owed, verified } = await prepareEdit(device, ownLock)
@@ -5890,9 +5823,7 @@ export const STORE_SETTING_ACTIONS = [
     'thirdparty',
     'unthirdparty',
     'reserved',
-    'unreserved',
-    'hide',
-    'show'
+    'unreserved'
 ] as const
 export type StoreSettingAction = (typeof STORE_SETTING_ACTIONS)[number]
 
@@ -5912,7 +5843,7 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
 } {
     if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
         throw new Error(
-            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise), the name patterns (pattern, unpattern), the excluded note types (type, untype), the third-party note types (thirdparty, unthirdparty), the all-rights-reserved note types (reserved, unreserved) and the private properties (hide, show)`
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise), the name patterns (pattern, unpattern), the excluded note types (type, untype), the third-party note types (thirdparty, unthirdparty) and the all-rights-reserved note types (reserved, unreserved)`
         )
     }
     // The ignore property of a note is an edit of the note, not a setting.

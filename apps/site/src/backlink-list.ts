@@ -1,7 +1,6 @@
 import { smallLetters } from '@dsebastien-website/resolver'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { PAGE_BUDGET } from './budgets.ts'
-import type { NoteTypeBadge } from './note-header.ts'
 import type { LinkContext } from './rendering/backlinks.ts'
 import type { Backlink } from './rendering/page.ts'
 
@@ -14,18 +13,13 @@ import type { Backlink } from './rendering/page.ts'
 /** How many backlinks a note page holds, at most (PERF-20). */
 export const BACKLINKS_ON_PAGE = PAGE_BUDGET.backlinks
 
-/** How many of them show at once: the others are in a fold of the same page (R213). */
-export const BACKLINKS_SHOWN = 10
-
 /** A backlink as a page shows it. */
 export interface ShownBacklink {
     /** The display title of the note that links. */
     title: string
     /** The canonical path of its page. */
     href: string
-    /** The note type of the note, when it has one: an entry with no sentence shows it (R213). */
-    type?: NoteTypeBadge | undefined
-    /** The sentence around each of its links: none when its links stand alone. */
+    /** The sentence around each of its links. */
     contexts: LinkContext[]
 }
 
@@ -35,16 +29,12 @@ export interface ShownBacklink {
  * as they are. Every text is compared by its code points, so two builds of one
  * content store give the same page on every system.
  *
- * @param noteOf the display title of a note, its note type and the day of its
- * last update (`2031-03-09`), as its title band shows them
+ * @param noteOf the display title of a note and the day of its last update
+ * (`2031-03-09`), as its title band shows them
  */
 export function backlinkList(
     backlinks: readonly Backlink[],
-    noteOf: (vaultPath: string) => {
-        title: string
-        updated: string
-        type?: NoteTypeBadge | undefined
-    }
+    noteOf: (vaultPath: string) => { title: string; updated: string }
 ): ShownBacklink[] {
     return backlinks
         .map((backlink) => {
@@ -58,10 +48,9 @@ export function backlinkList(
                 compareCodePoints(one.title, two.title) ||
                 compareCodePoints(one.backlink.vaultPath, two.backlink.vaultPath)
         )
-        .map(({ backlink, title, type }) => ({
+        .map(({ backlink, title }) => ({
             title,
             href: backlink.path,
-            type,
             contexts: backlink.contexts
         }))
 }

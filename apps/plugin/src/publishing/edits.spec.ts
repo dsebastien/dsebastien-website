@@ -8,7 +8,6 @@ import {
     isNoindexEdit,
     isClassEdit,
     isPatternEdit,
-    isPropertyEdit,
     isReservedEdit,
     isThirdPartyEdit,
     isTopicEdit,
@@ -236,7 +235,7 @@ describe('the strict read of edits.json', () => {
         [
             'an action that does not exist',
             textOf({ edits: [{ ...DENY, action: 'delete' }], published: 0 }),
-            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type, untype, thirdparty, unthirdparty, reserved, unreserved, hide or show'
+            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type, untype, thirdparty, unthirdparty, reserved or unreserved'
         ],
         [
             'a face that does not exist',
@@ -451,27 +450,6 @@ describe('the strict read of edits.json', () => {
                 published: 0
             }),
             'has a list "removes", which an edit of the all-rights-reserved note types never has'
-        ],
-        [
-            'a hide whose path is no name of a property (R218)',
-            textOf({
-                edits: [makeEvent({ ...DENY, action: 'hide', path: 'lent_to:' })],
-                published: 0
-            }),
-            'has a path that is not the name of a property'
-        ],
-        [
-            'a show with a list removes (R218)',
-            textOf({
-                edits: [
-                    {
-                        ...makeEvent({ ...DENY, action: 'show', path: 'lent_to' }),
-                        removes: ['Notes/One.md']
-                    }
-                ],
-                published: 0
-            }),
-            'has a list "removes", which an edit of the private properties never has'
         ],
         [
             'an untype that applied, which is always a proposal (R176)',
@@ -733,31 +711,6 @@ describe('the edits of the all-rights-reserved note types (R182)', () => {
             expect(isClassEdit(action)).toBe(true)
         }
         expect(isClassEdit('type')).toBe(false)
-    })
-})
-
-describe('the edits of the private properties (R218)', () => {
-    test('apply from every face, never a proposal, and name a property', () => {
-        const at = { device: 'garden-shed', time: '2031-06-01T12:00:00Z' } as const
-        const events = (
-            [
-                ['hide', 'Lent to: "x"'],
-                ['show', 'tags'],
-                ['hide', 'a/b']
-            ] as const
-        ).map(([action, path]) =>
-            makeEvent({ ...at, action, path, face: 'plugin', state: 'applied' })
-        )
-        const log: EditsLog = { edits: events, published: 0 }
-        expect(parseEdits(editsText(log))).toEqual(log)
-        for (const action of ['hide', 'show'] as const) {
-            for (const face of ['mcp-server', 'command-line', 'plugin'] as const) {
-                expect(isAlwaysProposed(action, face)).toBe(false)
-            }
-            expect(isPropertyEdit(action)).toBe(true)
-            expect(isClassEdit(action)).toBe(false)
-        }
-        expect(isPropertyEdit('ignore')).toBe(false)
     })
 })
 

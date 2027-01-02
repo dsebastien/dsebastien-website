@@ -403,8 +403,6 @@
                 "excludedNoteTypesAdded": ["herbs"],
                 "noindexRemoved": ["Journal"],
                 "noindexAdded": ["Garden"],
-                "privatePropertiesRemoved": [],
-                "privatePropertiesAdded": [],
                 "files": [
                     {
                         "path": ".gitattributes",
@@ -469,8 +467,6 @@
                 "excludedNoteTypesAdded": [],
                 "noindexRemoved": [],
                 "noindexAdded": [],
-                "privatePropertiesRemoved": [],
-                "privatePropertiesAdded": [],
                 "files": [
                     {
                         "path": "configuration.json",
@@ -1211,8 +1207,6 @@
                 "excludedNoteTypesAdded": [],
                 "noindexRemoved": [],
                 "noindexAdded": [],
-                "privatePropertiesRemoved": [],
-                "privatePropertiesAdded": [],
                 "files": [
                     {
                         "path": "configuration.json",
@@ -1365,8 +1359,6 @@
                 "excludedNoteTypesAdded": [],
                 "noindexRemoved": [],
                 "noindexAdded": [],
-                "privatePropertiesRemoved": [],
-                "privatePropertiesAdded": [],
                 "files": [
                     {
                         "path": "notes/A note.md",
@@ -1375,100 +1367,6 @@
                 ]
             },
             "text": "the state of the content store at 5555555555555555555555555555555555555555 is not the state that a commit of the tool sealed (6666666666666666666666666666666666666666): a commit that no tool wrote changed it (a push of someone else, or an edit by hand). Nothing is planned or published until you confirm it. What differs from the sealed state: manifest entries removed (2): \"10 Garden/A note.md\" (published to none), \"10 Garden/Another note.md\" (published to none) (a deploy of a takedown on this state took or takes their pages and files away, also of an entry that someone else removed); cleaned notes (1): notes/A note.md (removed). When you made or accept every change, confirm the state of commit 5555555555555555555555555555555555555555 (the command confirm-state --head 5555555555555555555555555555555555555555 or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store"
-        },
-        {
-            "name": "the private properties changed: a name in another letter case is the same property",
-            "head": "7777777777777777777777777777777777777777",
-            "base": "seal",
-            "sealed": "8888888888888888888888888888888888888888",
-            "sealedFiles": [
-                {
-                    "mode": "100644",
-                    "object": "d2fc220aa1a636badb78620a61f1a80bc4227d88",
-                    "path": "configuration.json"
-                }
-            ],
-            "headFiles": [
-                {
-                    "mode": "100644",
-                    "object": "b4b9dcfa5f4d8b1930426dd20a9725e8ff2a4dda",
-                    "path": "configuration.json"
-                }
-            ],
-            "texts": {
-                "d2fc220aa1a636badb78620a61f1a80bc4227d88": "{\n  \"denyList\": [],\n  \"privateProperties\": [\n    \"Lent_To\",\n    \"price\"\n  ]\n}\n",
-                "b4b9dcfa5f4d8b1930426dd20a9725e8ff2a4dda": "{\n  \"denyList\": [],\n  \"privateProperties\": [\n    \"lent_to\",\n    \"Shelf mark\"\n  ]\n}\n"
-            },
-            "difference": {
-                "head": "7777777777777777777777777777777777777777",
-                "base": "seal",
-                "sealed": "8888888888888888888888888888888888888888",
-                "entries": [],
-                "denyListRemoved": [],
-                "denyListAdded": [],
-                "namePatternsRemoved": [],
-                "namePatternsAdded": [],
-                "excludedNoteTypesRemoved": [],
-                "excludedNoteTypesAdded": [],
-                "noindexRemoved": [],
-                "noindexAdded": [],
-                "privatePropertiesRemoved": ["price"],
-                "privatePropertiesAdded": ["Shelf mark"],
-                "files": [
-                    {
-                        "path": "configuration.json",
-                        "change": "changed"
-                    }
-                ]
-            },
-            "text": "the state of the content store at 7777777777777777777777777777777777777777 is not the state that a commit of the tool sealed (8888888888888888888888888888888888888888): a commit that no tool wrote changed it (a push of someone else, or an edit by hand). Nothing is planned or published until you confirm it. What differs from the sealed state: properties that left the private properties, so the site shows them: \"price\"; properties added to the private properties: \"Shelf mark\"; files of the store: configuration.json (changed). When you made or accept every change, confirm the state of commit 7777777777777777777777777777777777777777 (the command confirm-state --head 7777777777777777777777777777777777777777 or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store"
-        },
-        {
-            "name": "an empty list of private properties comes after no list, which is the list of the start",
-            "head": "9999999999999999999999999999999999999999",
-            "base": "seal",
-            "sealed": "6666666666666666666666666666666666666666",
-            "sealedFiles": [
-                {
-                    "mode": "100644",
-                    "object": "73eab612b1fe2bc81e10bedc70edd6a86608b0fc",
-                    "path": "configuration.json"
-                }
-            ],
-            "headFiles": [
-                {
-                    "mode": "100644",
-                    "object": "72888600af3340f3896cafe07e1007f262807213",
-                    "path": "configuration.json"
-                }
-            ],
-            "texts": {
-                "73eab612b1fe2bc81e10bedc70edd6a86608b0fc": "{\n  \"denyList\": []\n}\n",
-                "72888600af3340f3896cafe07e1007f262807213": "{\n  \"denyList\": [],\n  \"privateProperties\": []\n}\n"
-            },
-            "difference": {
-                "head": "9999999999999999999999999999999999999999",
-                "base": "seal",
-                "sealed": "6666666666666666666666666666666666666666",
-                "entries": [],
-                "denyListRemoved": [],
-                "denyListAdded": [],
-                "namePatternsRemoved": [],
-                "namePatternsAdded": [],
-                "excludedNoteTypesRemoved": [],
-                "excludedNoteTypesAdded": [],
-                "noindexRemoved": [],
-                "noindexAdded": [],
-                "privatePropertiesRemoved": ["lent_to", "pledged_via"],
-                "privatePropertiesAdded": [],
-                "files": [
-                    {
-                        "path": "configuration.json",
-                        "change": "changed"
-                    }
-                ]
-            },
-            "text": "the state of the content store at 9999999999999999999999999999999999999999 is not the state that a commit of the tool sealed (6666666666666666666666666666666666666666): a commit that no tool wrote changed it (a push of someone else, or an edit by hand). Nothing is planned or published until you confirm it. What differs from the sealed state: properties that left the private properties, so the site shows them: \"lent_to\", \"pledged_via\"; files of the store: configuration.json (changed). When you made or accept every change, confirm the state of commit 9999999999999999999999999999999999999999 (the command confirm-state --head 9999999999999999999999999999999999999999 or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store"
         }
     ],
     "checks": [

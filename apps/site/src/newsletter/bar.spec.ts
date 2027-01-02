@@ -5,14 +5,12 @@ import {
     LEGACY_DISMISS_KEY,
     NEWSLETTER_KEY,
     remember,
-    SCROLL_AFTER,
     SHOW_AFTER,
     type BarView
 } from './bar.ts'
 
 // The rules of the newsletter bar (NEWS-01, decisions D51 and items 251 and
-// 326): it shows after a scroll of half a screen and 30 percent of the note,
-// never on a note that fits on the screen (issue 297), leaves before the footer
+// 326): it shows after 30 percent of the note, leaves before the footer
 // comes into view, and stays closed after a signup or a dismissal.
 
 /** A note of 2,000 pixels at 300 pixels from the top, a footer at 3,000, a screen of 600 and a bar of 90. */
@@ -42,17 +40,8 @@ describe('the newsletter bar', () => {
         expect(barStep(true, view(0), OPEN)).toEqual({ reached: true, shown: true })
     })
 
-    test('waits for a scroll of half a screen, also when 30 percent is on the first screen (issue 297)', () => {
-        const short = { noteHeight: 900 }
-        expect(SCROLL_AFTER).toBe(0.5)
-        expect(barStep(false, view(0, short), OPEN)).toEqual({ reached: false, shown: false })
-        expect(barStep(false, view(299, short), OPEN).shown).toBe(false)
-        expect(barStep(false, view(300, short), OPEN)).toEqual({ reached: true, shown: true })
-    })
-
-    test('never shows for a note that fits on the screen (issue 297)', () => {
-        expect(barStep(false, view(0, { noteHeight: 200 }), OPEN).shown).toBe(false)
-        expect(barStep(false, view(900, { noteHeight: 300 }), OPEN).shown).toBe(false)
+    test('shows at once for a note that fits on the screen', () => {
+        expect(barStep(false, view(0, { noteHeight: 200 }), OPEN).shown).toBe(true)
     })
 
     test('leaves before the footer comes into view', () => {

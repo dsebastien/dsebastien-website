@@ -104,41 +104,6 @@ html.folders-open {
     @apply bg-well text-primary;
 }
 
-/* The menu of a phone (issue 301, R219): the pages of the site, a line, then the name of the
-   folders with the button that reveals the current page. */
-.folders-menu {
-    @apply shrink-0 pt-2;
-}
-
-.folders-menu[hidden] {
-    display: none;
-}
-
-.folders-head {
-    @apply mt-2 flex min-h-11 items-center justify-between border-t border-border pt-2 pr-3 pl-4;
-}
-
-.folders-head .section-title {
-    @apply m-0;
-}
-
-/* On a low screen (a phone held sideways, or its keyboard open) the pages and the filter would
-   leave the tree no room: the panel of the menu scrolls as a whole, under its title bar. */
-@media (height < 32rem) {
-    .folders-drawer[data-menu] .folders-panel {
-        @apply overflow-y-auto overscroll-contain;
-        scroll-padding-top: 4rem;
-    }
-
-    .folders-drawer[data-menu] .folders-bar {
-        @apply sticky top-0 z-1 bg-surface;
-    }
-
-    .folders-drawer[data-menu] :is(.folders-nav, .folders-body) {
-        @apply flex-none overflow-visible;
-    }
-}
-
 /* The landmark fills the panel under its bar: the foot stays at the bottom while the rows come. */
 .folders-nav {
     @apply flex min-h-0 flex-1 flex-col;

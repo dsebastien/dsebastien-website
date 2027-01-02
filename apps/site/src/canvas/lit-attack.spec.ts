@@ -4,7 +4,6 @@ import { fromHtml } from 'hast-util-from-html'
 import { selectAll } from 'hast-util-select'
 import { toText } from 'hast-util-to-text'
 import type { Canvas } from './cleaned.ts'
-import { chipBox } from './layout.ts'
 import { EMPTY_CARD, NOT_PUBLISHED, renderCanvas, type CardOf } from './render.ts'
 
 // The attack review of issue 176 (a selected card lit with its edges and its
@@ -87,29 +86,28 @@ describe('the ends of an edge (data-cv-ends, attack 1 of the review of issue 176
     test('with withheld cards between overlapping cards, each number is the card at that place in the page', () => {
         const { root } = rendered()
         const cards = selectAll('[data-cv-card]', root)
-        const parts = selectAll('[data-cv-group],[data-cv-card],[data-cv-chip]', root)
         const byName = new Map(cards.map((card) => [nameOf(card), boxOf(card)]))
         const node = (id: string): string => {
             const one = CANVAS.nodes.find((each) => each.id === id)
-            if (one === undefined) return '?'
-            const box = one.type === 'withheld' ? chipBox(one) : one
-            return [box.x, box.y, box.width, box.height].map(String).join(' ')
+            return one === undefined
+                ? '?'
+                : [one.x, one.y, one.width, one.height].map(String).join(' ')
         }
         // The withheld cards and the groups are no card of the board.
         expect(cards).toHaveLength(6)
         const ends = selectAll('[data-cv-ends]', root).map((edge) =>
             String(edge.properties['dataCvEnds'])
                 .split(' ')
-                .map((at) => boxOf(parts[Number(at)] ?? root))
+                .map((at) => (at === '-1' ? '-1' : boxOf(cards[Number(at)] ?? root)))
         )
         expect(ends).toEqual([
-            [node('over'), node('hid1')],
+            [node('over'), '-1'],
             [node('under'), node('over')],
-            [node('top'), node('zone')],
-            [node('hid2'), node('link')],
-            [node('link'), node('bare')],
+            [node('top'), '-1'],
+            ['-1', node('link')],
+            [node('link'), '-1'],
             [node('void'), node('top')],
-            [node('hid1'), node('hid2')],
+            ['-1', '-1'],
             [node('top'), node('void')]
         ])
         expect(byName.get('Clay layer')).toBe(node('under'))
@@ -117,11 +115,12 @@ describe('the ends of an edge (data-cv-ends, attack 1 of the review of issue 176
 
     test('the numbers are places in the page only: no id of a node, nothing out of range', () => {
         const { root } = rendered()
-        const count = selectAll('[data-cv-group],[data-cv-card],[data-cv-chip]', root).length
+        const count = selectAll('[data-cv-card]', root).length
         for (const edge of selectAll('[data-cv-ends]', root)) {
             const value = String(edge.properties['dataCvEnds'])
-            expect(value).toMatch(/^\d+ \d+$/u)
+            expect(value).toMatch(/^-?\d+ -?\d+$/u)
             for (const at of value.split(' ').map(Number)) {
+                expect(at).toBeGreaterThanOrEqual(-1)
                 expect(at).toBeLessThan(count)
             }
         }
@@ -137,14 +136,16 @@ describe('the ends of an edge (data-cv-ends, attack 1 of the review of issue 176
         }
     })
 
-    test('a withheld card gives no more than the page shows: the place of its chip', () => {
+    test('a withheld card gives no more than the page showed before: a -1, as a group does', () => {
         const { html } = rendered()
         // "Not published": two chips, two items of the list, and the edges that lead to one
         // (a1, a7), as before the ticket; the board adds no text for them.
         const board = html.slice(html.indexOf('<figure'))
         expect(board.split(NOT_PUBLISHED)).toHaveLength(3)
-        // The mark of a chip has no value (issue 306): its number is its place on the board.
-        expect(board.match(/<g data-cv-chip>/gu)).toHaveLength(2)
+        // The withheld ends are -1, the same value as an end that is a group.
+        const values = [...board.matchAll(/data-cv-ends="([^"]*)"/gu)].map((match) => match[1])
+        expect(values).toContain('-1 -1')
+        expect(values.join(' ')).not.toMatch(/-[02-9]/u)
     })
 })
 

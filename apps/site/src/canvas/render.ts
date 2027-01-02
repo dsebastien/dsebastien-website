@@ -20,8 +20,6 @@ import {
     frameOf,
     GROUP_NAME,
     groupNameSize,
-    holds,
-    largestFirst,
     readingOrder,
     titleLines
 } from './layout.ts'
@@ -350,11 +348,7 @@ function colorClass(color: string | undefined): string {
  * with no size, a repeat is a cover. The address is the variant whose width
  * is the first at or above the width that the board draws, else the file.
  */
-function groupImage(
-    node: GroupNode,
-    image: GroupImage,
-    number: number
-): { pattern: string; box: string } {
+function groupImage(node: GroupNode, image: GroupImage, number: number): string {
     const { width, height } = image
     const sized = width !== undefined && height !== undefined && width > 0 && height > 0
     const style = node.backgroundStyle === 'repeat' && !sized ? 'cover' : node.backgroundStyle
@@ -379,9 +373,7 @@ function groupImage(
                   fit: ` preserveAspectRatio="xMidYMid ${style === 'ratio' ? 'meet' : 'slice'}"`
               }
     const place = `x="${String(node.x)}" y="${String(node.y)}"`
-    const pattern = `<pattern id="${id}" patternUnits="userSpaceOnUse" ${place} width="${tile.width}" height="${tile.height}"><image href="${escaped(href)}" width="${tile.width}" height="${tile.height}"${tile.fit}/></pattern>`
-    const box = `<rect ${place} width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="url(#${id})"/>`
-    return { pattern, box }
+    return `<pattern id="${id}" patternUnits="userSpaceOnUse" ${place} width="${tile.width}" height="${tile.height}"><image href="${escaped(href)}" width="${tile.width}" height="${tile.height}"${tile.fit}/></pattern><rect ${place} width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="url(#${id})"/>`
 }
 
 /** The frame of a board, with room above it for the name of a group in the far view. */
@@ -410,14 +402,17 @@ function titleText(title: string, box: Box): string {
 }
 
 /**
- * The numbers of nodes for the light of the board (issues 176 and 306): the
- * place of each one among the groups, the cards and the chips of the board
- * (`data-cv-group`, `data-cv-card`, `data-cv-chip`), in the drawing order.
- * The number of a chip says no more than the chip, which the board draws.
+ * The two ends of an edge for the lit neighborhood of a card (issue 176): the
+ * number of each end among the cards of the board (`data-cv-card`, in the
+ * drawing order), and `-1` for an end that is no card (a group, a withheld
+ * card). So nothing of a withheld card is in it.
  */
-function numbersOf(drawn: readonly CanvasNode[]): (nodes: readonly CanvasNode[]) => string {
-    const number = new Map(drawn.map((node, index) => [node, index]))
-    return (nodes) => nodes.map((node) => String(number.get(node))).join(' ')
+function endsOf(drawn: readonly CanvasNode[]): (edge: CanvasEdge) => string {
+    const number = new Map(
+        drawn.filter((node) => node.type !== 'withheld').map((node, index) => [node.id, index])
+    )
+    return (edge) =>
+        [edge.fromNode, edge.toNode].map((id) => String(number.get(id) ?? -1)).join(' ')
 }
 
 /** The value of the mark of a card on the board: its address, when it has one (issue 177). */
@@ -446,26 +441,15 @@ function board(
     const boxOf = (node: CanvasNode): CanvasNode | ReturnType<typeof chipBox> =>
         node.type === 'withheld' ? chipBox(node) : node
     const parts: string[] = []
-    const groups = largestFirst(canvas.nodes.filter((node) => node.type === 'group'))
-    const cards = drawingOrder(
-        reading.filter((node) => node.type !== 'group'),
-        canvas.nodes
-    )
-    const drawn = [...groups, ...cards]
-    const numbers = numbersOf(drawn)
-    for (const node of groups) {
+    for (const node of canvas.nodes) {
+        if (node.type !== 'group') continue
         const image = node.background === undefined ? undefined : page.imageOf?.(node.background)
-        let behind = ''
         if (image !== undefined) {
             images += 1
-            const { pattern, box } = groupImage(node, image, images)
-            parts.push(pattern)
-            behind = box
+            parts.push(groupImage(node, image, images))
         }
-        // The group names what it holds, for its light; its whole box takes the pointer (issue 306).
-        const held = drawn.filter((one) => holds(node, one))
         parts.push(
-            `<g data-cv-group="${numbers(held)}">${behind}<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none" pointer-events="all"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
+            `<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
         )
         if (node.label !== undefined && node.label !== '') {
             // Near, the label above the group; far, its name as large as the group allows (D22).
@@ -475,42 +459,42 @@ function board(
                 `<text x="${String(node.x)}" y="${String(node.y - Math.round(size / 4))}" fill="currentColor" font-size="${String(size)}" font-weight="600" data-cv-far>${escaped(node.label)}</text>`
             )
         }
-        parts.push('</g>')
     }
+    const cards = drawingOrder(
+        reading.filter((node) => node.type !== 'group'),
+        canvas.nodes
+    )
+    const ends = endsOf(cards)
     const leads = leadsIdsOf(canvas, reading)
     const addresses = addressesOf(canvas, listedOf(canvas, reading))
-    // An edge takes no pointer: under it are a card, a group or the ground (issue 306).
-    const edges: string[] = []
     for (const edge of canvas.edges) {
         const from = byId.get(edge.fromNode)
         const to = byId.get(edge.toNode)
         if (from === undefined || to === undefined) continue
         const path = edgePath(boxOf(from), boxOf(to), edge.fromSide, edge.toSide)
         const paint = stroke(edge.color)
-        edges.push(
-            `<g data-cv-ends="${numbers([from, to])}"><g${colorClass(edge.color)}><path data-canvas-edge d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
+        parts.push(
+            `<g${colorClass(edge.color)}><path data-canvas-edge data-cv-ends="${ends(edge)}" d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
         )
         if ((edge.toEnd ?? 'arrow') === 'arrow') {
-            edges.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
+            parts.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
         }
         if (edge.fromEnd === 'arrow') {
-            edges.push(`<path d="${arrowHead(path.from, path.fromSide)}" fill="${paint}"/>`)
+            parts.push(`<path d="${arrowHead(path.from, path.fromSide)}" fill="${paint}"/>`)
         }
-        edges.push('</g>')
+        parts.push('</g>')
         if (edge.label !== undefined && edge.label !== '') {
-            edges.push(
+            parts.push(
                 `<text x="${String(path.middle.x)}" y="${String(path.middle.y)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${escaped(edge.label)}</text>`
             )
         }
-        edges.push('</g>')
     }
-    if (edges.length > 0) parts.push(`<g pointer-events="none">${edges.join('')}</g>`)
     for (const node of cards) {
         if (node.type === 'withheld') {
             const chip = chipBox(node)
             parts.push(
-                `<g data-cv-chip><rect data-canvas-chip x="${String(chip.x)}" y="${String(chip.y)}" width="${String(chip.width)}" height="${String(chip.height)}" rx="${String(chip.height / 2)}" class="cv-chip"/>`,
-                `<text x="${String(chip.x + chip.width / 2)}" y="${String(chip.y + chip.height / 2)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${NOT_PUBLISHED}</text></g>`
+                `<rect data-canvas-chip x="${String(chip.x)}" y="${String(chip.y)}" width="${String(chip.width)}" height="${String(chip.height)}" rx="${String(chip.height / 2)}" class="cv-chip"/>`,
+                `<text x="${String(chip.x + chip.width / 2)}" y="${String(chip.y + chip.height / 2)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${NOT_PUBLISHED}</text>`
             )
             continue
         }

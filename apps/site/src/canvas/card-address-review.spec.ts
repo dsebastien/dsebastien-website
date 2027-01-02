@@ -122,11 +122,9 @@ describe('what the address of a card makes visible (attack 1)', () => {
         const { html } = await formsOf({
             nodes: [
                 { id: 'Fern', type: 'text', text: 'Big fern', x: 0, y: 0, ...BOX },
-                { id: 'fern', type: 'text', text: 'Small fern', x: 400, y: 0, ...BOX },
-                // A card with no address: a card with no connection dims nothing (issue 306).
-                { id: 'the moss', type: 'text', text: 'Moss', x: 800, y: 0, ...BOX }
+                { id: 'fern', type: 'text', text: 'Small fern', x: 400, y: 0, ...BOX }
             ],
-            edges: [{ id: 'e', fromNode: 'fern', toNode: 'the moss' }]
+            edges: []
         })
         expect(idsOf(html).filter((id) => id.startsWith('card-'))).toEqual([
             'card-Fern',

@@ -21,22 +21,6 @@ export type TitleRow =
     | readonly [text: string, path: string, type: string]
     | readonly [text: string, path: string, type: string, aliasOf: string]
 
-/**
- * A row of a part that is no title (issue 300): the description of the note of
- * a path. It has two cells, so a reader of the index that knows only titles
- * (an open page of an older build, the MCP server before its next deployment)
- * leaves it out and still finds every title.
- */
-export type DescriptionRow = readonly [path: string, description: string]
-
-/** A row of a part of the title index. */
-export type PartRow = TitleRow | DescriptionRow
-
-/** True for a row of a title or an alias. */
-export function isTitleRow(row: PartRow): row is TitleRow {
-    return row.length !== 2
-}
-
 /** A title that answers a query. */
 export interface TitleMatch {
     readonly text: string
@@ -45,8 +29,6 @@ export interface TitleMatch {
     readonly type?: string
     /** When the text is an alias: the display title of its note. */
     readonly aliasOf?: string
-    /** The description that the note writes, cut for a list (issue 300). */
-    readonly description?: string
 }
 
 /** The most titles that a query shows. */
@@ -75,12 +57,6 @@ export interface TitleEntry {
     readonly aliases: readonly string[]
     /** The singular label of the note type, empty when the note has none. */
     readonly type: string
-    /**
-     * The description of the note as a list shows it, when it has one. The
-     * index takes it only when the filter of the properties shows the key
-     * `description` (business rule 14).
-     */
-    readonly description?: string | undefined
 }
 
 /** The parts of the title index. */
@@ -91,15 +67,12 @@ export interface TitleIndex {
      * when it was split by one more letter and keeps its best rows only.
      */
     readonly keys: Readonly<Record<string, boolean>>
-    /** The rows of each part, by key: its titles, then the descriptions of their notes. */
-    readonly parts: ReadonlyMap<string, readonly PartRow[]>
+    /** The rows of each part, by key. */
+    readonly parts: ReadonlyMap<string, readonly TitleRow[]>
 }
 
 /** The key of the property of the aliases of a note. */
 const ALIASES = 'aliases'
-
-/** The key of the property of the description of a note. */
-const DESCRIPTION = 'description'
 
 /** The fewest letters of a key: a query of one letter loads no part. */
 const SHORTEST_KEY = 2
@@ -109,7 +82,7 @@ const LONGEST_KEY = 8
 /**
  * The parts of the title index of these notes.
  *
- * @param options.partBytes the most characters of the JSON text of the titles of a part
+ * @param options.partBytes the most characters of the JSON text of a part
  * @param options.rowsOfSplitPart the rows that a split part keeps: the best for a query of its key alone
  * @param options.isShown the filter of the properties, as the properties panel reads it (issue 100)
  */
@@ -120,19 +93,7 @@ export function titleIndexOf(
     const partBytes = options.partBytes ?? 96_000
     const kept = options.rowsOfSplitPart ?? 200
     // The aliases are a property: the same filter as the panel decides whether they reach the index.
-    const isShown = options.isShown ?? isShownProperty
-    const withAliases = isShown(ALIASES)
-    const descriptions = new Map<string, string>()
-    for (const { path, description } of isShown(DESCRIPTION) ? entries : []) {
-        if (description !== undefined) descriptions.set(path, description)
-    }
-    const withDescriptions = (titles: readonly TitleRow[]): PartRow[] => [
-        ...titles,
-        ...[...new Set(titles.map((row) => row[1]))].flatMap((path): DescriptionRow[] => {
-            const description = descriptions.get(path)
-            return description === undefined ? [] : [[path, description]]
-        })
-    ]
+    const withAliases = (options.isShown ?? isShownProperty)(ALIASES)
     const rows: { row: TitleRow; words: string[] }[] = []
     for (const entry of entries) {
         const words = foldedWords(entry.title)
@@ -147,7 +108,7 @@ export function titleIndexOf(
         }
     }
     const keys: Record<string, boolean> = {}
-    const parts = new Map<string, PartRow[]>()
+    const parts = new Map<string, TitleRow[]>()
     const letters = (word: string): string[] => Array.from(word)
     const childrenOf = (key: string, members: typeof rows): Map<string, typeof rows> => {
         const size = letters(key).length
@@ -174,7 +135,7 @@ export function titleIndexOf(
         const all = members.map((member) => member.row)
         if (JSON.stringify(all).length <= partBytes) {
             keys[key] = true
-            parts.set(key, withDescriptions(all))
+            parts.set(key, all)
             return
         }
         // The best rows for the key alone: a word that is the key, then the shortest text.
@@ -189,7 +150,7 @@ export function titleIndexOf(
             .slice(0, kept)
             .map((member) => member.row)
         keys[key] = false
-        parts.set(key, withDescriptions(best))
+        parts.set(key, best)
         if (letters(key).length >= LONGEST_KEY) return
         for (const [child, list] of childrenOf(key, members)) {
             place(child, list)
@@ -265,7 +226,7 @@ export function partOf(
 /** The titles that answer a query, the best first, one per note, at most `limit`. */
 export function matchTitles(
     query: string,
-    rows: readonly PartRow[],
+    rows: readonly TitleRow[],
     limit = TITLES_SHOWN
 ): TitleMatch[] {
     const words = foldedWords(query)
@@ -273,12 +234,7 @@ export function matchTitles(
         return []
     }
     const found: { row: TitleRow; rank: number }[] = []
-    const descriptions = new Map<string, string>()
     for (const row of rows) {
-        if (!isTitleRow(row)) {
-            descriptions.set(row[0], row[1])
-            continue
-        }
         const rank = rankOf(foldedWords(row[0]), words)
         if (rank !== undefined) {
             found.push({ row, rank })
@@ -298,13 +254,11 @@ export function matchTitles(
         if (seen.has(row[1])) continue
         seen.add(row[1])
         const [text, path, type] = row
-        const description = descriptions.get(path)
         matches.push({
             text,
             path,
             ...(type === '' ? {} : { type }),
-            ...(row.length === 4 ? { aliasOf: row[3] } : {}),
-            ...(description === undefined ? {} : { description })
+            ...(row.length === 4 ? { aliasOf: row[3] } : {})
         })
         if (matches.length === limit) break
     }

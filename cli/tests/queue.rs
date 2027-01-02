@@ -2084,51 +2084,32 @@ fn a_publication_larger_than_the_limit_of_the_system_for_arguments_is_possible()
     assert_eq!(setup.git(&["status", "--porcelain"]), "");
 }
 
-/// The scan lists each folder of the vault one time per run (issue 69), not
-/// again for each note of it. A limit of 3 s for 6,000 notes failed on a
-/// machine five times slower with no change of the scan (issue 308), so the
-/// test compares the growth of the time of `status` with the debug build: for
-/// four times the notes it is 2 times as long, and was 18 times as long when
-/// the folder was listed for each note. Not on Windows: its hosted runner reads
-/// the small files at a speed that changes from run to run; the Linux run
-/// guards the rule.
+/// The scan lists each folder of the vault one time per run (issue 69). When it
+/// listed the folder of each note again, `status` on 6,000 notes in one folder
+/// took about 7 s with the debug build. It now takes far less than the budget,
+/// which leaves room for a slow runner. Not on Windows: its hosted runner writes
+/// and reads 6,000 small files at a speed that changes from run to run, and the
+/// budget of time failed there with no change of the scan; the Linux run guards
+/// the rule.
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "a comparison of times: the file speed of the Windows runner varies too much"
+    ignore = "a budget of time: the file speed of the Windows runner varies too much"
 )]
 fn the_time_of_a_scan_grows_with_the_number_of_notes_in_a_folder_not_with_its_square() {
-    let setup_with = |notes: u32| {
-        let setup = Setup::scenario(&json!({ "vault": {}, "denyList": [] }));
-        fs::create_dir(setup.vault.join("Big")).expect("the folder can be made");
-        for index in 0..notes {
-            fs::write(setup.vault.join(format!("Big/{index:04}.md")), "Text\n")
-                .expect("the note is written");
-        }
-        setup
-    };
-    let time_of = |setup: &Setup, notes: u32| {
-        let start = std::time::Instant::now();
-        let queue = setup.status();
-        let time = start.elapsed();
-        assert_eq!(queue["counts"]["new"], notes);
-        time
-    };
-    let (small, large) = (setup_with(500), setup_with(2_000));
-
-    // The best of three runs at each size: a busy machine slows one run, rarely
-    // all three. The first run of the large one within the limit settles it.
-    let one = (0..3).map(|_| time_of(&small, 500)).min().expect("a run");
-    let limit = one * 8 + std::time::Duration::from_millis(50);
-    let mut runs = Vec::new();
-    while runs.len() < 3 && !runs.iter().any(|time| *time < limit) {
-        runs.push(time_of(&large, 2_000));
+    let setup = Setup::scenario(&json!({ "vault": {}, "denyList": [] }));
+    fs::create_dir(setup.vault.join("Big")).expect("the folder can be made");
+    for index in 0..6_000 {
+        fs::write(setup.vault.join(format!("Big/{index:04}.md")), "Text\n")
+            .expect("the note is written");
     }
 
-    assert!(
-        runs.iter().any(|time| *time < limit),
-        "500 notes: {one:?}, 2,000 notes: {runs:?}"
-    );
+    let start = std::time::Instant::now();
+    let queue = setup.status();
+    let time = start.elapsed();
+
+    assert_eq!(queue["counts"]["new"], 6_000);
+    assert!(time.as_secs_f64() < 3.0, "{time:?}");
 }
 
 /// Two publications on one copy must not share a file of paths.

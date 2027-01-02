@@ -206,10 +206,7 @@ export async function mountFolderTree(
         return loading
     }
 
-    /**
-     * Scrolls the box of the tree, never the page, so that this row is in its middle. On a low
-     * screen the menu of a phone scrolls as a whole (`drawer.css`), and this box does not.
-     */
+    /** Scrolls the box of the tree, never the page, so that this row is in its middle. */
     const scrollTreeTo = (row: HTMLElement): void => {
         const box = tree.parentElement
         if (box === null) return
@@ -237,10 +234,7 @@ export async function mountFolderTree(
         const item = document.createElement('li')
         item.setAttribute('role', 'treeitem')
         item.setAttribute('aria-expanded', 'false')
-        // The name for a screen reader and for voice control starts with the
-        // visible text: the name of the folder, a space, the count (WCAG
-        // 2.5.3, issue 297). The space of the row is for this text only.
-        item.setAttribute('aria-label', `${node.name} ${counted(node.count, 'note', 'notes')}`)
+        item.setAttribute('aria-label', `${node.name}, ${counted(node.count, 'note', 'notes')}`)
         item.tabIndex = -1
         const row = document.createElement('div')
         row.className = 'folder-row'
@@ -250,7 +244,7 @@ export async function mountFolderTree(
         const count = document.createElement('span')
         count.className = 'folder-count'
         count.textContent = node.count.toLocaleString('en')
-        row.append(chevron(), name, ' ', count)
+        row.append(chevron(), name, count)
         item.append(row)
         folders.set(item, node)
         return item
@@ -591,8 +585,6 @@ export async function mountFolderTree(
             scrollTreeTo(current)
             enter(current)
             current.focus({ preventScroll: true })
-            // A box that does not scroll is in one that does.
-            current.scrollIntoView({ block: 'nearest' })
         }
         // A note that a filter found shows already: no file of notes to wait for.
         if (!listed.has(folder)) focusCurrent()

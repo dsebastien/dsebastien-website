@@ -473,8 +473,7 @@ describe('the music notation of a note page', () => {
             page.evaluate(() => document.documentElement.dataset['theme'])
         const before = await ink()
         const first = await mode()
-        await page.locator('[data-appearance-button]').click()
-        await page.locator('.appearance-choice:has([data-mode-choice]:not(:checked))').click()
+        await page.locator('[data-mode-switch]').first().click()
         await page.waitForFunction(
             (was) => document.documentElement.dataset['theme'] !== was,
             first
@@ -674,7 +673,7 @@ describe('the music notation of a note page', () => {
                 const before = await look()
                 // The mode switch is under the block: the script of the test presses it.
                 await page.evaluate(() => {
-                    document.querySelector<HTMLElement>('[data-mode-choice]:not(:checked)')?.click()
+                    ;(document.querySelector('[data-mode-switch]') as HTMLElement).click()
                 })
                 await page.waitForTimeout(1_000)
                 const after = await look()

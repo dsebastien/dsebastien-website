@@ -269,14 +269,16 @@ test.describe('the cards of a list page (issue 226)', () => {
 
 /**
  * The control that gives the next mode, found by its role and its name: the
- * radio of that mode in the panel of the Appearance button (issue 138, R219),
- * which opens first.
+ * mode button of the header, or, on a phone (issue 138), the radio of that
+ * mode in the panel of the Appearance button, which opens first.
  */
 async function modeSwitch(
     page: Page,
     next: 'light' | 'dark'
 ): Promise<ReturnType<Page['getByRole']>> {
+    const button = page.getByRole('button', { name: `Switch to the ${next} mode` })
     const appearance = page.getByRole('button', { name: 'Appearance' })
+    if (await button.isVisible()) return button
     await expect(appearance).toBeVisible()
     await appearance.click()
     const radio = page
@@ -390,28 +392,20 @@ test.describe('the reader mode', () => {
             await expect(page.locator('#more-sheet')).toBeHidden()
         }
         // The mode holds on another note page from its first paint, and leaves the parts there.
-        await page.goto(PAGES.short)
+        await page.goto(PAGES.person)
         await expect(root).toHaveAttribute('data-reader', 'on')
         await expect(page.locator('[data-properties]')).toBeHidden()
         // The related content stays (decision of the author of 2026-12-11): a
         // reader who reads in the reader mode still wants the notes around this one.
-        // "Part of" and "Read next" stay too (R213).
-        const around = [
-            '[data-note-lead]',
-            '[data-read-next]',
-            '[data-related]',
-            '[data-backlinks]'
-        ]
-        for (const selector of around) {
-            await expect(page.locator(selector), selector).toBeVisible()
-        }
+        await expect(page.locator('[data-related]')).toBeVisible()
+        await expect(page.locator('[data-backlinks]')).toBeVisible()
         // They and the end line take the width of the text.
         const right = (selector: string) =>
             page
                 .locator(selector)
                 .evaluate((node) => Math.round(node.getBoundingClientRect().right))
         const text = await right('.note-text')
-        for (const selector of ['[data-reader-end]', ...around]) {
+        for (const selector of ['[data-reader-end]', '[data-related]', '[data-backlinks]']) {
             expect(Math.abs((await right(selector)) - text), selector).toBeLessThanOrEqual(1)
         }
         await page.locator('[data-note-title]').click()
@@ -1386,104 +1380,24 @@ test.describe('the motion of the site', () => {
         await expect(button).toHaveAttribute('aria-pressed', 'false')
     })
 
-    test('the change of the mode reveals the new mode and keeps the choice', async ({ page }) => {
+    test('the change of the mode reveals the new mode and keeps the choice', async ({
+        page
+    }, info) => {
         await openMoving(page, 'short')
         const before = await page.evaluate(() => document.documentElement.dataset['theme'])
         const after = before === 'dark' ? 'light' : 'dark'
-        await page.locator('[data-appearance-button]').click()
-        await page.locator(`label:has([data-mode-choice][value="${after}"])`).click()
-        await expect(page.locator(`[data-mode-choice][value="${after}"]`)).toBeChecked()
+        if (isDesktop(info.project.name)) {
+            await page.locator('button[data-mode-switch]').click()
+        } else {
+            // A phone changes the mode in its Appearance panel.
+            await page.locator('[data-appearance-button]').click()
+            await page.locator(`label:has([data-mode-choice][value="${after}"])`).click()
+            await expect(page.locator(`[data-mode-choice][value="${after}"]`)).toBeChecked()
+        }
         await expect(page.locator('html')).toHaveAttribute('data-theme', after)
         expect(await page.evaluate(() => localStorage.getItem('mode'))).toBe(after)
         await expect(page.locator('html')).not.toHaveAttribute('data-motion-reveal')
     })
-})
-
-// Issue 299 (R213): "Part of" and "In short" are right under the title, "Read
-// next" is right after the text, at every width.
-test.describe('the lead and "Read next" of a note page', () => {
-    /** A book with a description that its text does not hold. */
-    const DESCRIBED = '/20+Library/20.04+Books/Seeds+of+Time+(Book)'
-
-    for (const width of [320, 390, 768, 1280]) {
-        test(`keep their place at ${String(width)} px, and move nothing`, async ({
-            page
-        }, info) => {
-            // Firefox and WebKit report no layout shift: their list stays empty.
-            await page.addInitScript(() => {
-                const shifts: number[] = []
-                Reflect.set(window, 'shifts', shifts)
-                if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift')) return
-                new PerformanceObserver((entries) => {
-                    for (const entry of entries.getEntries()) {
-                        shifts.push(Number(Reflect.get(entry, 'value')))
-                    }
-                }).observe({ type: 'layout-shift', buffered: true })
-            })
-            await page.setViewportSize({ width, height: 900 })
-            for (const [path, part] of [
-                [PAGES.short, '[data-part-of]'],
-                [DESCRIBED, '[data-in-short]']
-            ] as const) {
-                await page.goto(path, { waitUntil: 'load' })
-                await settle(page)
-                await expect(page.locator(part)).toBeVisible()
-                expect(await outsideTheScreen(page), path).toEqual([])
-                const boxOf = async (selector: string) => {
-                    const box = await page.locator(selector).first().boundingBox()
-                    if (box === null) throw new Error(`${selector} has no box on ${path}`)
-                    return box
-                }
-                const band = await boxOf('.title-band')
-                const lead = await boxOf('[data-note-lead]')
-                const text = await boxOf('[data-note-body]')
-                // Only the space of the layout is between the title band and the lead.
-                expect(lead.y - (band.y + band.height)).toBeLessThanOrEqual(33)
-                expect(lead.y + lead.height).toBeLessThan(text.y)
-                expect(Math.abs(lead.x - text.x)).toBeLessThanOrEqual(1)
-                // The book has no related note, so no "Read next".
-                if (path === PAGES.short) {
-                    const next = await boxOf('[data-read-next]')
-                    expect(next.y).toBeGreaterThan(text.y + text.height)
-                }
-                if (!isDesktop(info.project.name)) {
-                    for (const link of await page
-                        .locator(':is([data-part-of], [data-read-next]) a')
-                        .all()) {
-                        expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-                    }
-                }
-                const shifts = await page.evaluate(() => Reflect.get(window, 'shifts') as number[])
-                const total = shifts.reduce((sum, value) => sum + value, 0)
-                expect(total, path).toBeLessThanOrEqual(0.02)
-            }
-        })
-    }
-})
-
-// Issue 304 (R214): the next film of the same director, with a name of one long
-// word: the card stays on the screen at every width, and it is a target for a finger.
-test('"Read next" names the next note of the collection, and a long name stays in the card', async ({
-    page
-}, info) => {
-    const card = page.locator('[data-read-next] a')
-    const why = page.locator('[data-read-next] [data-related-why]')
-    for (const width of [320, 390, 768, 1280]) {
-        await page.setViewportSize({ width, height: 900 })
-        await page.goto('/20+Library/20.01+Films/The+Lantern+Keeper+(2019)', { waitUntil: 'load' })
-        await settle(page)
-        await expect(why).toHaveText('Same director: Ada Quillfeather')
-        await why.evaluate((node) => {
-            node.textContent = `Same director: ${'Quillfeather'.repeat(12)}`
-        })
-        expect(await outsideTheScreen(page), String(width)).toEqual([])
-        const [outer, inner] = [await card.boundingBox(), await why.boundingBox()]
-        if (outer === null || inner === null) throw new Error('the card has no box')
-        expect(inner.x + inner.width, String(width)).toBeLessThanOrEqual(outer.x + outer.width)
-        if (!isDesktop(info.project.name)) expect(outer.height).toBeGreaterThanOrEqual(44)
-    }
-    await card.click()
-    await expect(page.locator('[data-note-title]')).toHaveText('The Quiet Orchard (2021)')
 })
 
 test.describe('the backlinks', () => {
@@ -1495,20 +1409,6 @@ test.describe('the backlinks', () => {
         await link.click()
         await page.waitForURL((url) => url.pathname === new URL(href ?? '/', page.url()).pathname)
         await expect(page.locator(`main a[href="${PAGES.hub}"]`).first()).toBeAttached()
-    })
-
-    // Issue 299 (R213): ten show, the others of the page are in a fold.
-    test('the fold opens with the keyboard and shows the other backlinks', async ({ page }) => {
-        await openPage(page, 'hub', 'dark')
-        const entries = page.locator('[data-backlinks] [data-backlink]')
-        await expect(entries).toHaveCount(50)
-        await expect(entries.nth(9)).toBeVisible()
-        await expect(entries.nth(10)).toBeHidden()
-        const summary = page.locator('[data-backlinks-fold] > summary')
-        await expect(summary).toHaveText(/Show 40 more/u)
-        await summary.focus()
-        await page.keyboard.press('Enter')
-        await expect(entries.nth(49)).toBeVisible()
     })
 
     test('the hub note leads to the page of all its backlinks', async ({ page }) => {
@@ -1769,7 +1669,8 @@ test.describe('with no script', () => {
             const answer = await page.goto(PAGES[type])
             expect(answer?.status()).toBe(statusOf(type))
             await expect(page.locator('main')).toBeVisible()
-            await expect(page.locator('[data-appearance]')).toBeHidden()
+            await expect(page.locator('[data-mode-switch]')).toBeHidden()
+            await expect(page.locator('[data-design-switch]')).toBeHidden()
             await expect(page.locator('[data-reader-toggle="band"]')).toBeHidden()
             for (const button of await page.locator('[data-sheet-button]').all()) {
                 await expect(button).toBeHidden()

@@ -15,7 +15,6 @@ import {
     FOLDER_NOTE,
     HOME_FAMILY_NOTES,
     NOTES,
-    TOPIC_MAP,
     ORIGIN,
     SIGNUP_SENT,
     barBecomes,
@@ -41,7 +40,7 @@ const site = useBrowserSite()
 describe('the built site in a browser', () => {
     test('builds', () => {
         expect(site.exitCode).toBe(0)
-        expect(site.paths.size).toBe([...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP].length)
+        expect(site.paths.size).toBe(NOTES.length + HOME_FAMILY_NOTES.length)
     })
 
     test(
@@ -193,7 +192,7 @@ describe('the built site in a browser', () => {
     // part of the shared script (issue 232) that the page names.
     test('the gone page sends its view as /410', async () => {
         const shared = /<script defer src="([^"]+)" data-parts="([^"]*)">/u.exec(site.gonePage)
-        expect(shared?.[2]).toBe('gone-view cta random mode-switch')
+        expect(shared?.[2]).toBe('gone-view cta mode-switch')
         const file = join(site.dist ?? '', ...(shared?.[1] ?? '-').split('/'))
         expect(await Bun.file(file).text()).toContain(pageViewScript('gone'))
     })
@@ -556,9 +555,11 @@ describe('the view of a list page in a browser (issue 227)', () => {
                     switchShows: false
                 })
                 expect(await page.locator('[data-listed-note]').count()).toBeGreaterThan(0)
-                // The Appearance button takes no place with no script (NAV-20): with one, it
-                // keeps it from the first paint, invisible until it runs, so nothing moves (R57).
-                expect(await page.locator('[data-appearance]').boundingBox()).toBeNull()
+                // The switches of the header take no place with no script (NAV-20): with one, they
+                // keep it from the first paint, invisible until it runs, so nothing moves (R57).
+                for (const control of ['[data-design-switch]', '[data-mode-switch]']) {
+                    expect(await page.locator(control).boundingBox(), control).toBeNull()
+                }
                 await context.close()
             },
             BROWSER_TEST_LIMIT_MS
@@ -747,108 +748,6 @@ describe('the search form of the home page in a browser (R101)', () => {
     }, 30_000)
 })
 
-// R219: one tap to a random note, never the page that the reader is on.
-describe('the random note in a browser (issue 301)', () => {
-    test('opens from the home page, then from the end of each note, always another note', async () => {
-        const traffic = noTraffic()
-        const context = await contextOf(traffic)
-        const page = await context.newPage()
-        await page.goto(`${ORIGIN}/`)
-        let here = '/'
-        for (let pick = 0; pick < 6; pick += 1) {
-            await page.locator('main [data-random-note]').click()
-            await page.waitForURL((url) => url.pathname !== here)
-            here = new URL(page.url()).pathname
-            expect(await page.locator('main h1[data-note-title]').count(), here).toBe(1)
-        }
-        expect(traffic.violations).toEqual([])
-        expect(traffic.refused).toEqual([])
-        await context.close()
-    })
-
-    test('opens from the palette by the same files, and loads no part of the title index', async () => {
-        const traffic = noTraffic()
-        const context = await contextOf(traffic)
-        const page = await context.newPage()
-        const asked: string[] = []
-        page.on('request', (request) => asked.push(new URL(request.url()).pathname))
-        await page.goto(`${ORIGIN}/`)
-        await page.keyboard.press('Control+k')
-        await page.locator('dialog[open] input').fill('> random')
-        await page.keyboard.press('Enter')
-        await page.waitForURL((url) => url.pathname !== '/')
-        expect(await page.locator('main h1[data-note-title]').count()).toBe(1)
-        const files = asked.filter((path) => path.startsWith('/-/search/'))
-        expect(files).toHaveLength(1)
-        expect(files[0]).toMatch(/^\/-\/search\/random\/\d+\.json$/u)
-        await context.close()
-    })
-
-    // The file holds the open page and one other note, and the pick always takes the first one.
-    test('opens from the palette another note than the open page', async () => {
-        const context = await contextOf(noTraffic())
-        const page = await context.newPage()
-        await page.addInitScript(() => {
-            Math.random = () => 0
-        })
-        const [here, other] = [pathOf(NOTES[0] ?? ''), pathOf(NOTES[2] ?? '')]
-        await page.goto(`${ORIGIN}${here}`)
-        await page.route('**/-/search/random/*', (route) => route.fulfill({ json: [here, other] }))
-        await page.keyboard.press('Control+k')
-        await page.locator('dialog[open] input').fill('> random')
-        await page.keyboard.press('Enter')
-        await page.waitForURL((url) => url.pathname === other, { timeout: 10_000 })
-        await context.close()
-    })
-
-    test('says so when no note can be picked, and stays on the page', async () => {
-        const context = await contextOf(noTraffic())
-        const page = await context.newPage()
-        await page.goto(`${ORIGIN}/`)
-        await page.route('**/-/search/random/*', (route) => route.abort())
-        await page.locator('main [data-random-note]').click()
-        expect(await page.getByRole('alert').innerText()).toBe(
-            'No note could be picked. Try again.'
-        )
-        expect(new URL(page.url()).pathname).toBe('/')
-        await context.close()
-    })
-
-    // The shared script can fail alone, or come late: a button that does nothing would show.
-    test('shows no button while its script is missing, and each one once it runs', async () => {
-        const context = await contextOf(noTraffic())
-        const page = await context.newPage()
-        const shown = (): Promise<boolean[]> =>
-            page
-                .locator('main [data-random-note]')
-                .evaluateAll((buttons) =>
-                    buttons.map((button) => getComputedStyle(button).visibility === 'visible')
-                )
-        for (const path of ['/', pathOf(NOTES[0] ?? '')]) {
-            await page.route(/\/_astro\/page\.[^/]+\.js$/u, (route) => route.abort())
-            await page.goto(`${ORIGIN}${path}`)
-            expect(await shown(), path).toEqual([false])
-            await page.unroute(/\/_astro\/page\.[^/]+\.js$/u)
-            await page.reload()
-            await page.locator('main [data-random-note]:not(.invisible)').waitFor()
-            expect(await shown(), path).toEqual([true])
-        }
-        await context.close()
-    })
-
-    test('shows no button with no script', async () => {
-        const context = await contextOf(noTraffic(), { scripts: false })
-        const page = await context.newPage()
-        for (const path of ['/', pathOf(NOTES[0] ?? '')]) {
-            await page.goto(`${ORIGIN}${path}`)
-            const buttons = page.locator('[data-random-note]')
-            expect(await buttons.count(), path).toBe(2)
-            for (const button of await buttons.all()) expect(await button.isVisible()).toBe(false)
-        }
-        await context.close()
-    })
-})
-
 // Issue 199 (R152): the note types of the home page by family, one family per
 // column on a desktop (three at the large size), stacked on a phone.
 describe('the note types of the home page in a browser (issue 199)', () => {
@@ -976,34 +875,17 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         await page.goto(`${ORIGIN}/`)
         const cards = await topicCards(page)
         // The tag with no published note is left out; a tag counts its nested tags.
-        // A topic that has a map of content with its name says it in words, without the affixes of
-        // the type of the map. A note of another type with the name of a tag gives no words (R219).
-        expect(cards.map((card) => card.title)).toEqual([
-            '#type/book',
-            '#topic/water',
-            '#topic',
-            'Reading list',
-            '#drip_irrigation'
-        ])
-        // A tag in its own form can break after its `_`, and nowhere else.
-        expect(
-            await page.$$eval('[data-topics] a', (links) =>
-                links.map((link) => link.querySelectorAll('wbr').length)
-            )
-        ).toEqual([0, 0, 0, 0, 1])
+        expect(cards.map((card) => card.title)).toEqual(['#type/book', '#topic/water', '#topic'])
         expect(cards.every((card) => card.kind === 'tag')).toBe(true)
         expect(cards.map((card) => card.href)).toEqual([
             tagPagePath('type/book', 1),
             tagPagePath('topic/water', 1),
-            tagPagePath('topic', 1),
-            tagPagePath('reading_list', 1),
-            tagPagePath('drip_irrigation', 1)
+            tagPagePath('topic', 1)
         ])
-        // Rows of four on a desktop, the look of the cards of the section.
-        const row = cards.slice(0, 4)
-        expect(row.every((card) => card.top === cards[0]?.top)).toBe(true)
+        // One row on a desktop, the look of the cards of the section.
+        expect(cards.every((card) => card.top === cards[0]?.top)).toBe(true)
         expect(
-            row.every((card, index) => index === 0 || card.left > (cards[index - 1]?.left ?? 0))
+            cards.every((card, index) => index === 0 || card.left > (cards[index - 1]?.left ?? 0))
         ).toBe(true)
         // The count of a card is the count of the tag page that it leads to.
         for (const card of cards) {
@@ -1013,7 +895,7 @@ describe('the topics of the home page that the author chose, in a browser (R153)
             expect(count, card.title).toStartWith(card.count)
             await tagPage.close()
         }
-        expect(cards.every((card) => card.count === '1 note')).toBe(true)
+        expect(cards.map((card) => card.count)).toEqual(['1 note', '1 note', '1 note'])
         // Under the section, a link to every topic: the tag index.
         const all = page.locator('section[aria-labelledby="topics"] [data-all-topics]')
         expect(await all.textContent()).toContain('All topics')
@@ -1031,7 +913,7 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         const page = await context.newPage()
         await page.goto(`${ORIGIN}/`)
         const cards = await topicCards(page)
-        expect(cards).toHaveLength(5)
+        expect(cards).toHaveLength(3)
         const [first, second, third] = cards
         expect(second?.top).toBe(first?.top)
         expect(second?.left ?? 0).toBeGreaterThan(first?.left ?? 0)
@@ -1045,43 +927,4 @@ describe('the topics of the home page that the author chose, in a browser (R153)
         expect(await page.locator('[data-list-title]').count()).toBe(1)
         await context.close()
     }, 30_000)
-
-    // R219: no name of a topic breaks inside a word, from 320 px up, in both
-    // themes. The test puts long names in the built tiles and counts the lines
-    // of each word.
-    test('no name of a topic breaks inside a word on a phone', async () => {
-        const traffic = noTraffic()
-        const context = await contextOf(traffic, { mobile: true })
-        const page = await context.newPage()
-        const broken: string[] = []
-        for (const design of ['aurora', 'signal']) {
-            await page.goto(`${ORIGIN}/?design=${design}`)
-            await page.evaluate(() => document.fonts.ready)
-            for (const width of [320, 360, 375, 390, 430]) {
-                await page.setViewportSize({ width, height: 740 })
-                const words = await page.$$eval('[data-topics] a > span:first-child', (names) => {
-                    const long = [
-                        'Entrepreneurship',
-                        'Knowledge Management',
-                        'Software Development'
-                    ]
-                    return names.slice(0, long.length).flatMap((name, index) => {
-                        name.textContent = long[index] ?? ''
-                        const text = name.firstChild
-                        if (text === null) return ['a name with no text']
-                        return [...(text.textContent ?? '').matchAll(/\S+/gu)].flatMap((word) => {
-                            const range = document.createRange()
-                            range.setStart(text, word.index)
-                            range.setEnd(text, word.index + word[0].length)
-                            return range.getClientRects().length === 1 ? [] : [word[0]]
-                        })
-                    })
-                })
-                broken.push(...words.map((word) => `${design}, ${String(width)} px: ${word}`))
-                expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
-            }
-        }
-        expect(broken).toEqual([])
-        await context.close()
-    }, 60_000)
 })

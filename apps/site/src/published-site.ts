@@ -9,10 +9,7 @@ import { backlinkList, BACKLINKS_ON_PAGE, type ShownBacklink } from './backlink-
 import {
     readClassLists,
     readCleanedNote,
-    readPrivateProperties,
-    readPublicNote,
     readHomeTopics,
-    readStartHere,
     readNoindexFolders,
     readPublication,
     readStoredCanvas,
@@ -22,7 +19,6 @@ import {
     type RemovedNote
 } from './content-store.ts'
 import { isCloudBuild, releaseOfBuild } from './build-environment.ts'
-import { nextInCollectionFrom } from './collections.ts'
 import { contentClassOf, type ContentClass } from './content-class.ts'
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
 import {
@@ -35,15 +31,7 @@ import {
     type ListedNote,
     type NoteList
 } from './generated-pages.ts'
-import {
-    homeTopicsOf,
-    MAPS_OF_CONTENT,
-    newestDay,
-    startHereNotes,
-    type HomeTopic,
-    type SiteStats,
-    type StartHereNote
-} from './home.ts'
+import { homeTopicsOf, newestDay, type HomeTopic, type SiteStats } from './home.ts'
 import {
     canvasHubOf,
     recentIndexOf,
@@ -63,13 +51,10 @@ import {
 } from './lists.ts'
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
-import { listedDescriptionOf, partOfFrom } from './note-lead.ts'
 import { brokenNoteLines, NoteProperties } from './note-properties.ts'
 import type { BrokenNote } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
-import { withLinkedAttachments } from './private-properties.ts'
 import { propertyLinksOf } from './properties.ts'
-import { linkPathsOf } from '../../plugin/src/publishing/links.ts'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import {
     isInNoindexFolder,
@@ -84,7 +69,7 @@ import {
     type PostProperties
 } from '../../plugin/src/publishing/originals.ts'
 import { lastUpdateOf, recentListsOf } from './recent.ts'
-import { RelatedNotes, STUB_WORDS, type NextNote } from './related.ts'
+import { RelatedNotes, STUB_WORDS, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildVaultStats, STATS_PATH } from './stats.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
@@ -101,7 +86,6 @@ import { markdownProcessor } from './rendering/markup.ts'
 import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
 import { folderNoteCanvasesOf, resolverMapFor } from './site-files.ts'
-import { RANDOM_WORDS } from './random-note.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
 import { folderFilesOf, folderTreeOf, type FolderFiles } from './folders/folder-tree.ts'
 import { graphDataOf, graphDataText } from './graph/graph-data.ts'
@@ -127,26 +111,10 @@ export interface ShownRelated {
     /** Its title, as the lists and the backlinks show it. */
     readonly title: string
     readonly type?: NoteTypeBadge | undefined
-    readonly signal: NextNote['signal']
+    readonly signal: RelatedSignal
     /** The short label of the reason why it is there. */
     readonly why: string
 }
-
-/** The related notes of a note page (R213, R214): "Read next", when there is one, then the list. */
-export interface ShownRelatedNotes {
-    readonly next?: ShownRelated
-    readonly list: readonly ShownRelated[]
-}
-
-/** A map of content that "Part of" names (PAGE-09). */
-export interface ShownMap {
-    /** The canonical path of its page on this site. */
-    readonly path: string
-    readonly title: string
-}
-
-/** The note types that "Read next" never names: they lead to notes, they are not one to read (R213). */
-const NEVER_NEXT: ReadonlySet<string> = new Set([MAPS_OF_CONTENT, 'folder-notes'])
 
 /** The published notes of a build. */
 export interface PublishedSite {
@@ -162,8 +130,6 @@ export interface PublishedSite {
     readonly canvases: readonly PublishedCanvas[]
     /** The canvases that the author unpublished: the resolver map gives their addresses the gone page. */
     readonly removedCanvases: readonly RemovedCanvas[]
-    /** The cleaned note of a published note, without the private properties of this build (issue 6). */
-    cleanedNoteOf(vaultPath: string): Promise<string>
     /** The HTML of the board and the list of a published canvas (issue 165). */
     canvasPageOf(vaultPath: string): Promise<string>
     /** The Markdown form of a published canvas (issue 172), made in the same step as its page. */
@@ -229,29 +195,16 @@ export interface PublishedSite {
      * chose (R153), else the most linked maps of content (R62).
      */
     readonly topics: readonly HomeTopic[]
-    /** The "start here" notes of the home page (R212): none without the list of the author. */
-    readonly startHere: readonly StartHereNote[]
     /** What the stats line of the home page counts (R62). */
     readonly stats: SiteStats
     /** The title index of the search: the display titles and the aliases of the notes (SRCH-02, R63). */
     readonly titleIndex: TitleIndex
-    /**
-     * The canonical paths of the notes that the random note can open (SRCH-05,
-     * R219), in code point order: RANDOM_WORDS words or more of their own, and
-     * not noindex for any reason (R85, R90, R103).
-     */
-    randomPaths(): string[]
+    /** The canonical paths of the notes that say noindex (R85, R103), in code point order: the random note leaves them out (issue 122). */
+    readonly noindexPaths: readonly string[]
     /** The backlinks of a published note, in the order of a page (R59). */
     backlinksOf(vaultPath: string): readonly ShownBacklink[]
-    /**
-     * "Read next" and the related notes of a published note, strongest first
-     * (PAGE-10, R116, R213): the list leaves out the note of "Read next" and
-     * the maps of "Part of". "Read next" is the next note of the collection of
-     * the note, when it has one (PAGE-11, R214).
-     */
-    relatedOf(vaultPath: string): ShownRelatedNotes
-    /** The maps of content that "Part of" names for a published note (PAGE-09, R213). */
-    partOf(vaultPath: string): readonly ShownMap[]
+    /** The related notes of a published note, strongest first (PAGE-10, R116). */
+    relatedOf(vaultPath: string): readonly ShownRelated[]
     /** The notes with more backlinks than a note page holds: each has a page with all of them. */
     notesWithBacklinksPage(): readonly PublishedNote[]
     /** The products of the ad at the end of a published note, from the store catalog: none for no ad (AD-01). */
@@ -305,14 +258,8 @@ async function read(): Promise<PublishedSite> {
     const noindexFolders = await readNoindexFolders()
     // The topics of the home page that the author chose (R153).
     const homeTopics = await readHomeTopics()
-    // The "start here" notes of the home page that the author chose (R212).
-    const startHere = await readStartHere()
     // The lists of the content classes (R179, R182, issue 274).
     const classLists = await readClassLists()
-    // The private properties (R217, R218), read one time for all the notes.
-    const privateProperties = await readPrivateProperties()
-    const cleanedNoteOf = (vaultPath: string): Promise<string> =>
-        readCleanedNote(vaultPath, privateProperties)
     // The stats page exists only when the content store has stats (issue 58).
     const withStats = (await buildVaultStats()) !== undefined
     for (const unused of unusedNoindexFolders(noindexFolders, [
@@ -326,34 +273,25 @@ async function read(): Promise<PublishedSite> {
     }
     // The properties of each note, read from its cleaned note with every date
     // as the text of the vault (`note-properties.ts`), not from the collection.
-    // A note keeps its properties while its digest and the list of the private
-    // properties do not change (issues 93 and 6).
+    // A note keeps its properties while its digest does not change (issue 93).
     // Each read of a cleaned note also keeps what its post on the main site
-    // reads of its properties (issue 55), and the link paths of a note that had
-    // private properties (issue 6).
+    // reads of its properties (issue 55).
     const properties = await keptProperties.read(
         published.map((note) => {
             const digest = entries.get(note.vaultPath)?.digest
             return { vaultPath: note.vaultPath, ...(digest === undefined ? {} : { digest }) }
         }),
         async (vaultPath) => {
-            const { text, hadPrivate } = await readPublicNote(vaultPath, privateProperties)
-            keptPosts.set(vaultPath, postPropertiesOf(text))
-            if (hadPrivate) keptLinkPaths.set(vaultPath, new Set(linkPathsOf(text)))
-            else keptLinkPaths.delete(vaultPath)
-            return text
-        },
-        privateProperties
+            const source = await readCleanedNote(vaultPath)
+            keptPosts.set(vaultPath, postPropertiesOf(source))
+            return source
+        }
     )
     // A note whose properties cannot be read is left out: its page goes
     // offline until it is fixed, and the rest of the site is built (issue 224).
     const broken = new Set(keptProperties.broken.map((one) => one.vaultPath))
     await reportBrokenNotes(keptProperties.broken)
-    // The manifest lists the attachments of every property: one that only a
-    // private property links is no attachment of the note on the site (issue 6).
-    const notes = published
-        .filter((note) => !broken.has(note.vaultPath))
-        .map((note) => withLinkedAttachments(note, keptLinkPaths.get(note.vaultPath)))
+    const notes = published.filter((note) => !broken.has(note.vaultPath))
     const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
     // The notes that also exist on the main site, by the rule of the tool (issue 55).
     const onMainSite = new Set(
@@ -456,15 +394,7 @@ async function read(): Promise<PublishedSite> {
     )
     const listed = (note: PublishedNote, title: string): ListedNote => {
         const header = raw.get(note.vaultPath)
-        const description = listedDescriptionOf(properties.get(note.vaultPath) ?? {}, title)
-        return {
-            vaultPath: note.vaultPath,
-            path: note.path,
-            title,
-            type: header?.type,
-            ...(description === undefined ? {} : { description }),
-            backlinks: pages.backlinks(note.vaultPath).length
-        }
+        return { vaultPath: note.vaultPath, path: note.path, title, type: header?.type }
     }
     // The lists hold the titles of the notes, which do not change the titles of the lists.
     const listsOf = (titleOf: (note: PublishedNote) => string) => {
@@ -586,7 +516,7 @@ async function read(): Promise<PublishedSite> {
                           siteNotes,
                           options: pageOptions,
                           readStored: readStoredCanvas,
-                          readNote: cleanedNoteOf,
+                          readNote: readCleanedNote,
                           markup: async (text) => (await renderer.render(text)).code,
                           // The link cards of a video (issue 169) read the previews as the notes do.
                           previews: buildPreviews
@@ -772,26 +702,8 @@ async function read(): Promise<PublishedSite> {
     const backlinksOf = (vaultPath: string): readonly ShownBacklink[] =>
         backlinkList(pages.backlinks(vaultPath), (path) => {
             const header = headerOf(path)
-            return { title: header.title, updated: header.updated.datetime, type: header.type }
+            return { title: header.title, updated: header.updated.datetime }
         })
-    // The maps of content of each note (PAGE-09, R213), read one time, at the
-    // first page that asks. They compare the display titles: the title of a
-    // list has a fallback when a note and its map share one.
-    const typeOf = (vaultPath: string): string => headerOf(vaultPath).type?.name ?? ''
-    const displayTitleOf = (vaultPath: string): string => headerOf(vaultPath).heading
-    let mapsOf: ReturnType<typeof partOfFrom> | undefined
-    const partOfNote = (vaultPath: string): readonly string[] => {
-        mapsOf ??= partOfFrom(
-            notes
-                .filter((note) => typeOf(note.vaultPath) === MAPS_OF_CONTENT)
-                .map((note) => ({
-                    vaultPath: note.vaultPath,
-                    title: displayTitleOf(note.vaultPath),
-                    links: pages.textLinks(note.vaultPath)
-                }))
-        )
-        return mapsOf({ vaultPath, title: displayTitleOf(vaultPath) })
-    }
     // The related notes (PAGE-10, R116): the link index of the build, the tags
     // of each note but the tags of the system, and the words of its own text.
     // The indexes are made one time, at the first page that asks, and the
@@ -816,52 +728,23 @@ async function read(): Promise<PublishedSite> {
                     links: linksOf.get(note.vaultPath) ?? [],
                     tags,
                     writtenTags: writtenTagsOfNote(property, markup),
-                    words: pages.ownWords(note.vaultPath, STUB_WORDS),
-                    mayBeNext: !NEVER_NEXT.has(typeOf(note.vaultPath))
+                    words: pages.ownWords(note.vaultPath, STUB_WORDS)
                 }
             })
         )
     }
     let related: RelatedNotes | undefined
-    // The collections (PAGE-11, R214), made one time, at the first page that asks.
-    const makeCollections = (): ReturnType<typeof nextInCollectionFrom> =>
-        nextInCollectionFrom(
-            notes.map((note) => {
-                const header = headerOf(note.vaultPath)
-                return {
-                    vaultPath: note.vaultPath,
-                    type: header.type?.name,
-                    title: header.title,
-                    names: [header.heading, header.bareName],
-                    properties: properties.get(note.vaultPath) ?? {},
-                    links: new Map(note.links.map((link) => [link.link, link.path])),
-                    textLinks: () => pages.textLinks(note.vaultPath)
-                }
-            })
-        )
-    let nextInCollection: ReturnType<typeof nextInCollectionFrom> | undefined
-    const shownRelated = (item: NextNote): ShownRelated => {
-        const header = headerOf(item.vaultPath)
-        return {
-            path: noteOf(item.vaultPath).path,
-            title: header.title,
-            type: header.type,
-            signal: item.signal,
-            why: item.why
-        }
-    }
-    const relatedOf = (vaultPath: string): ShownRelatedNotes => {
-        nextInCollection ??= makeCollections()
-        const { next, related: list } = (related ??= makeRelated()).forPage(
-            vaultPath,
-            partOfNote(vaultPath),
-            nextInCollection(vaultPath)
-        )
-        return {
-            ...(next === undefined ? {} : { next: shownRelated(next) }),
-            list: list.map(shownRelated)
-        }
-    }
+    const relatedOf = (vaultPath: string): readonly ShownRelated[] =>
+        (related ??= makeRelated()).of(vaultPath).map((item) => {
+            const header = headerOf(item.vaultPath)
+            return {
+                path: noteOf(item.vaultPath).path,
+                title: header.title,
+                type: header.type,
+                signal: item.signal,
+                why: item.why
+            }
+        })
     const folderCanvases = folderNoteCanvasesOf(
         notes,
         canvases.map((canvas): ListedNote => ({
@@ -884,7 +767,6 @@ async function read(): Promise<PublishedSite> {
         canvases,
         removedCanvases,
         canvasPageOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).html),
-        cleanedNoteOf,
         canvasMarkdownOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).markdown),
         canvasFileOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).file),
         canvasNoindex: (vaultPath) => noindexCanvases.has(vaultPath),
@@ -917,29 +799,13 @@ async function read(): Promise<PublishedSite> {
         typeIndex,
         tagIndex,
         recentIndex,
-        startHere: startHereNotes(startHere, (vaultPath) => {
-            const note = notes.find((one) => one.vaultPath === vaultPath)
-            const header = headers.get(vaultPath)
-            return note === undefined
-                ? undefined
-                : {
-                      path: note.path,
-                      title: header?.title ?? note.title,
-                      type: header?.type?.one,
-                      description: writtenDescription(properties.get(vaultPath) ?? {})
-                  }
-        }),
         topics: homeTopicsOf(
             homeTopics,
             lists.tagLists,
             notes.map((note) => ({
                 note: listed(note, headers.get(note.vaultPath)?.title ?? note.title),
                 backlinks: pages.backlinks(note.vaultPath).length
-            })),
-            // The names of the maps of content, for the words of the tiles (R219).
-            notes
-                .filter((note) => note.noteType?.name === MAPS_OF_CONTENT)
-                .map((note) => headers.get(note.vaultPath)?.bareName ?? note.title)
+            }))
         ),
         stats: {
             notes: notes.length,
@@ -960,13 +826,11 @@ async function read(): Promise<PublishedSite> {
         titleIndex: titleIndexOf([
             ...notes.map((note) => {
                 const header = headers.get(note.vaultPath)
-                const title = header?.title ?? note.title
                 return {
                     path: note.path,
-                    title,
+                    title: header?.title ?? note.title,
                     aliases: note.aliases,
-                    type: header?.type?.one ?? '',
-                    description: listedDescriptionOf(properties.get(note.vaultPath) ?? {}, title)
+                    type: header?.type?.one ?? ''
                 }
             }),
             // A canvas with a page by its file name, with the label "Canvas"
@@ -978,22 +842,14 @@ async function read(): Promise<PublishedSite> {
                 type: CANVAS_LABEL
             }))
         ]),
-        randomPaths: () =>
-            notes
-                .filter(
-                    (note) =>
-                        !signalsOfNote(note).noindex &&
-                        pages.ownWords(note.vaultPath, RANDOM_WORDS) >= RANDOM_WORDS
-                )
-                .map((note) => note.path)
-                .sort(compareCodePoints),
+        noindexPaths: [
+            ...notes.filter((note) => signalsOfNote(note).noindex).map((note) => note.path),
+            ...canvases
+                .filter((canvas) => noindexCanvases.has(canvas.vaultPath))
+                .map((canvas) => canvas.path)
+        ].sort(compareCodePoints),
         backlinksOf,
         relatedOf,
-        partOf: (vaultPath) =>
-            partOfNote(vaultPath).map((path) => ({
-                path: noteOf(path).path,
-                title: headerOf(path).title
-            })),
         notesWithBacklinksPage: () =>
             notes.filter((note) => pages.backlinks(note.vaultPath).length > BACKLINKS_ON_PAGE),
         products: catalog,
@@ -1062,8 +918,6 @@ let site: Promise<PublishedSite> | undefined
 const keptProperties = new NoteProperties()
 /** What the post on the main site of each note read of its properties, kept with them (issue 55). */
 const keptPosts = new Map<string, PostProperties>()
-/** The link paths of the public text of each note that had private properties, kept with them (issue 6). */
-const keptLinkPaths = new Map<string, ReadonlySet<string>>()
 /** The noindex folders that the build already warned about: the dev server reads the site at each question. */
 const warnedFolders = new Set<string>()
 /** The notes whose properties cannot be read that the build already named: the dev server reads the site at each question. */

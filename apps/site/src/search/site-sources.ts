@@ -1,6 +1,6 @@
 import type { SearchSources } from './engine.ts'
 import { pagefindEngine } from './full-text.ts'
-import { partFileName, type PartRow } from './titles.ts'
+import { partFileName, type TitleRow } from './titles.ts'
 
 // The sources of the search over the files of the site (decision R63): the
 // keys and the parts of the title index, and the full text of Pagefind. The
@@ -27,8 +27,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** The sources of the title index: the keys and the parts. */
-export type TitleSources = Omit<SearchSources, 'fullText'>
+/** The sources of the site: the search, and the notes that search engines must not index. */
+export interface SiteSources extends SearchSources {
+    /** The canonical paths of the notes that say noindex (R85, R103), from their own file (issue 275). */
+    noindex(): Promise<readonly string[]>
+}
+
+/** The sources of the title index: the keys, the parts and the noindex list. */
+export type TitleSources = Omit<SiteSources, 'fullText'>
 
 /**
  * The sources of the title index over the files of the site. The Worker of
@@ -59,6 +65,17 @@ export function titleSources(titles: string, get: Get = hostFetch): TitleSources
     /** The read of the keys file that gave each set of keys: a part takes the names of its keys. */
     const readOf = new WeakMap<object, Promise<unknown>>()
     return {
+        async noindex() {
+            // Its own file, read when it is asked for: no search asks for it.
+            const index = await fetchJson(
+                get,
+                `${titles.slice(0, titles.lastIndexOf('/'))}/noindex.json`
+            )
+            const paths = isRecord(index) ? index['noindex'] : undefined
+            return Array.isArray(paths)
+                ? paths.filter((path): path is string => typeof path === 'string')
+                : []
+        },
         async keys() {
             const of = keysFile()
             const index = await of
@@ -97,10 +114,9 @@ export function titleSources(titles: string, get: Get = hostFetch): TitleSources
                 throw new Error(`the part "${key}" of the title index is not a list`)
             }
             return rows.filter(
-                (row): row is PartRow =>
+                (row): row is TitleRow =>
                     Array.isArray(row) &&
-                    row.length >= 2 &&
-                    row.length <= 4 &&
+                    (row.length === 3 || row.length === 4) &&
                     row.every((cell) => typeof cell === 'string')
             )
         }
@@ -113,6 +129,6 @@ export function titleSources(titles: string, get: Get = hostFetch): TitleSources
  * @param titles the folder of the title index (`TITLES_FOLDER`)
  * @param fullText the folder of the full-text index, with a slash at the end (`FULL_TEXT_BASE`)
  */
-export function siteSources(titles: string, fullText: string): SearchSources {
+export function siteSources(titles: string, fullText: string): SiteSources {
     return { ...titleSources(titles), fullText: pagefindEngine(fullText) }
 }

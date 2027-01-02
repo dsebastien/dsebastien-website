@@ -208,7 +208,7 @@ describe('the static board is the far view (D22)', () => {
     })
 
     test('a group shows its name in large type from far, and its label near', () => {
-        const names = selectAll('[data-cv-group] > text', page(LARGE)).filter(
+        const names = selectAll('[data-cv-picture] > text', page(LARGE)).filter(
             (text) => toText(text) === 'North beds'
         )
 

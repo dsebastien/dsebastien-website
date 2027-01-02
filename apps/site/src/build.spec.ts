@@ -113,7 +113,7 @@ describe('build of the empty site', () => {
             ...rest
         ] = scriptsOf(html)
         const sharedTag = SHARED_SCRIPT.exec(shared)
-        expect(sharedTag?.[2]).toBe('cta random mode-switch')
+        expect(sharedTag?.[2]).toBe('cta mode-switch')
         expect(await readOutput(sharedTag?.[1] ?? '-')).toContain(modeSwitchScript)
         expect(palette).toMatch(PALETTE_LOADER)
         expect(folders).toMatch(FOLDERS_LOADER)
@@ -163,7 +163,7 @@ describe('build of the empty site', () => {
     test('the controls of the header and the rows of the palette are 44 px high on a phone', async () => {
         const html = await readOutput('index.html')
         const control = /<a\b[^>]*\sdata-palette\b[^>]*>/u.exec(html)?.[0] ?? ''
-        const mode = /<button\b[^>]*\sdata-appearance-button\b[^>]*>/u.exec(html)?.[0] ?? ''
+        const mode = /<button\b[^>]*\sdata-mode-switch\b[^>]*>/u.exec(html)?.[0] ?? ''
         expect(control).toMatch(/class="[^"]*\bh-11\b[^"]*\bmin-w-11\b/u)
         expect(mode).toMatch(/class="[^"]*\bh-11\b[^"]*\bw-11\b/u)
         const css = await readStylesheets()
@@ -276,18 +276,10 @@ describe('design base', () => {
         }
     )
 
-    // R219: a site with no published map of content has no hub for "Maps" to lead to.
-    test('has "About" but no "Maps" in its header when no map of content is published', async () => {
-        const html = await readOutput('index.html')
-        const words = /<nav\b[^>]*aria-label="Site"[^>]*>([\s\S]*?)<\/nav>/u.exec(html)?.[1] ?? ''
-        expect(words).toContain('About')
-        expect(words).not.toContain('Maps')
-    })
-
-    test('has the Appearance button, invisible until its script runs, and a skip link (DES-11)', async () => {
+    test('has a switch of the mode, invisible until its script runs, and a skip link (DES-11)', async () => {
         const html = await readOutput('index.html')
         // It keeps its place from the first paint, so nothing moves when it shows (R57).
-        const mode = /<div\b[^>]*\sdata-appearance\b[^>]*>/u.exec(html)?.[0] ?? ''
+        const mode = /<button\b[^>]*\sdata-mode-switch\b[^>]*>/u.exec(html)?.[0] ?? ''
         const classes = /\sclass="([^"]*)"/u.exec(mode)?.[1]?.split(' ') ?? []
         expect(classes).toContain('invisible')
         expect(mode).not.toMatch(/\shidden\b/u)
@@ -370,7 +362,7 @@ describe('error pages', () => {
         expect(form?.[0] ?? '').not.toMatch(/<input[^>]*\svalue=/u)
         // The loader of the palette names nothing of a note (issue 122).
         const [shared = '', palette = '', folders = '', ...rest] = scriptsOf(html).slice(1)
-        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('cta random mode-switch')
+        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('cta mode-switch')
         expect(palette).toMatch(PALETTE_LOADER)
         expect(folders).toMatch(FOLDERS_LOADER)
         expect(rest).toEqual([])
@@ -397,9 +389,7 @@ describe('error pages', () => {
         expect(html).not.toMatch(/@font-face/u)
         expect(html).not.toMatch(/url\(/u)
         expect(html).toMatch(/<style>[\s\S]*\.button[\s\S]*<\/style>/u)
-        expect(html).not.toContain('data-appearance')
-        // The random note needs its script (R219).
-        expect(html).not.toContain('data-random-note')
+        expect(html).not.toContain('data-mode-switch')
     })
 
     test('the server error page has a rule for each of its classes in its own style', async () => {

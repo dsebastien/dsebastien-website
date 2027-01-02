@@ -1,7 +1,6 @@
 import { LIBRARY_PATH } from '@dsebastien-website/resolver'
 import { count, HOME, type NoteList } from './generated-pages.ts'
 import { link, LLMS_PATH, plainText } from './llms.ts'
-import type { StartHereNote } from './home.ts'
 import { SITE_NAME } from './site.ts'
 
 // The Markdown form of the home page (issue 215): the one generated page with
@@ -36,10 +35,9 @@ export interface HomeForm {
     readonly otherNotes: NoteList | undefined
     readonly recentLists: readonly NoteList[]
     readonly library: { readonly hubs: readonly NoteList[] }
-    readonly startHere: readonly StartHereNote[]
 }
 
-/** The Markdown form of the home page: the site, the "start here" notes, its type hubs, the library, the recent lists and `/llms.txt`. */
+/** The Markdown form of the home page: the site, its type hubs, the library, the recent lists and `/llms.txt`. */
 export function homeForm(site: HomeForm, origin: string): string {
     const first = (list: NoteList): string => list.pages[0]?.path ?? '/'
     const hubs = [...site.typeHubs, ...(site.otherNotes === undefined ? [] : [site.otherNotes])]
@@ -51,10 +49,6 @@ export function homeForm(site: HomeForm, origin: string): string {
         '',
         forAgents(origin),
         '',
-        ...section(
-            'Start here',
-            site.startHere.map((note) => linkLine(note.title, note.path, origin))
-        ),
         ...section(
             'Note types',
             hubs.map((hub) => linkLine(hub.label, first(hub), origin, notesCount(hub.count)))

@@ -347,50 +347,10 @@
         }
     }
 
-    /* A word of the header from the small breakpoint (issue 301, R219): a way into the site. */
-    .header-word {
-        @apply inline-flex h-11 items-center rounded-control px-2 text-sm font-semibold text-primary transition-colors not-any-pointer-coarse:h-9 md:px-3;
-    }
-
-    .header-word:hover,
-    .header-word[aria-current] {
-        @apply bg-surface-elevated;
-    }
-
-    /* The pages of the site in the menu of a phone (issue 301, R219), in the popover of its
-       button with no script and in the drawer with its script (`folders/drawer.css`). */
-    .site-pages ul {
-        @apply grid grid-cols-2 px-1;
-    }
-
-    .site-page {
-        @apply flex min-h-11 w-full items-center rounded-control px-3 font-semibold text-primary;
-    }
-
-    /* The link to the folders page under the pages of the popover, in line with them. */
-    .site-menu > .site-page {
-        @apply mx-1 w-auto;
-    }
-
-    .site-page:hover,
-    .site-page[aria-current] {
-        @apply bg-surface-elevated;
-    }
-
-    /* The popover fills the screen, as every panel of a phone (R155). */
-    .site-menu:popover-open {
-        @apply inset-0 m-0 flex h-dvh max-h-none w-full max-w-none flex-col border-0 bg-surface p-3 text-primary;
-    }
-
-    /* The Appearance panel (issue 138, R219): it hangs under the sticky header,
-       over the page, so it moves nothing. On a phone it is at the right edge of
-       the screen; from the small breakpoint its right edge is the one of its
-       button, whose box holds it, and the margin clears the header. It hangs
-       from a header that stays in place, so the page cannot scroll to its end:
-       on a low screen (a phone held sideways) the panel scrolls itself. */
+    /* The Appearance panel of a phone (issue 138): it hangs from the sticky
+       header, at its right edge, over the page, so it moves nothing. */
     .appearance-panel {
-        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 overflow-y-auto overscroll-contain p-3 sm:right-0 sm:mt-6;
-        max-height: calc(100dvh - 5.5rem);
+        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 p-3;
     }
 
     .appearance-group {
@@ -487,43 +447,6 @@
         @apply min-w-0 lg:col-start-2 xl:row-start-1;
     }
 
-    /* The lead of a note page (issue 299, R213): "Part of" and "In short", right
-       under the title at every width, as wide as the text. With it, the rails
-       span one more row, and the row of the text takes the height that a rail
-       leaves free, so the lead stays close to the text. */
-    .note-lead {
-        @apply max-w-[72ch] min-w-0 space-y-3 lg:col-start-2 xl:row-start-1;
-    }
-
-    .note-layout:has(> .note-lead) {
-        @apply lg:grid-rows-[auto_auto_1fr] xl:grid-rows-[auto_1fr];
-    }
-
-    .note-lead ~ .note-main {
-        @apply xl:row-start-2;
-    }
-
-    .note-lead ~ .note-properties {
-        @apply xl:row-span-2;
-    }
-
-    .note-layout:has(> .note-lead) > .note-outline {
-        @apply lg:row-span-3 xl:row-span-2;
-    }
-
-    .lead-label {
-        @apply font-eyebrow text-sm font-semibold tracking-widest text-eyebrow uppercase;
-    }
-
-    /* The label and the maps on one line, which wraps. */
-    .note-part-of {
-        @apply flex flex-wrap items-baseline gap-x-4;
-    }
-
-    .note-in-short {
-        @apply card px-4 py-3;
-    }
-
     /* What a rail holds stays in view while the text scrolls, and scrolls by itself when it is long. */
     .note-outline > .rail {
         @apply sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto;
@@ -551,9 +474,9 @@
         @apply overflow-x-auto rounded-control bg-well p-2 font-mono text-xs;
     }
 
-    /* The sentence around a backlink: the text of the link stands out. A long web address breaks (issue 301). */
+    /* The sentence around a backlink: the text of the link stands out. */
     .backlink-context {
-        @apply mt-1 wrap-anywhere text-muted;
+        @apply mt-1 text-muted;
     }
 
     .backlink-context mark {
@@ -1314,8 +1237,7 @@
    markup (`max-w-[72ch]` of the text). In the reader mode, the site header,
    the title, the dates, the text with its images, the outline and the related
    content (the canvases of a folder note, the related notes and the backlinks)
-   stay (R109, decision of the author of 2026-12-11), with "Part of", "In short"
-   "Read next" (R213) and the random note (R219): the footer, the type
+   stay (R109, decision of the author of 2026-12-11): the footer, the type
    badge, the properties, the ad and the newsletter bar leave, and the line at
    the end of the text shows. The related content takes the width of the text (in
    the font of the site: a serif text can be a little wider or narrower). */
@@ -1330,14 +1252,7 @@
     display: none;
 }
 
-:root[data-reader]
-    :is(
-        [data-note-lead],
-        [data-folder-canvases],
-        [data-read-next],
-        [data-related],
-        [data-backlinks]
-    ) {
+:root[data-reader] :is([data-folder-canvases], [data-related], [data-backlinks]) {
     /* The size of the text, so that a width in characters is the width of the
        text in every browser; their content keeps its own size. */
     font-size: var(--reader-size);
@@ -1345,13 +1260,7 @@
 }
 
 :root[data-reader]
-    :is(
-        [data-note-lead],
-        [data-folder-canvases],
-        [data-read-next],
-        [data-related],
-        [data-backlinks]
-    )
+    :is([data-folder-canvases], [data-related], [data-backlinks])
     > :not(.section-title) {
     font-size: 1rem;
 }
@@ -1836,12 +1745,6 @@
 
 :root[data-list-view='list'] [data-list] {
     @apply card block;
-}
-
-/* The first note of a letter, after a click on the bar of the letters (issue
-   300): in the grid of the cards it can stand in any column. */
-[data-list] > li:target > a {
-    @apply outline-2 -outline-offset-2 outline-focus;
 }
 
 :root[data-list-view='list'] [data-list] > li + li {

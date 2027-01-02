@@ -20,18 +20,6 @@ export interface LinkContext {
     after: string
 }
 
-/** A letter or a number: what a text needs to say something. */
-const SAYS = /[\p{L}\p{N}]/u
-
-/**
- * True when the sentence around a link says more than the link: a letter or a
- * number stands before or after it, so a label counts ("Water: "), and white
- * space, punctuation and symbols do not (issue 299, R213).
- */
-export function saysMoreThanLink({ before, after }: LinkContext): boolean {
-    return SAYS.test(before) || SAYS.test(after)
-}
-
 /** The sentence around a link of a note to a file of the vault. */
 export interface NoteLinkContext extends LinkContext {
     /** The link path as the note writes it. */

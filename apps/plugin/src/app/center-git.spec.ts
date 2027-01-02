@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     anotherDevicePushesFirst,
@@ -53,42 +53,6 @@ describe('the publication center', () => {
         expect(center.state.error).toBeUndefined()
         expect(center.state.queue?.behind).toBe(0)
     }, 60_000)
-
-    // R218, issue 6: a change of the list on a copy that is behind writes nothing over it.
-    test('the hidden properties of another device stay: a change waits for the pull, then keeps them', async () => {
-        await using stores = await makeTestStores()
-        const { copy, center } = await setUp(stores)
-        await center.check()
-        const other = `${copy}-other`
-        await git('clone', '--quiet', stores.contentStore, other)
-        await git('-C', other, 'config', 'user.name', 'Another device')
-        await git('-C', other, 'config', 'user.email', 'another@example.invalid')
-        const file = join(other, 'configuration.json')
-        const configuration = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
-        await writeFile(
-            file,
-            JSON.stringify({ ...configuration, privateProperties: ['lent_to', 'Shelf mark'] })
-        )
-        await git('-C', other, 'commit', '--quiet', '--all', '--message', 'Edit: hide (applied)')
-        await sealHead(other)
-        await git('-C', other, 'push', '--quiet', 'origin', 'HEAD:main')
-
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
-        await center.hideProperty('price')
-        expect(center.state.error).toBeDefined()
-        expect(center.state.settings?.privateProperties).toEqual(['lent_to', 'pledged_via'])
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
-        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(
-            await git('-C', other, 'rev-parse', 'HEAD')
-        )
-
-        await center.pull()
-        expect(center.state.error).toBeUndefined()
-        expect(center.state.settings?.privateProperties).toEqual(['lent_to', 'Shelf mark'])
-        await center.hideProperty('price')
-        expect(center.state.error).toBeUndefined()
-        expect(center.state.settings?.privateProperties).toEqual(['lent_to', 'Shelf mark', 'price'])
-    }, 120_000)
 })
 
 describe('a push whose answer was lost, in the publication center (issue 224)', () => {

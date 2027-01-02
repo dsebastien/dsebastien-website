@@ -6,27 +6,6 @@ import { TYPE_FAMILIES, TYPE_FAMILY_LABELS, type TypeFamily, typeFamilyOf } from
 // The parts of the home page that the build computes (NAV-02, decision R62):
 // the entry points by topic, the entry points by note type and the stats line.
 
-/** A card of the "start here" block of the home page (R212). */
-export interface StartHereNote {
-    readonly path: string
-    readonly title: string
-    /** The note type of the note, as its badge says it. */
-    readonly type?: string | undefined
-    /** The `description` property that the author wrote, never a text that the build made. */
-    readonly description?: string | undefined
-}
-
-/**
- * The "start here" notes of the home page (NAV-02, R212, issue 297), in the
- * order of the list of the author. A note that is not published is left out.
- */
-export function startHereNotes(
-    vaultPaths: readonly string[],
-    noteOf: (vaultPath: string) => StartHereNote | undefined
-): StartHereNote[] {
-    return vaultPaths.flatMap((vaultPath) => noteOf(vaultPath) ?? [])
-}
-
 /** The most maps of content on the home page. */
 export const TOPICS_ON_HOME = 12
 
@@ -34,7 +13,7 @@ export const TOPICS_ON_HOME = 12
 export const RECENT_ON_HOME = 10
 
 /** The note type of a map of content. */
-export const MAPS_OF_CONTENT = 'maps-of-content'
+const MAPS_OF_CONTENT = 'maps-of-content'
 
 /** A note with the number of published notes that link to it. */
 export interface Linked {
@@ -65,31 +44,11 @@ export function topicsOf(notes: readonly Linked[]): Linked[] {
 /** A card of the topics of the home page: a map of content (the automatic topics) or a tag that the author chose (R153). */
 export interface HomeTopic {
     readonly kind: 'map' | 'tag'
-    /** The title of the map, or the words of the tag (`wordsOfTopics()`), or the tag as its tag page names it (`#tag`). */
+    /** The title of the map, or the tag as its tag page names it (`#tag`). */
     readonly title: string
     /** The number of published notes that link to the map, or the number of notes of the tag page. */
     readonly count: number
     readonly path: string
-}
-
-/** A tag or the name of a map in one form: any letter case, and `_`, `-` or a space between its words. */
-function topicWords(text: string): string {
-    return foldedForm(text.replace(/[\s_-]+/gu, ' ').trim())
-}
-
-/**
- * The names of the maps of content by their words, for the tiles of the topics
- * (R219): a tag whose words are the name of a map shows that name
- * (`knowledge_management`: "Knowledge Management"). Two maps with one name
- * tell nothing, so neither is used.
- */
-function wordsOfTopics(mapNames: readonly string[]): Map<string, string | undefined> {
-    const names = new Map<string, string | undefined>()
-    for (const name of mapNames) {
-        const words = topicWords(name)
-        names.set(words, names.has(words) ? undefined : name)
-    }
-    return names
 }
 
 /**
@@ -98,33 +57,21 @@ function wordsOfTopics(mapNames: readonly string[]): Map<string, string | undefi
  * address of its tag page: its notes and the notes of its nested tags. A tag
  * is found in any letter case and Unicode form, as the address of its page,
  * and a tag with no published note (no tag page) is left out, with no
- * message. A tag shows in words when a published map of content has its name
- * (`mapNames`: the names of the maps without the affixes of their type,
- * R219), and still leads to its tag page. With no list, or when no tag of the
- * list has a published note, the automatic topics: the maps of content that
- * most notes link to.
+ * message. With no list, or when no tag of the list has a published note,
+ * the automatic topics: the maps of content that most notes link to.
  */
 export function homeTopicsOf(
     tags: readonly string[],
     tagLists: readonly NoteList[],
-    linked: readonly Linked[],
-    mapNames: readonly string[] = []
+    linked: readonly Linked[]
 ): HomeTopic[] {
-    const words = wordsOfTopics(mapNames)
     const pages = new Map(tagLists.map((list) => [list.key, list]))
     const chosen = tags.flatMap((tag): HomeTopic[] => {
         const list = pages.get(foldedForm(tag))
         const path = list?.pages[0]?.path
         return list === undefined || path === undefined
             ? []
-            : [
-                  {
-                      kind: 'tag',
-                      title: words.get(topicWords(tag)) ?? list.label,
-                      count: list.count,
-                      path
-                  }
-              ]
+            : [{ kind: 'tag', title: list.label, count: list.count, path }]
     })
     if (chosen.length > 0) return chosen
     return topicsOf(linked).map(({ note, backlinks }) => ({

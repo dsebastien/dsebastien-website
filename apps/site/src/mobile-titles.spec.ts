@@ -117,12 +117,6 @@ describe('the mobile rules (issue 91)', () => {
                 path: () => canonicalPath(BUDGET_SAMPLE.hub),
                 titles: '[data-related-note] > a > span:first-child'
             },
-            // Issue 304: the reason on the card can hold the name of a maker.
-            {
-                name: 'reasons of the related notes',
-                path: () => canonicalPath(BUDGET_SAMPLE.hub),
-                titles: '[data-related-why]'
-            },
             {
                 name: 'local graph',
                 path: () => canonicalPath(GRAPH_NOTE),

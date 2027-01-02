@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import { TYPES_PATH, canonicalPath } from '@dsebastien-website/resolver'
 import { MOBILE_RULES } from './mobile-rules.ts'
 import {
-    GRAPH_NOTE,
     MODES,
     WIDE,
     WIDTHS,
@@ -280,30 +279,6 @@ describe('the mobile rules (issue 91)', () => {
             } finally {
                 await context.close()
             }
-        }
-    }, 60_000)
-
-    // The sentence around a link can hold a web address, which has no place to
-    // break: the page was then wider than the phone, and a bar fixed at its
-    // right edge was off the screen (issue 301).
-    test('a long web address in the sentence of a backlink stays in the column at 320 px', async () => {
-        const context = await phone(320, 'dark')
-        try {
-            const page = await context.newPage()
-            await visit(page, canonicalPath(GRAPH_NOTE))
-            await page.evaluate(() => {
-                const sentence = document.querySelector('[data-backlink-context]')
-                if (sentence === null) throw new Error('no sentence of a backlink')
-                sentence.append(
-                    ' https://garden.example/r/compost/comments/1a2b3c/how_do_you_keep_a_barrel_clean_all_winter/'
-                )
-            })
-            const findings = (await page.evaluate(MOBILE_RULES, 320)).filter(
-                (finding) => finding.rule === 'width'
-            )
-            expect(describeFindings(findings)).toEqual([])
-        } finally {
-            await context.close()
         }
     }, 60_000)
 })

@@ -545,11 +545,10 @@ describe('the image behind a group (issue 179, D10)', () => {
             const children = board.children.filter(
                 (child): child is Element => child.type === 'element'
             )
-            // The image and the frame are in the group of the board, for its light (issue 306).
-            const group = children.findIndex((child) => 'dataCvGroup' in child.properties)
-            const boxes = selectAll('rect', children[group]).map((box) => box.properties['fill'])
-            const fill = boxes.indexOf('url(#cv-bg-1)')
-            const frame = boxes.indexOf('none')
+            const fill = children.findIndex((child) => child.properties['fill'] === 'url(#cv-bg-1)')
+            const frame = children.findIndex(
+                (child) => child.tagName === 'rect' && child.properties['fill'] === 'none'
+            )
             // Since issue 168 a card is a group that holds its HTML, its line and its title.
             const card = children.findIndex((child) => 'dataCvCard' in child.properties)
             expect(fill).toBeGreaterThan(-1)
@@ -630,16 +629,6 @@ describe('the image behind a group (issue 179, D10)', () => {
 })
 
 describe('a selected card lit with its edges and its neighbors (issue 176)', () => {
-    /** The groups, the cards and the chips of the board in their order, by their names. */
-    function boardParts(root: Element): string[] {
-        return selectAll('[data-cv-group],[data-cv-card],[data-cv-chip]', root).map((part) =>
-            toText(
-                selectAll('text[data-cv-far],[data-cv-far] text,[data-cv-chip] text', part)[0] ??
-                    part
-            ).trim()
-        )
-    }
-
     /** The cards of the board in their order, by their titles. */
     function boardCards(root: Element): string[] {
         return selectAll('[data-cv-card]', root).map((card) =>
@@ -647,9 +636,9 @@ describe('a selected card lit with its edges and its neighbors (issue 176)', () 
         )
     }
 
-    test('each edge names its two ends by their numbers among the parts of the board, a chip too', () => {
+    test('each edge names its two ends by their numbers among the cards; an end that is no card is -1', () => {
         const root = page()
-        const cards = boardParts(root)
+        const cards = boardCards(root)
         const ends = selectAll('[data-cv-ends]', root).map((edge) =>
             String(edge.properties['dataCvEnds'])
                 .split(' ')
@@ -658,49 +647,12 @@ describe('a selected card lit with its edges and its neighbors (issue 176)', () 
 
         // t to the withheld card, then the link card to the card with no text (no title).
         expect(ends).toEqual([
-            ['Sow beans', NOT_PUBLISHED],
+            ['Sow beans', 'none'],
             ['example.org', '']
         ])
-    })
-
-    test('a group names what it holds, also a group in it, and a smaller group is drawn over it (issue 306)', () => {
-        const box = (id: string, x: number, y: number, size: number) => ({
-            id,
-            x,
-            y,
-            width: size,
-            height: size
-        })
-        const root = page({
-            nodes: [
-                { ...box('in', 20, 20, 200), type: 'group', label: 'Bed' },
-                { ...box('out', 0, 0, 600), type: 'group', label: 'Garden' },
-                { ...box('a', 40, 40, 60), type: 'text', text: 'Beans' },
-                { ...box('b', 400, 400, 60), type: 'text', text: 'Shed' },
-                { ...box('c', 900, 0, 60), type: 'text', text: 'Road' },
-                { ...box('d', 450, 40, 60), type: 'withheld' }
-            ],
-            edges: [{ id: 'e', fromNode: 'c', toNode: 'out', label: 'leads in' }]
-        })
-        const parts = boardParts(root)
-        const held = (at: number): string[] =>
-            String(selectAll('[data-cv-group]', root)[at]?.properties['dataCvGroup'])
-                .split(' ')
-                .map((one) => parts[Number(one)] ?? 'none')
-                .toSorted()
-        expect(parts.slice(0, 2)).toEqual(['Garden', 'Bed'])
-        expect(held(0)).toEqual(['Beans', 'Bed', NOT_PUBLISHED, 'Shed'])
-        expect(held(1)).toEqual(['Beans'])
-        const [edge] = selectAll('[data-cv-ends]', root)
-        expect(
-            String(edge?.properties['dataCvEnds'])
-                .split(' ')
-                .map((one) => parts[Number(one)])
-        ).toEqual(['Road', 'Garden'])
-        // The label of an edge is in it, so it dims with it; no edge takes the pointer.
-        expect(selectAll('text', edge).map((label) => toText(label))).toEqual(['leads in'])
-        expect(selectAll('g[pointer-events="none"] [data-cv-ends]', root)).toHaveLength(1)
-        expect(selectAll('[data-cv-group] > rect[pointer-events="all"]', root)).toHaveLength(2)
+        expect(String(selectAll('[data-cv-ends]', root)[0]?.properties['dataCvEnds'])).toEndWith(
+            ' -1'
+        )
     })
 
     test('two edges between the same two cards each name both; a card with no edge is in none', () => {

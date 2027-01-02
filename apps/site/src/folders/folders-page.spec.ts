@@ -121,9 +121,7 @@ describe('the folders page with the split data (issue 211)', () => {
         const rows = [...tree().querySelectorAll(':scope > li')].map((item) =>
             item.textContent.trim()
         )
-        // The name for a screen reader starts with the visible text (WCAG 2.5.3, issue 297).
-        expect(folderItem('10 Garden').getAttribute('aria-label')).toBe('10 Garden 4 notes')
-        expect(rows).toEqual(['2 Kitchen 1', '10 Garden 4', 'Welcome'])
+        expect(rows).toEqual(['2 Kitchen1', '10 Garden4', 'Welcome'])
     })
 
     test('loads the notes of a folder when it opens, one time', async () => {

@@ -1,12 +1,10 @@
 ---
 import type { ShownBacklink } from '../backlink-list.ts'
-import { typeFamilyOf } from '../type-labels.ts'
 
 // The backlinks of a note (issue 48, PAGE-03): each note that links to it,
-// with the sentence around each link and the text of the link marked. An entry
-// whose links all stand alone has no sentence: it shows its note type in its
-// place (issue 299, R213). The budget check of a note page counts the elements
-// marked `data-backlink` (R57).
+// with the sentence around each link and the text of the link marked. The
+// budget check of a note page counts the elements marked `data-backlink`
+// (R57).
 interface Props {
     backlinks: readonly ShownBacklink[]
 }
@@ -20,13 +18,6 @@ const { backlinks } = Astro.props
             <a class='link-control font-semibold' href={backlink.href}>
                 {backlink.title}
             </a>
-            {backlink.contexts.length === 0 && backlink.type !== undefined && (
-                <p class='mt-1' data-backlink-type>
-                    <span class='badge' data-type-family={typeFamilyOf(backlink.type.name)}>
-                        {backlink.type.one}
-                    </span>
-                </p>
-            )}
             {backlink.contexts.map((context) => (
                 <p class='backlink-context' data-backlink-context>
                     {context.before}

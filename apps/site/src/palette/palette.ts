@@ -12,8 +12,8 @@ import {
 import { designOf } from '../designs.ts'
 import { elementOf, PALETTE_FORM, type PaletteHandle } from './loader.ts'
 import { install, installOffer } from '../pwa/install.ts'
+import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
-import { RANDOM_FILES, randomNote } from '../random-note.ts'
 import { typeFamilyOfLabel } from '../type-labels.ts'
 
 // The command palette (SRCH-05 to SRCH-09, issue 122): one native dialog,
@@ -82,7 +82,7 @@ interface Row {
     readonly group: Group
     readonly title: string
     readonly badge?: string
-    readonly under?: string | undefined
+    readonly under?: string
     readonly excerpt?: readonly ExcerptPart[]
     readonly keys?: readonly string[]
     /** True for a row that acts in the palette: it stays open, in this tab. */
@@ -229,7 +229,7 @@ function factsOf(document: Document): PageFacts {
         canonical !== undefined && document.querySelector('[data-note-body]') !== null
             ? new URL(canonical).pathname
             : undefined
-    const mode = document.querySelector('[data-mode-choice]')
+    const mode = document.querySelector('[data-mode-switch]')
         ? document.documentElement.dataset['theme'] === 'light'
             ? 'light'
             : 'dark'
@@ -258,7 +258,7 @@ function factsOf(document: Document): PageFacts {
 }
 
 /** The actions of the commands in the browser. */
-function pageActions(document: Document): PageActions {
+function pageActions(document: Document, sources: Parameters<typeof randomNote>[0]): PageActions {
     return {
         go: (path, newTab) => {
             if (newTab) {
@@ -272,12 +272,11 @@ function pageActions(document: Document): PageActions {
             if (clipboard === undefined) throw new Error('no clipboard')
             await clipboard.writeText(text)
         },
-        // The choices of the closed Appearance panel of the header: their change runs
-        // the one function of the mode (`modeSwitchScript`) and of the theme
-        // (`designSwitchScript`).
         switchMode: () => {
-            document.querySelector<HTMLElement>('[data-mode-choice]:not(:checked)')?.click()
+            document.querySelector<HTMLElement>('[data-mode-switch]')?.click()
         },
+        // The choice of the panel of the header: its change runs the one
+        // function of the theme (`designSwitchScript`), which marks every control.
         chooseDesign: (design) => {
             document.querySelector<HTMLElement>(`[data-design-choice][value="${design}"]`)?.click()
         },
@@ -334,7 +333,7 @@ function pageActions(document: Document): PageActions {
         toggleReader: () => {
             document.querySelector<HTMLElement>('[data-reader-toggle="band"]')?.click()
         },
-        randomNote: () => randomNote(RANDOM_FILES, document.location.href),
+        randomNote: () => randomNote(sources),
         install: () => {
             const view = document.defaultView
             return view === null ? Promise.resolve(undefined) : install(view)
@@ -348,8 +347,9 @@ function counted(value: number, one: string, many: string): string {
 
 /** Makes the palette of a page. Nothing shows until the first opening. */
 export function createPalette(document: Document, options: PaletteOptions = {}): Palette {
-    const search = options.search ?? createSearch(siteSources(TITLES, FULL_TEXT))
-    const actions = options.actions ?? pageActions(document)
+    const sources = siteSources(TITLES, FULL_TEXT)
+    const search = options.search ?? createSearch(sources)
+    const actions = options.actions ?? pageActions(document, sources)
     const timer = options.timer ?? clock
     const gone = options.gone ?? isGone
 
@@ -499,7 +499,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             group: 'titles',
             title: match.text,
             ...(match.type === undefined ? {} : { badge: match.type }),
-            under: match.aliasOf === undefined ? match.description : `Alias of ${match.aliasOf}`,
+            ...(match.aliasOf === undefined ? {} : { under: `Alias of ${match.aliasOf}` }),
             run: openNote(match.path, match.aliasOf ?? match.text, match.type)
         }))
         if (offered) {
@@ -552,9 +552,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         for (const key of row.keys ?? []) head.append(element(document, 'kbd', 'key', key))
         option.append(head)
         if (row.under !== undefined) {
-            option.append(
-                element(document, 'span', 'palette-option-under palette-option-line', row.under)
-            )
+            option.append(element(document, 'span', 'palette-option-under', row.under))
         }
         if (row.excerpt !== undefined && row.excerpt.length > 0) {
             const line = element(document, 'span', 'palette-option-under')

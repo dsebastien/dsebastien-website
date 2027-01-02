@@ -23,30 +23,13 @@ interface Props {
      * page before it.
      */
     order?: { readonly start: number; readonly count: number } | undefined
-    /** True to show the description that a note writes under its title (issue 300). */
-    withDescription?: boolean
-    /** True to show the number of notes that link to each note, in place of the meta line's date (issue 300). */
-    withLinks?: boolean
-    /** False for a second list of a page: the switch above the first one holds for both. */
-    withSwitch?: boolean
-    /** The ids of the notes that a letter of the bar leads to, by their vault paths. */
-    ids?: ReadonlyMap<string, string>
 }
 
-const {
-    notes,
-    withMeta = false,
-    when = '',
-    order,
-    withDescription = false,
-    withLinks = false,
-    withSwitch = true,
-    ids
-} = Astro.props
+const { notes, withMeta = false, when = '', order } = Astro.props
 const List = order === undefined ? 'ul' : 'ol'
 ---
 
-{withSwitch && <ListViewSwitch />}
+<ListViewSwitch />
 <List
     class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3'
     start={order?.start}
@@ -56,7 +39,6 @@ const List = order === undefined ? 'ul' : 'ol'
     {notes.map((note, index) => (
         <li
             class='min-w-0'
-            id={ids?.get(note.vaultPath)}
             aria-posinset={order === undefined ? undefined : order.start + index}
             aria-setsize={order?.count}
         >
@@ -65,22 +47,8 @@ const List = order === undefined ? 'ul' : 'ol'
                 href={note.path}
                 data-listed-note
             >
-                {withDescription && note.description !== undefined ? (
-                    <span class='min-w-0'>
-                        <span class='block font-semibold break-words'>{note.title}</span>{' '}
-                        <span
-                            class='mt-1 block text-sm break-words text-muted'
-                            data-listed-description
-                        >
-                            {note.description}
-                        </span>
-                    </span>
-                ) : (
-                    <span class='font-semibold break-words'>{note.title}</span>
-                )}
-                {(withMeta || withLinks) && (
-                    <ListedMeta note={note} when={when} withType={withMeta} withLinks={withLinks} />
-                )}
+                <span class='font-semibold break-words'>{note.title}</span>
+                {withMeta && <ListedMeta note={note} when={when} />}
             </a>
         </li>
     ))}

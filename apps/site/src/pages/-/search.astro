@@ -21,8 +21,7 @@ import { FULL_TEXT_BASE, TITLES_FOLDER } from '../../search/paths.ts'
     path={SEARCH_PATH}
     noindex
 >
-    {/* As high as the screen at least, so the results never push the footer in view (issue 297). */}
-    <div class='min-h-dvh max-w-3xl'>
+    <div class='max-w-3xl'>
         <Breadcrumb trail={pageTrail({ name: 'Search', path: SEARCH_PATH })} />
         <h1 class='display mt-2 text-3xl sm:text-4xl'>Search</h1>
         <form

@@ -7,7 +7,7 @@ import {
 } from '@dsebastien-website/resolver'
 import type { Crumb } from './breadcrumb.ts'
 import { count, listPages, pageText, type ListedNote, type NoteList } from './generated-pages.ts'
-import { byTitle, INDEXED_LIST_NOTES, LETTERS } from './lists.ts'
+import { byTitle, INDEXED_LIST_NOTES } from './lists.ts'
 import { RECENT_ON_HOME } from './home.ts'
 import { fullTitle } from './page-titles.ts'
 import { SITE_NAME } from './site.ts'
@@ -106,6 +106,9 @@ export function typeIndexOf(hubs: readonly NoteList[]): TypeIndex {
         indexed: listed.some((hub) => hub.indexed)
     }
 }
+
+/** The letters of the bar of the tag index, in order. */
+const LETTERS = [...'abcdefghijklmnopqrstuvwxyz'.split(/(?=[a-z])/u), 'other']
 
 /** A letter of the bar of the tag index. */
 export interface TagLetter {

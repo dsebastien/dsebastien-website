@@ -8,7 +8,7 @@ import { renderCanvas } from '../src/canvas/render.ts'
 // Firefox. The board is the one of the fixture vault: `Plan of the season`
 // (a card with links) leads to `Compost basics`, which leads to `Three
 // sisters`; the catalog leads to the plan; the photo leads to a withheld card;
-// `North corner` has no edge, and the photo one to a withheld card. Invented canvases take the place of the board
+// `North corner` has no edge. Invented canvases take the place of the board
 // for the colors and for the time of a selection on 400 cards. A test that
 // proves a failure is marked `FAILS on 9011450f`. Invented names only.
 
@@ -46,8 +46,6 @@ async function openBoard(
     await page.locator(PICTURE).scrollIntoViewIfNeeded()
     if (isDesktop(info)) await page.locator(PICTURE).hover()
     await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
-    // The pointer lights what is under it at once (issue 306): off the board, nothing is lit.
-    if (isDesktop(info)) await page.mouse.move(1, 1)
 }
 
 /** The titles of the cards whose line is dimmed (a veil and a faint stroke). */
@@ -137,7 +135,7 @@ test.describe('attack 2: the veil and the layers (review of issue 176)', () => {
         // Near on the plan (a flight), then the focus selects the lone card with no flight.
         await press(page, info, 'Plan of the season')
         await expect(card(page, 'Plan').locator(':scope > foreignObject')).toBeVisible()
-        await card(page, 'garden-plan').focus()
+        await card(page, 'North corner').focus()
         // The pointer leaves the board: over a card it would light that card.
         if (isDesktop(info)) await page.mouse.move(1, 1)
         await expect.poll(() => dimmed(page)).toContain('Plan of the season')
@@ -183,11 +181,11 @@ test.describe('attack 2: the veil and the layers (review of issue 176)', () => {
         expect((await read()).bad).toEqual([])
     })
 
-    test('from far, the title of a dimmed card is over its veil and dimmed, and a click on it selects it (issue 306)', async ({
+    test('from far, the veil of a dimmed card hides no title, and a click on it selects it', async ({
         page
     }, info) => {
         await openBoard(page, info)
-        await card(page, 'garden-plan').focus()
+        await card(page, 'North corner').focus()
         await expect.poll(() => dimmed(page)).toContain('Compost basics')
         const top = await card(page, 'Compost').evaluate((group) => {
             const title = group.querySelector('[data-cv-far] text')
@@ -197,8 +195,8 @@ test.describe('attack 2: the veil and the layers (review of issue 176)', () => {
             const style = title === null ? undefined : getComputedStyle(title)
             return `${String(hit?.closest('[data-cv-far]') !== null)} ${style?.fillOpacity ?? ''} ${style?.opacity ?? ''}`
         })
-        // The title (or its box) is on top, faint by its paint and by no layer.
-        expect(top).toBe('true 0.2 1')
+        // The title (or its box) is on top, and it paints at its full opacity.
+        expect(top).toBe('true 1 1')
         await press(page, info, 'Compost')
         await expect.poll(() => litCount(page)).toBe(COMPOST_LIT)
     })
@@ -215,11 +213,9 @@ test.describe('attack 2: the veil and the layers (review of issue 176)', () => {
         await press(page, info, 'Plan of the season')
         const link = card(page, 'Plan').locator('foreignObject a').first()
         await expect(link).toBeVisible()
-        // Before the focus: the group of the beds is under the pointer since the click, and WebKit
-        // can say so after the focus, which then lit the group with the plan in it (issue 308).
-        if (isDesktop(info)) await page.mouse.move(1, 1)
-        await card(page, 'garden-plan').focus()
+        await card(page, 'North corner').focus()
         await expect.poll(() => dimmed(page)).toContain('Plan of the season')
+        if (isDesktop(info)) await page.mouse.move(1, 1)
         const hit = await link.evaluate((element) => {
             element.scrollIntoView({ block: 'center' })
             const box = element.getBoundingClientRect()
@@ -236,7 +232,7 @@ test.describe('attack 2: the veil and the layers (review of issue 176)', () => {
         await press(page, info, 'Plan of the season')
         const link = card(page, 'Plan').locator('foreignObject a').first()
         await expect(link).toBeVisible()
-        await card(page, 'garden-plan').focus()
+        await card(page, 'North corner').focus()
         await expect.poll(() => dimmed(page)).toContain('Plan of the season')
         const href = (await link.getAttribute('href')) ?? ''
         const box = await link.boundingBox()
@@ -253,12 +249,11 @@ test.describe('attack 4: the states (review of issue 176)', () => {
     test('a change of the mode after a selection repaints the veil in the color of the new page', async ({
         page
     }, info) => {
-        test.skip(!isDesktop(info), 'one width of the header is enough for the veil')
+        test.skip(!isDesktop(info), 'the switch of the mode is in the header from the small size')
         await openBoard(page, info)
-        await card(page, 'garden-plan').focus()
+        await card(page, 'North corner').focus()
         await expect.poll(() => dimmed(page)).toContain('Compost basics')
-        await page.locator('[data-appearance-button]').click()
-        await page.locator('label:has([data-mode-choice][value="light"])').click()
+        await page.locator('[data-mode-switch]').click()
         await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
         // The paint of the veil as the browser draws it (it follows the page: no repaint by script).
         await expect
@@ -320,7 +315,7 @@ test.describe('attack 4: the states (review of issue 176)', () => {
         else await page.touchscreen.tap(ground.x, ground.y)
         if (isDesktop(info)) await page.mouse.move(1, 1)
         expect(await litCount(page)).toBe(COMPOST_LIT)
-        await press(page, info, 'garden-plan')
+        await press(page, info, 'North corner')
         if (isDesktop(info)) await page.mouse.move(1, 1)
         await expect.poll(() => litCount(page)).toBe(1)
         await page.evaluate(() => {
@@ -350,34 +345,24 @@ test.describe('attack 4: the states (review of issue 176)', () => {
         expect(await litCount(page)).toBe(COMPOST_LIT)
     })
 
-    test('back and forward: the board comes back with the same selection', async ({
+    test('back and forward: the board comes back whole or with the same selection', async ({
         page
     }, info) => {
         test.skip(!isDesktop(info), 'one size')
         await openBoard(page, info)
         await press(page, info, 'Plan of the season')
-        // The click moved the board under the pointer, which then lies on the group of the beds.
-        // WebKit says so up to a quarter of a second later: after the focus, it lit the group
-        // and its four cards for as long as the pointer stayed (issue 308).
-        await page.mouse.move(1, 1)
         await card(page, 'Compost').focus()
         await expect.poll(() => litCount(page)).toBe(COMPOST_LIT)
-        // The plan has as many lit cards: the titles say which card is selected.
-        const selected = await dimmed(page)
-        // The address names the card once the selection rests. Left sooner, the page comes back
-        // whole, or on the card that was selected before.
-        const id = (await card(page, 'Compost').getAttribute('data-cv-card')) ?? ''
-        await expect.poll(() => new URL(page.url()).hash).toBe(`#${id}`)
         await page.goto('/')
         await page.goBack({ waitUntil: 'load' })
         await page.mouse.move(1, 1)
-        await expect.poll(() => dimmed(page)).toEqual(selected)
+        const back = await dimmed(page)
+        console.warn(`BACK ${info.project.name}: ${String(back.length)} dimmed cards after back`)
+        expect([0, (await page.locator(CARD).count()) - COMPOST_LIT]).toContain(back.length)
         await page.goForward({ waitUntil: 'load' })
-        // The board writes its address 200 ms after its start, and Playwright can take that for the
-        // step forward. Without this wait the step back then cancelled the real one (issue 308).
-        await page.waitForURL((url) => url.pathname === '/', { waitUntil: 'load' })
         await page.goBack({ waitUntil: 'load' })
-        await expect.poll(() => dimmed(page)).toEqual(selected)
+        const again = await dimmed(page)
+        expect([0, back.length]).toContain(again.length)
     })
 
     test('a withheld chip is never a stop of the keys and never selected', async ({
@@ -499,7 +484,7 @@ test.describe('attack 5: R95 when the hover media changes after the load (review
         await page.mouse.move(1, 1)
         await expect.poll(() => dimmed(page)).toEqual([])
         await setHover(page, false)
-        await card(page, 'garden-plan').hover()
+        await card(page, 'North corner').hover()
         await page.waitForTimeout(200)
         expect(await dimmed(page)).toEqual([])
     })
@@ -517,7 +502,7 @@ test.describe('attack 5: R95 when the hover media changes after the load (review
         await page.locator(PICTURE).scrollIntoViewIfNeeded()
         await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
         await setHover(page, true)
-        await card(page, 'garden-plan').hover()
+        await card(page, 'North corner').hover()
         await expect.poll(() => litCount(page), { timeout: 2_000 }).toBe(1)
     })
 })
@@ -693,7 +678,6 @@ function colorCanvas(): Canvas {
         { id: 'grp', type: 'group', label: 'Tint group', x: -40, y: -60, width: 2000, height: 260 }
     ]
     const edges: Canvas['edges'][number][] = []
-    const last = { id: 'last', fromNode: 'lone', toNode: 'gone' }
     TINTS.forEach((color, index) => {
         nodes.push({
             id: `t${String(index)}`,
@@ -713,8 +697,6 @@ function colorCanvas(): Canvas {
             label: `to ${String(index + 1)}`
         })
     })
-    // The lone card leads to the withheld one: a card with no connection dims nothing (issue 306).
-    edges.push(last)
     return { nodes, edges }
 }
 
@@ -795,8 +777,7 @@ test.describe('attack 3: the contrast of the lit and the dimmed part (review of 
                         const edges = [...document.querySelectorAll('[data-canvas-edge]')]
                         edges.forEach((edge, index) => {
                             const alpha = Number(
-                                edge.closest('[data-cv-ends]')?.getAttribute('stroke-opacity') ??
-                                    '1'
+                                edge.parentElement?.getAttribute('stroke-opacity') ?? '1'
                             )
                             result[`edge ${String(index + 1)}`] = ratio(
                                 over(rgb(getComputedStyle(edge).stroke), alpha, ground),
@@ -852,8 +833,8 @@ test.describe('attack 3: the contrast of the lit and the dimmed part (review of 
                         `dim line ${String(index)}`
                     ).toBeGreaterThan(1.05)
                 }
-                // Lit: the titles, the label of an edge, the name of a group, the chip.
-                for (const [name, value] of Object.entries(lit)) {
+                // Never dimmed: the titles, the label of an edge, the name of a group, the chip.
+                for (const [name, value] of Object.entries(dim)) {
                     if (/^(title|edge label|group name|chip)/u.test(name)) {
                         expect(value, name).toBeGreaterThanOrEqual(4.5)
                     }
@@ -878,93 +859,5 @@ test.describe('the known failure of issue 168 (a title is drawn in its card, chr
         })
         console.warn(`FONTS ${info.project.name}: ${fonts}`)
         expect(fonts).toContain('family')
-    })
-})
-
-/** Two groups with an edge between them, a card inside a group in a group, and two cards apart. */
-function groupCanvas(): Canvas {
-    const at = (id: string, x: number, y: number, width = 160, height = 80) => ({
-        id,
-        x,
-        y,
-        width,
-        height
-    })
-    return {
-        nodes: [
-            { ...at('beds', 0, 0, 260, 400), type: 'group', label: 'Beds' },
-            { ...at('store', 500, 0, 400, 400), type: 'group', label: 'Store' },
-            { ...at('shelf', 540, 160, 300, 200), type: 'group', label: 'Shelf' },
-            { ...at('beans', 40, 60), type: 'text', text: 'Beans' },
-            { ...at('kale', 40, 260), type: 'text', text: 'Kale' },
-            { ...at('jars', 600, 220), type: 'text', text: 'Jars' },
-            { ...at('rake', 600, 50), type: 'text', text: 'Rake' },
-            { ...at('gate', 1100, 60), type: 'text', text: 'Gate' },
-            { ...at('road', 1100, 260), type: 'text', text: 'Road' }
-        ],
-        edges: [
-            { id: 'e1', fromNode: 'beds', toNode: 'store', label: 'harvest' },
-            { id: 'e2', fromNode: 'kale', toNode: 'gate', label: 'sold at' }
-        ]
-    }
-}
-
-test.describe('the groups in the light of the board (issue 306)', () => {
-    /** The names of what is lit: the groups, the cards and the labels of the edges. */
-    async function lit(page: Page): Promise<string> {
-        return page.evaluate(() =>
-            [
-                ...document.querySelectorAll(
-                    '[data-cv-group], [data-cv-card] > [data-cv-far], [data-cv-ends]'
-                )
-            ]
-                .filter((part) => part.getAttribute('fill-opacity') !== '.2')
-                .map((part) => [...part.querySelectorAll(':scope > text')].at(-1)?.textContent)
-                .toSorted()
-                .join(' ')
-        )
-    }
-
-    test('a card has the edges of its group, and a group is lit with what it holds', async ({
-        page
-    }, info) => {
-        test.skip(!isDesktop(info), 'the mouse of the desktop project')
-        await withBoard(page, groupCanvas(), 'Store board')
-        await openBoard(page, info)
-        const everything = await lit(page)
-        await card(page, 'Beans').hover()
-        await expect.poll(() => lit(page)).toBe('Beans Beds Jars Rake Shelf Store harvest')
-        await card(page, 'Kale').hover()
-        await expect
-            .poll(() => lit(page))
-            .toBe('Beds Gate Jars Kale Rake Shelf Store harvest sold at')
-        // Under the pointer, the smaller of two groups: it is in the store, so it has its edge too.
-        const shelf = page.locator('[data-cv-group]').filter({ hasText: 'Shelf' })
-        await shelf.locator(':scope > rect').hover({ position: { x: 6, y: 6 } })
-        await expect.poll(() => lit(page)).toBe('Beans Beds Jars Kale Shelf Store harvest')
-        await page.mouse.move(1, 1)
-        await expect.poll(() => lit(page)).toBe(everything)
-        // Jars is in the shelf and in the store: the edge of the store reaches the beds.
-        await card(page, 'Jars').hover()
-        await expect.poll(() => lit(page)).toBe('Beans Beds Jars Kale Shelf Store harvest')
-        // No connection: the board as it is.
-        await card(page, 'Road').hover()
-        await expect.poll(() => lit(page)).toBe(everything)
-    })
-
-    test('the pointer that starts the board lights the card under it, with no other move', async ({
-        page
-    }, info) => {
-        test.skip(!isDesktop(info), 'the mouse of the desktop project')
-        await withBoard(page, groupCanvas(), 'Store board')
-        await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
-        await page.goto(CANVAS, { waitUntil: 'load' })
-        await expect(page.locator('[data-cv-controls]')).toBeVisible()
-        const beans = card(page, 'Beans')
-        await beans.scrollIntoViewIfNeeded()
-        const box = await beans.boundingBox()
-        if (box === null) throw new Error('no card')
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-        await expect.poll(() => lit(page)).toBe('Beans Beds Jars Rake Shelf Store harvest')
     })
 })

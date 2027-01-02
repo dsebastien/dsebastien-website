@@ -45,7 +45,8 @@ import { EMPTY_CARD, escaped, renderCanvas, type ShownCard } from './render.ts'
 // the same shown canvas and the same cards, so it shows what the page shows,
 // and its file to download (issue 189), with no withheld card.
 
-export { CANVAS_LABEL } from './label.ts'
+/** The label of a canvas where a note shows its note type: its badge in the lists, the search and the title of its page (issue 173). */
+export const CANVAS_LABEL = 'Canvas'
 
 /** The fewest characters of the start of a note on its card (D7). */
 export const CARD_TEXT_LIMIT = 500
@@ -57,7 +58,7 @@ export function cardTextLimit(card: { readonly width: number; readonly height: n
 
 /** The text of a cleaned note without its properties. */
 function bodyOf(source: string): string {
-    const match = /^---\r?\n(?:[\s\S]*?\r?\n)??---\r?\n?/u.exec(source)
+    const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/u.exec(source)
     return match === null ? source : source.slice(match[0].length)
 }
 
@@ -392,8 +393,6 @@ function embedOf(html: string): string {
             // No list and no script in a note: nothing for the selection (issue 176).
             delete node.properties['ariaDescribedBy']
             delete node.properties['dataCvEnds']
-            delete node.properties['dataCvGroup']
-            delete node.properties['dataCvChip']
             // No list: no address of a card (issue 177).
             if (node.properties['dataCvCard'] !== undefined) node.properties['dataCvCard'] = ''
             node.children = far(node.children)

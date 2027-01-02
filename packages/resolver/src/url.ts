@@ -87,9 +87,6 @@ export const AGENT_SEARCH_RESULTS = 20
  */
 export const MCP_SERVER_CARD_PATH = '/-/mcp/server-card'
 
-/** The file of a build that holds the server card (issue 23). */
-export const MCP_SERVER_CARD_FILE = '-/mcp-server-card.json'
-
 /** The path of the AI Catalog of the site, which names the server card (issue 23, URL-09). */
 export const AI_CATALOG_PATH = '/.well-known/ai-catalog.json'
 

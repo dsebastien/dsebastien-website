@@ -235,9 +235,11 @@ describe('the MCP server on the built site', () => {
         expect(listed.map(({ path, updated }) => [path, updated]).sort()).toEqual(
             lines.map(([, path, day]) => [path, day]).sort()
         )
-        for (const { title, path, url, type } of listed) {
+        for (const { title, path, url } of listed) {
             const [found] = await run(['find_notes', { query: title }])
-            expect(found?.rows?.some((row) => row.path === path && row.type === type)).toBe(true)
+            expect(found?.rows?.some((row) => row.path === path && row.type === 'Canvas')).toBe(
+                true
+            )
             const page = await siteFetch(
                 new Request(new URL(new URL(url ?? '').pathname, ORIGIN), {
                     headers: { accept: 'text/html' }

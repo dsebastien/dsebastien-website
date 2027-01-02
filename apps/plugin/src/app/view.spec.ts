@@ -551,20 +551,6 @@ class FakeCenter {
         this.reserved.push({ action, name })
         return Promise.resolve()
     }
-    /** The properties that the author hides, in order (R218). */
-    readonly hidden: string[] = []
-    hideProperty(name: string): Promise<void> {
-        this.hidden.push(name)
-        return Promise.resolve()
-    }
-    /** The reviews that `reviewSetting` gives back for the dialog, by path: none by default. */
-    readonly settingReviews = new Map<string, unknown>()
-    /** The reviews that the author confirmed in a dialog, in order. */
-    readonly changed: unknown[] = []
-    changeSetting(review: unknown): Promise<void> {
-        this.changed.push(review)
-        return Promise.resolve()
-    }
     /** The note types that the last check has, with their counts (R176). */
     typeCounts: { type: { name: string; displayName: string }; count: number }[] = []
     noteTypeCounts(): { type: { name: string; displayName: string }; count: number }[] {
@@ -583,9 +569,9 @@ class FakeCenter {
     }
     /** The requests of the dialog of a change of a setting, in order. */
     readonly reviewed: { action: string; path: string }[] = []
-    reviewSetting(request: { action: string; path: string }): Promise<unknown> {
+    reviewSetting(request: { action: string; path: string }): Promise<undefined> {
         this.reviewed.push(request)
-        return Promise.resolve(this.settingReviews.get(request.path))
+        return Promise.resolve(undefined)
     }
     /** The exclusions of notes that the dialogs asked: the review, then the apply (issue 225). */
     readonly excluded: { action: string; paths: readonly string[] }[] = []
@@ -1324,8 +1310,7 @@ const SETTINGS = {
     namePatterns: [],
     excludedNoteTypes: [],
     thirdPartyNoteTypes: [],
-    allRightsReservedNoteTypes: [],
-    privateProperties: ['lent_to', 'pledged_via']
+    allRightsReservedNoteTypes: []
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -1336,7 +1321,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(publish.querySelector('.vault-publish-card')).toBeNull()
         expect(publish.textContent).not.toContain('Settings of the content store')
         expect(one('.vault-publish-settings-line').textContent).toBe(
-            'Never published 2 · Hidden properties 2 · Not indexed 1 · Ignored canvases 1'
+            'Never published 2 · Not indexed 1 · Ignored canvases 1'
         )
         expect(one('.vault-publish-settings-line').closest('.vault-publish-page-publish')).toBe(
             publish
@@ -1360,7 +1345,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(line.tagName).toBe('BUTTON')
         expect(line.getAttribute('type')).toBe('button')
         expect(line.getAttribute('aria-label')).toBe(
-            'Open the settings: Never published 2, Hidden properties 2, Not indexed 1, Ignored canvases 1'
+            'Open the settings: Never published 2, Not indexed 1, Ignored canvases 1'
         )
         line.click()
         expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
@@ -1378,15 +1363,14 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 namePatterns: [],
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
-                allRightsReservedNoteTypes: [],
-                privateProperties: []
+                allRightsReservedNoteTypes: []
             }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
         // The settings are still in their tab, with their add buttons.
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-add').length
-        ).toBe(6)
+        ).toBe(5)
     })
 
     test('before the first check, with no settings read, there is no line', async () => {
@@ -1406,7 +1390,6 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             'Never published',
             'Name patterns',
-            'Hidden properties',
             'Note types',
             'Content of other people',
             'All rights reserved',
@@ -1419,7 +1402,6 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             '+ Add a folder',
             '+ Add a pattern',
-            '+ Add a property',
             undefined,
             undefined,
             undefined,
@@ -1434,8 +1416,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             )
         ).toEqual(['Garden/Herbs', 'Shed/Private'])
         const remove = page.querySelectorAll('.vault-publish-card-remove')
-        // A deny, a noindex, a canvas and the two properties of the start.
-        expect(remove.length).toBe(6)
+        expect(remove.length).toBe(4)
         expect(remove[0]?.getAttribute('aria-label')).toContain('Garden/Herbs')
         expect(remove[0]?.getAttribute('aria-label')).toContain('Never published')
     })
@@ -1455,7 +1436,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 '.vault-publish-page-settings .vault-publish-card button'
             )
         )
-        expect(buttons.length).toBe(12)
+        expect(buttons.length).toBe(9)
         expect(buttons.every((button) => button.disabled)).toBe(true)
     })
 
@@ -1532,325 +1513,6 @@ describe('the Settings tab and the count line (issue 243)', () => {
             suggest.inputEl.closest('.vault-publish-topics')
         ) as unknown as { getSuggestions(query: string): string[] } | undefined
         expect(field?.getSuggestions('')).toEqual(['Vélo'])
-    })
-
-    // R218, issue 6: the properties that the site leaves out.
-    describe('the card of the hidden properties', () => {
-        const card = (): HTMLElement => one('.vault-publish-properties')
-        const plain = (text: string | null | undefined): string =>
-            (text ?? '').replace(/[\u2066-\u2069]/gu, '')
-        const names = (): (string | null)[] =>
-            Array.from(card().querySelectorAll('.vault-publish-card-path')).map(
-                (path) => path.textContent
-            )
-        const field = (): HTMLInputElement =>
-            card().querySelector('input') as unknown as HTMLInputElement
-        const write = (text: string): void => {
-            field().value = text
-            field().dispatchEvent(new window.Event('input') as unknown as Event)
-        }
-        const add = (): void => {
-            card().querySelector<HTMLButtonElement>('.vault-publish-card-add')?.click()
-        }
-        const enter = (more: Record<string, unknown> = {}): void => {
-            field().dispatchEvent(
-                new window.KeyboardEvent('keydown', { key: 'Enter', ...more }) as unknown as Event
-            )
-        }
-        const refusal = (): string => plain(one('.vault-publish-property-note').textContent)
-        const completion = (query: string): string[] => {
-            const found = suggests.findLast((suggest) =>
-                suggest.inputEl.closest('.vault-publish-properties')
-            ) as unknown as { getSuggestions(query: string): string[] }
-            return found.getSuggestions(query)
-        }
-
-        test('says in plain words what the list does, what it does not do and when a change shows, and lists the names for the eye', async () => {
-            await openView({
-                settings: {
-                    ...SETTINGS,
-                    privateProperties: ['pledged_via', 'Shelf mark', 'lent_to']
-                }
-            })
-            expect(card().querySelector('.vault-publish-card-title')?.textContent).toBe(
-                'Hidden properties'
-            )
-            const text = card().querySelector('.vault-publish-card-text')?.textContent ?? ''
-            expect(text).toContain('stay in the notes of your vault')
-            // The rule is for the properties: a table that a query wrote into the text keeps its values.
-            expect(text).toContain('The text of a note stays as it is')
-            expect(text).toContain('click Publish, also when this is the only change')
-            // The words of the button of the deploy report.
-            expect(text).toContain('If a deploy failed, click "Deploy again" in its report')
-            expect(text).not.toMatch(/content store|nowhere/u)
-            expect(names()).toEqual(['lent_to', 'pledged_via', 'Shelf mark'])
-            expect(card().querySelector('.vault-publish-chip')?.textContent).toBe('3')
-            expect(field().getAttribute('aria-label')).toBe('A property to hide')
-        })
-
-        test('before the first change it shows the two properties of the start', async () => {
-            await openView({ settings: SETTINGS })
-            expect(names()).toEqual(['lent_to', 'pledged_via'])
-            expect(card().querySelector('.vault-publish-card-empty')).toBeNull()
-        })
-
-        test('an empty list says that nothing is hidden', async () => {
-            await openView({ settings: { ...SETTINGS, privateProperties: [] } })
-            expect(names()).toEqual([])
-            expect(card().querySelector('.vault-publish-card-empty')?.textContent).toBe(
-                'Nothing is hidden: the site can show every property of a published note.'
-            )
-        })
-
-        test('the button and Enter hide the property at once, with no spaces around its name and no dialog', async () => {
-            const { center } = await openView({ settings: SETTINGS })
-            write('  Shelf mark ')
-            add()
-            // Off until the card is drawn again: a second click saves nothing twice.
-            expect(
-                card().querySelector<HTMLButtonElement>('.vault-publish-card-add')?.disabled
-            ).toBe(true)
-            add()
-            enter()
-            center.set({})
-            await nextFrame()
-            write('price')
-            // An Enter that ends the writing of a letter (an input method) is no Enter of the author.
-            enter({ isComposing: true })
-            expect(center.hidden).toEqual(['Shelf mark'])
-            enter()
-            expect(center.hidden).toEqual(['Shelf mark', 'price'])
-            expect(center.reviewed).toEqual([])
-            expect(openedModal).toBeUndefined()
-            expect(refusal()).toBe('')
-        })
-
-        test.each([
-            ['', 'Write the name of a property.'],
-            ['   ', 'Write the name of a property.'],
-            ['price:', 'Write the name without the colon at its start or its end.'],
-            [
-                'pri\u200Bce',
-                'This name has a character that does not show. Write it again by hand.'
-            ],
-            [
-                'price\u200E',
-                'This name has a character that does not show. Write it again by hand.'
-            ],
-            ['TAGS', 'The site needs the property "TAGS", so it cannot be hidden.'],
-            ['Lent_To', 'The property "Lent_To" is hidden already.']
-        ])('refuses "%s" at the field with one sentence, and writes nothing', async (name, why) => {
-            const { center } = await openView({ settings: SETTINGS })
-            for (const press of [add, enter]) {
-                write(name)
-                expect(refusal()).toBe('')
-                press()
-                expect(refusal()).toBe(why)
-            }
-            expect(one('.vault-publish-property-note').getAttribute('aria-live')).toBe('polite')
-            expect(center.hidden).toEqual([])
-            // The next letter takes the sentence away.
-            write(`${name}x`)
-            expect(refusal()).toBe('')
-        })
-
-        // The text of an error of a run that reads like a command never reaches the author (rule 23).
-        test('a name on the list that reads like a command gets the sentence of the card, and no run starts', async () => {
-            const { center } = await openView({
-                settings: { ...SETTINGS, privateProperties: ['git log', 'exit code'] }
-            })
-            for (const name of ['git log', 'Exit Code']) {
-                write(name)
-                add()
-                expect(refusal()).toBe(`The property "${name}" is hidden already.`)
-            }
-            expect(center.hidden).toEqual([])
-        })
-
-        test('the typed name and the refusal stay through a render, and a name that is on the list now is no draft', async () => {
-            const { center } = await openView({ settings: SETTINGS })
-            write('title')
-            add()
-            center.set({ activity: 'idle' })
-            await nextFrame()
-            expect(field().value).toBe('title')
-            expect(refusal()).toBe('The site needs the property "title", so it cannot be hidden.')
-            write('Price')
-            center.set({
-                settings: { ...SETTINGS, privateProperties: ['lent_to', 'pledged_via', 'Price'] }
-            })
-            await nextFrame()
-            expect(field().value).toBe('')
-            expect(names()).toEqual(['lent_to', 'pledged_via', 'Price'])
-        })
-
-        // `lent_to` is on the list, and it is the start of `lent_to_since` too.
-        test('a typed name that the list had before stays through a render, with its sentence', async () => {
-            const { center } = await openView({ settings: SETTINGS })
-            write('Lent_To')
-            center.set({ activity: 'idle' })
-            await nextFrame()
-            expect(field().value).toBe('Lent_To')
-            enter()
-            const why = 'The property "Lent_To" is hidden already.'
-            expect(refusal()).toBe(why)
-            center.set({ activity: 'idle' })
-            await nextFrame()
-            expect(field().value).toBe('Lent_To')
-            expect(refusal()).toBe(why)
-        })
-
-        test('a name that could not be saved stays in the field, never says that it is saved, and can be added again', async () => {
-            const { center } = await openView({ settings: SETTINGS })
-            write('shelf')
-            add()
-            center.set({ activity: 'idle' })
-            await nextFrame()
-            expect(field().value).toBe('shelf')
-            expect(refusal()).toBe('')
-            add()
-            expect(center.hidden).toEqual(['shelf', 'shelf'])
-        })
-
-        test('a saved name that no note has says so at the field until the next key, and a name that a note has does not', async () => {
-            CHIP_CACHE.set('Garden/Beds.md', { frontmatter: { Price: 4 } })
-            const { center } = await openView({ settings: SETTINGS })
-            const save = async (name: string): Promise<void> => {
-                write(name)
-                add()
-                // Not before it is saved.
-                expect(refusal()).toBe('')
-                const list = center.state.settings?.privateProperties ?? []
-                center.set({ settings: { ...SETTINGS, privateProperties: [...list, name] } })
-                await nextFrame()
-                expect(field().value).toBe('')
-            }
-            await save('price')
-            expect(refusal()).toBe('')
-            await save('lent to')
-            const text =
-                'Saved. No note of your vault has the property "lent to" now: check how it is written.'
-            expect(refusal()).toBe(text)
-            center.set({ activity: 'idle' })
-            await nextFrame()
-            expect(refusal()).toBe(text)
-            write('s')
-            expect(refusal()).toBe('')
-            await save('lent-to')
-            expect(refusal()).toContain('"lent-to"')
-            card().querySelector<HTMLButtonElement>('.vault-publish-card-remove')?.click()
-            expect(refusal()).toBe('')
-            expect(fileReads).toBe(0)
-        })
-
-        test('a remove asks first in plain words, and only the confirmation changes the list', async () => {
-            const { center } = await openView({ settings: SETTINGS })
-            const review = {
-                action: 'show',
-                path: 'lent_to',
-                removes: [],
-                affects: [],
-                opens: [],
-                candidates: 0,
-                inside: [],
-                linkingCandidates: []
-            }
-            center.settingReviews.set('lent_to', review)
-            const remove = (): HTMLButtonElement | undefined =>
-                Array.from(card().querySelectorAll('button')).find(
-                    (one) =>
-                        plain(one.getAttribute('aria-label')) ===
-                        'Remove lent_to from Hidden properties'
-                )
-            remove()?.click()
-            await settled()
-            expect(center.reviewed).toEqual([{ action: 'show', path: 'lent_to' }])
-            expect(openedModal?.title).toBe('Show this property on the site?')
-            const text = openedModal?.contentEl.textContent ?? ''
-            expect(text).toContain('Property lent_to')
-            expect(text).toContain(
-                'From the next deploy on, the site shows this property and its value on every published note that has it.'
-            )
-            expect(text).toContain('The notes of your vault do not change.')
-            expect(text).not.toContain('content store')
-            // Closed with no confirmation: nothing changed, and the log says so.
-            openedModal?.close()
-            expect(center.changed).toEqual([])
-            expect(center.cancelled).toEqual([review])
-
-            remove()?.click()
-            await settled()
-            const confirm = openedModal?.contentEl.querySelector('button')
-            expect(confirm?.textContent).toBe('Show it on the site')
-            confirm?.click()
-            expect(center.changed).toEqual([review])
-        })
-
-        test('nothing can be changed while the center works', async () => {
-            await openView({ settings: SETTINGS, activity: 'checking' })
-            const controls = [...card().querySelectorAll('button'), field()]
-            expect(controls.length).toBe(4)
-            expect(controls.every((control) => control.disabled)).toBe(true)
-        })
-
-        test('the field completes the property names of the vault, each one time, without the hidden ones and the ones that the site needs', async () => {
-            CHIP_CACHE.set('Garden/Beds.md', {
-                frontmatter: { Lent_To: 'Rowan', tags: ['bed'], Résumé: 'x', added_by: 'y', by: 1 }
-            })
-            CHIP_CACHE.set('Garden/Mint.md', {
-                frontmatter: {
-                    'Shelf mark': 'x',
-                    're\u0301sume\u0301': 'x',
-                    'Title': 'x',
-                    'odd:': 'x'
-                }
-            })
-            await openView({ settings: SETTINGS })
-            expect(completion('')).toEqual(['added_by', 'by', 'Résumé', 'Shelf mark'])
-            // The whole name goes first: Enter takes the first one.
-            expect(completion('BY')).toEqual(['by', 'added_by'])
-            // No file is read: the metadata cache of Obsidian only.
-            expect(fileReads).toBe(0)
-        })
-
-        // Enter takes the first name of an open completion, so none is open for a name that is refused.
-        test('the whole name of a property that cannot be hidden opens no completion, and Enter says why', async () => {
-            CHIP_CACHE.set('Garden/Beds.md', {
-                frontmatter: {
-                    title: 'x',
-                    original_title: 'x',
-                    lent_to_since: 'x',
-                    source_url: 'x'
-                }
-            })
-            const { center } = await openView({ settings: SETTINGS })
-            for (const [name, why] of [
-                ['title', 'The site needs the property "title", so it cannot be hidden.'],
-                ['URL ', 'The site needs the property "URL", so it cannot be hidden.'],
-                ['LENT_TO', 'The property "LENT_TO" is hidden already.']
-            ] as const) {
-                write(name)
-                expect(completion(name), name).toEqual([])
-                enter()
-                expect(refusal()).toBe(why)
-            }
-            // A part of a name, and a longer one, still get their completion.
-            write('titl')
-            expect(completion('titl')).toEqual(['original_title'])
-            write('lent_to_')
-            expect(completion('lent_to_')).toEqual(['lent_to_since'])
-            expect(center.hidden).toEqual([])
-        })
-
-        test('a choice of the completion hides that property', async () => {
-            const { center } = await openView({ settings: SETTINGS })
-            const found = suggests.findLast((suggest) =>
-                suggest.inputEl.closest('.vault-publish-properties')
-            ) as unknown as { selectSuggestion(text: string): void }
-            write('she')
-            found.selectSuggestion('Shelf mark')
-            expect(center.hidden).toEqual(['Shelf mark'])
-        })
     })
 
     // R176: the note types, one row for each type that the last check has.
@@ -2293,12 +1955,12 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         await nextFrame()
         expect(one('.vault-publish-settings-line').textContent).toBe(
-            'Never published 1 · Hidden properties 2 · Not indexed 0 · Ignored canvases 1'
+            'Never published 1 · Not indexed 0 · Ignored canvases 1'
         )
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-remove')
                 .length
-        ).toBe(4)
+        ).toBe(2)
         expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
     })
 
@@ -2315,7 +1977,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(9)
+        ).toBe(8)
     })
 })
 
@@ -3200,8 +2862,7 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 namePatterns: [],
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
-                allRightsReservedNoteTypes: [],
-                privateProperties: ['lent_to', 'pledged_via']
+                allRightsReservedNoteTypes: []
             }
         })
 
@@ -3251,8 +2912,7 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 namePatterns: [],
                 excludedNoteTypes: [],
                 thirdPartyNoteTypes: [],
-                allRightsReservedNoteTypes: [],
-                privateProperties: ['lent_to', 'pledged_via']
+                allRightsReservedNoteTypes: []
             }
         })
 

@@ -88,10 +88,7 @@ export const CALLS_PER_DAY = 25_000
 
 /**
  * Calls of `execute` of one client in a UTC day (an IPv4 address, or an IPv6
- * /56): less than a tenth of the day, so one client alone never closes the
- * server for the others. It is no guard against many addresses: 13 IPv4
- * addresses can use up the day, and so can one IPv6 /48, which has 256 shares.
- * That is accepted: the total of the day bounds the cost.
+ * /56): less than a tenth of the day, so a few busy clients leave the server open for the others.
  */
 export const CALLS_PER_CLIENT = 2000
 

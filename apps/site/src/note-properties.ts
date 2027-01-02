@@ -1,12 +1,5 @@
-import { isDeepStrictEqual } from 'node:util'
 import { extractFrontmatter } from '@astrojs/markdown-remark'
-import {
-    parseDocument,
-    type DocumentOptions,
-    type ParseOptions,
-    type ScalarTag,
-    type SchemaOptions
-} from 'yaml'
+import { parseDocument, type ScalarTag } from 'yaml'
 
 // The properties of a cleaned note, as the build reads them (issue 48, R59).
 //
@@ -22,33 +15,6 @@ import {
 const TIMESTAMP_AS_TEXT: ScalarTag = {
     tag: 'tag:yaml.org,2002:timestamp',
     resolve: (text) => text
-}
-
-/**
- * How the site reads the YAML of the properties: the options of the reader of
- * Astro (`parseYaml`), without its tag for dates. The reader still knows the
- * tag `!!timestamp` when a note writes it: that date stays a text too (issue
- * 93). A warning of the parser quotes the note, so it writes none.
- * `private-properties.ts` reads and writes the properties with them too.
- */
-export const YAML_OPTIONS = {
-    merge: true,
-    schema: 'core',
-    customTags: [TIMESTAMP_AS_TEXT],
-    logLevel: 'error'
-} satisfies ParseOptions & DocumentOptions & SchemaOptions
-
-/**
- * The refusal of a note that names a private property which cannot be taken
- * out for sure (issue 6): its page is left out, as the page of a note whose
- * properties cannot be read (`NoteProperties`). Its message quotes nothing of
- * the note. `private-properties.ts` throws it.
- */
-export class PrivatePropertiesError extends Error {
-    constructor() {
-        super('the note names a private property, and its properties cannot be read without it')
-        this.name = 'PrivatePropertiesError'
-    }
 }
 
 /** A note that starts with a block between `+++` lines, as the reader of Astro finds it. */
@@ -73,7 +39,14 @@ export function readProperties(source: string): Readonly<Record<string, unknown>
     if (yaml === undefined) {
         return {}
     }
-    const document = parseDocument(yaml, YAML_OPTIONS)
+    // The options of the reader of Astro (`parseYaml`), without its tag for
+    // dates. The reader still knows the tag `!!timestamp` when a note writes
+    // it: that date stays a text too (issue 93).
+    const document = parseDocument(yaml, {
+        merge: true,
+        schema: 'core',
+        customTags: [TIMESTAMP_AS_TEXT]
+    })
     const [error] = document.errors
     if (error !== undefined) {
         throw error
@@ -137,7 +110,6 @@ export function brokenNoteLines(
 
 export class NoteProperties {
     #kept = new Map<string, Kept>()
-    #privateProperties: readonly string[] = []
     #broken: BrokenNote[] = []
 
     /** The notes of the last read whose properties cannot be read, in the order of the notes. */
@@ -150,39 +122,28 @@ export class NoteProperties {
      * list is forgotten.
      *
      * A note whose properties cannot be read is left out, and `broken`
-     * names it: one note never stops the whole build (issue 224). So is a
-     * note whose text is refused for a private property (issue 6).
+     * names it: one note never stops the whole build (issue 224).
      *
      * @param notes the published notes of the site
-     * @param source the public text of the cleaned note of a vault path
-     * @param privateProperties the names of the private properties that the
-     * source leaves out: with another list, every note is read again (issue 6)
+     * @param source the text of the cleaned note of a vault path
      */
     async read(
         notes: readonly NoteOfSite[],
-        source: (vaultPath: string) => Promise<string>,
-        privateProperties: readonly string[]
+        source: (vaultPath: string) => Promise<string>
     ): Promise<Map<string, Readonly<Record<string, unknown>>>> {
         const read = new Map<string, Readonly<Record<string, unknown>>>()
         const kept = new Map<string, Kept>()
         const broken: BrokenNote[] = []
-        if (!isDeepStrictEqual(privateProperties, this.#privateProperties)) this.#kept = new Map()
-        this.#privateProperties = privateProperties
         for (const { vaultPath, digest } of notes) {
             const known = this.#kept.get(vaultPath)
             let properties: Readonly<Record<string, unknown>>
             if (known !== undefined && digest !== undefined && known.digest === digest) {
                 properties = known.properties
             } else {
-                let text: string | undefined
+                const text = await source(vaultPath)
                 try {
-                    text = await source(vaultPath)
                     properties = readProperties(text)
                 } catch (error) {
-                    // A text that cannot be read from the content store stops the build.
-                    if (text === undefined && !(error instanceof PrivatePropertiesError)) {
-                        throw error
-                    }
                     // The page of the note is left out, the rest of the site is built.
                     broken.push({
                         vaultPath,

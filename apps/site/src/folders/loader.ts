@@ -17,11 +17,8 @@ import { WIDE_QUERY } from './pin.ts'
 // loads nothing of it. The same attribute (`data-folders-link`) is the
 // control that the More sheet of a phone and the palette click: a phone has
 // no Folders button in its header. It has the menu button at the far left of
-// its header instead (`data-folders-menu`, issue 252, R219), which opens a
-// popover with the pages of the site (`SiteMenu.astro`) with no script. This
-// script makes it open the same drawer, at the same note, which takes those
-// pages over. A drawer that is not there after a second, or cannot load, never
-// leaves the tap without an answer: the popover shows the pages.
+// its header instead (`data-folders-menu`, issue 252), a link to the same
+// page that this script makes open the same drawer, at the same note.
 
 /** What the loader needs of the drawer. */
 export interface DrawerHandle {
@@ -42,9 +39,6 @@ async function loadDrawer(): Promise<(document: Document) => DrawerHandle> {
     const module = await import('./drawer-bundle.ts')
     return module.createDrawer
 }
-
-/** How long a reader who taps the menu button waits for the drawer before the popover shows. */
-const MENU_WAIT_MS = 1_000
 
 /** What the tests give in place of the browser. */
 export interface LoaderOptions {
@@ -70,46 +64,17 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
         loading ??= load().then((create) => create(document))
         return loading
     }
-    const menu = document.querySelector<HTMLElement>('[data-folders-menu]')
-    /** The popover of the menu button: it holds the pages of the site until the drawer takes them. */
-    const popover = document.querySelector<HTMLElement>('[data-site-menu]')
-    /** The control of the last tap, until something shows for it. */
-    let asked: HTMLElement | undefined
-    /** The wait for the drawer, from the first tap on the menu button. */
-    let waiting: ReturnType<typeof setTimeout> | undefined
-    /** True when this control made the last tap and nothing showed for it yet; the caller then shows it. */
-    const answers = (control: HTMLElement | null): boolean => {
-        clearTimeout(waiting)
-        waiting = undefined
-        if (asked !== control) return false
-        asked = undefined
-        return true
-    }
-    /**
-     * Shows the pages of the site, which the page holds, when the drawer comes late or not at all:
-     * the next tap opens the drawer. A dialog that opened in the meantime stays alone: the popover
-     * would cover it, and take no tap.
-     */
-    const showPages = (): void => {
-        if (answers(menu) && document.querySelector('dialog[open]') === null) popover?.showPopover()
-    }
+    const menu = document.querySelector<HTMLAnchorElement>('a[data-folders-menu]')
     for (const control of menu === null ? [link] : [link, menu]) {
         control.setAttribute('aria-haspopup', 'dialog')
         control.addEventListener('click', (event) => {
             if (
-                control === link &&
-                (event.button !== 0 ||
-                    event.ctrlKey ||
-                    event.metaKey ||
-                    event.shiftKey ||
-                    event.altKey)
+                event.button !== 0 ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
             ) {
-                return
-            }
-            // A key on the menu button closes its popover, as with no script. The popover covers the
-            // button: a tap on it began before the popover showed, and must not close it.
-            if (control === menu && popover?.matches(':popover-open') === true) {
-                if (event.detail > 0) event.preventDefault()
                 return
             }
             event.preventDefault()
@@ -118,16 +83,13 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
             const focused = document.activeElement
             const opener =
                 control.getClientRects().length > 0 ? control : (focused as HTMLElement | null)
-            asked = control
-            if (control === menu) waiting ??= setTimeout(showPages, MENU_WAIT_MS)
             drawer().then(
                 (made) => {
-                    if (answers(control)) made.open(opener === document.body ? null : opener)
+                    made.open(opener === document.body ? null : opener)
                 },
                 () => {
                     loading = undefined
-                    if (control === menu) showPages()
-                    else if (answers(link)) follow(link.href)
+                    follow(control.href)
                 }
             )
         })

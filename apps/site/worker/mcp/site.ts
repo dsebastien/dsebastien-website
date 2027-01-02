@@ -97,13 +97,9 @@ export function notePath(text: string): string {
 }
 
 /** Whether a path of the site is the one of a canvas: the page of each canvas ends so (D21). */
-export const isCanvasPath = (path: string): boolean => decodeURIComponent(path).endsWith('.canvas')
+const isCanvasPath = (path: string): boolean => decodeURIComponent(path).endsWith('.canvas')
 
-/** Whether a path that is no path of a canvas is nearly one: other letters, or the end of its Markdown form. */
-const isNearlyCanvasPath = (path: string): boolean =>
-    !isCanvasPath(path) && /\.canvas(?:\.md)?$/iu.test(decodeURIComponent(path))
-
-/** The path of a canvas, from the text of a caller. Another path of the site passes: `canvas()` says what is wrong with it. */
+/** The path of a canvas, from the text of a caller. The path of a note passes: `canvas()` names the command for it. */
 function canvasPath(text: string): string {
     if (!isNotePath(text)) {
         throw new FaultOfCaller(
@@ -255,16 +251,8 @@ export class Site {
     }
 
     /** The Markdown form of a canvas, or why there is none. */
-    async canvas(path: string): Promise<NoteText | NoText> {
-        const at = canvasPath(path)
-        if (isNearlyCanvasPath(at)) {
-            return {
-                path: at,
-                problem:
-                    'The path of a canvas ends with ".canvas", in small letters and with nothing after it. Use list_canvases to find it.'
-            }
-        }
-        return await this.#markdown(at, CANVAS)
+    canvas(path: string): Promise<NoteText | NoText> {
+        return this.#markdown(canvasPath(path), CANVAS)
     }
 
     /**

@@ -258,7 +258,7 @@ test.describe('the drawer of the folders on a phone', () => {
         }) => {
             await openPage(page, type, 'dark')
             const menu = page.locator('header [data-folders-menu]')
-            await expect(menu).toHaveAccessibleName('Menu')
+            await expect(menu).toHaveAccessibleName('Folders')
             const box = await menu.boundingBox()
             // Issue 286: 4 px from the edge, so that its icon is 16 px from it.
             expect(box?.x).toBe(4)
@@ -270,14 +270,11 @@ test.describe('the drawer of the folders on a phone', () => {
             await menu.click()
             await expect(drawer).toHaveAttribute('open', '')
             expect(await focusInDrawer(page)).toBe(true)
-            // R219: the pages of the site first, then the folders.
-            await expect(drawer.getByRole('heading')).toHaveText(['Menu', 'Folders'])
-            await expect(drawer.getByRole('link', { name: 'Note types' })).toBeVisible()
             await page.keyboard.press('Escape')
             await expect(drawer).toBeHidden()
             await expect(menu).toBeFocused()
             await menu.click()
-            await drawer.getByRole('button', { name: 'Close the menu' }).click()
+            await drawer.getByRole('button', { name: 'Close the folders' }).click()
             await expect(drawer).toBeHidden()
             await expect(menu).toBeFocused()
         })

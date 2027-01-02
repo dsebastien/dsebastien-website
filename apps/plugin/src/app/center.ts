@@ -606,8 +606,6 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     unthirdparty: 'editing',
     reserved: 'editing',
     unreserved: 'editing',
-    hide: 'editing',
-    show: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
 }
@@ -652,8 +650,6 @@ const TOOL_GROUPS: Record<ToolCall['tool'], readonly [GroupKind, string]> = {
     unthirdparty: ['setting', 'Change of a setting'],
     reserved: ['setting', 'Change of a setting'],
     unreserved: ['setting', 'Change of a setting'],
-    hide: ['setting', 'Change of a setting'],
-    show: ['setting', 'Change of a setting'],
     unlock: ['other', 'Removal of the lock'],
     confirm_store_state: ['setting', 'Confirmation of the state of the content store'],
     deploy: ['deploy', 'Deploy of the site']
@@ -874,8 +870,6 @@ export interface StoreSettings {
     readonly thirdPartyNoteTypes: readonly string[]
     /** The all-rights-reserved note types (R182): the card "All rights reserved" ticks them. */
     readonly allRightsReservedNoteTypes: readonly string[]
-    /** The private properties (R218): the card "Hidden properties" shows them. */
-    readonly privateProperties: readonly string[]
 }
 
 /**
@@ -5151,9 +5145,10 @@ export class PublicationCenter {
                 namePatterns,
                 excludedNoteTypes
             } = await guards(device)
-            // No guard, so not in the report of the guards (R179, R182, R218).
-            const { thirdPartyNoteTypes, allRightsReservedNoteTypes, privateProperties } =
-                parseConfiguration(await configurationText(device))
+            // No guard, so not in the report of the guards (R179, R182).
+            const { thirdPartyNoteTypes, allRightsReservedNoteTypes } = parseConfiguration(
+                await configurationText(device)
+            )
             this.#set({
                 settings: {
                     denyList,
@@ -5163,8 +5158,7 @@ export class PublicationCenter {
                     namePatterns,
                     excludedNoteTypes,
                     thirdPartyNoteTypes,
-                    allRightsReservedNoteTypes,
-                    privateProperties
+                    allRightsReservedNoteTypes
                 }
             })
         } catch {
@@ -6248,9 +6242,7 @@ export class PublicationCenter {
             case 'thirdparty':
             case 'unthirdparty':
             case 'reserved':
-            case 'unreserved':
-            case 'hide':
-            case 'show': {
+            case 'unreserved': {
                 this.#log(`Agent edit started: ${call.tool} "${call.path}"`)
                 this.#fresh = false
                 const event = await edit(device, { action: call.tool, path: call.path }, run)
@@ -6889,16 +6881,6 @@ export class PublicationCenter {
      */
     async changeReserved(action: 'reserved' | 'unreserved', name: string): Promise<void> {
         await this.#reviewThenChange({ action, path: name })
-    }
-
-    /**
-     * Hides a property on the site (R218): the name joins the private
-     * properties at once, with no dialog, as it takes nothing away but what
-     * the author names. To show a property again has a dialog, so it goes
-     * through `reviewSetting` and `changeSetting`. Live at the next deploy.
-     */
-    async hideProperty(name: string): Promise<void> {
-        await this.#reviewThenChange({ action: 'hide', path: name })
     }
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */

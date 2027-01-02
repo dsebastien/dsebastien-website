@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { startSearchPage } from './search-page.ts'
-import { titleFilesOf } from './title-files.ts'
-import { titleIndexOf } from './titles.ts'
 
 // The view of the search page in a DOM (issue 100, point 10; issue 122): the
 // focus at the arrival, and the button of the full text (issue 275). The
@@ -48,55 +46,6 @@ describe('the arrival on the search page', () => {
         const field = document.querySelector<HTMLInputElement>('[data-search-input]')
         expect(field?.value).toBe('compost')
         expect(document.activeElement).not.toBe(field)
-    })
-})
-
-describe('a title result', () => {
-    const real = globalThis.fetch
-
-    afterEach(() => {
-        globalThis.fetch = real
-    })
-
-    test('shows the alias, then the description of its note (issue 300)', async () => {
-        const files = titleFilesOf(
-            titleIndexOf([
-                {
-                    path: '/Compost',
-                    title: 'Compost',
-                    aliases: ['Brown matter'],
-                    type: '',
-                    description: 'What <b>rots</b>.'
-                },
-                { path: '/Broom', title: 'Broom', aliases: [], type: '' }
-            ])
-        )
-        globalThis.fetch = ((path: string) => {
-            const name = /titles\/(.+)\.json$/u.exec(path)?.[1]
-            return Promise.resolve(
-                new Response(name === undefined ? files.keys : files.parts.get(name))
-            )
-        }) as typeof fetch
-        window.happyDOM.setURL('https://notes.dsebastien.net/-/search')
-        const document = window.document as unknown as Document
-        document.body.innerHTML = PAGE
-        startSearchPage(document)
-        const field = document.querySelector<HTMLInputElement>('[data-search-input]')
-        if (field === null) throw new Error('no field')
-        field.value = 'bro'
-        field.dispatchEvent(new window.Event('input') as unknown as Event)
-        const rows = (): Element[] => [
-            ...document.querySelectorAll('[data-search-titles] .search-result')
-        ]
-        for (let turn = 0; turn < 200 && rows().length === 0; turn += 1) {
-            await new Promise((resolve) => setTimeout(resolve, 5))
-        }
-        expect(
-            rows().map((row) => [
-                row.querySelector('a')?.textContent,
-                ...[...row.querySelectorAll('.text-muted')].map((line) => line.textContent)
-            ])
-        ).toEqual([['Broom'], ['Brown matter', 'Alias of Compost', 'What <b>rots</b>.']])
     })
 })
 

@@ -37,38 +37,3 @@ for (const mode of MODES) {
         expect(unexpectedViolations('stats', results.violations)).toEqual([])
     })
 }
-
-// Issue 299 (R213): "In short" is on no page type of the suite, and the fold of
-// the backlinks is closed on the page of the hub note.
-for (const mode of MODES) {
-    test(`"In short" and the open fold of the backlinks in the ${mode} mode have no violation of level A and AA`, async ({
-        page
-    }) => {
-        await openPage(page, 'hub', mode)
-        await page.locator('[data-backlinks-fold] > summary').click()
-        const fold = await new AxeBuilder({ page }).withTags(TAGS).analyze()
-        expect(unexpectedViolations('hub', fold.violations)).toEqual([])
-        await page.goto('/20+Library/20.04+Books/Seeds+of+Time+(Book)', { waitUntil: 'load' })
-        await settle(page)
-        await expect(page.locator('[data-in-short]')).toBeVisible()
-        const lead = await new AxeBuilder({ page }).withTags(TAGS).analyze()
-        expect(unexpectedViolations('short', lead.violations)).toEqual([])
-    })
-}
-
-// Issue 304 (R214): the next film of the same director is on no page type of the suite.
-for (const mode of MODES) {
-    test(`the next note of a collection in the ${mode} mode has no violation of level A and AA`, async ({
-        page
-    }) => {
-        await page.clock.setFixedTime(FIXED_TIME)
-        await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
-        await page.goto('/20+Library/20.01+Films/The+Lantern+Keeper+(2019)', { waitUntil: 'load' })
-        await settle(page)
-        await expect(page.locator('[data-read-next] [data-related-why]')).toHaveText(
-            'Same director: Ada Quillfeather'
-        )
-        const results = await new AxeBuilder({ page }).withTags(TAGS).analyze()
-        expect(unexpectedViolations('short', results.violations)).toEqual([])
-    })
-}

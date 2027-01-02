@@ -11,7 +11,6 @@ import {
 import {
     CONFIGURATION_FILE,
     ConfigurationError,
-    DEFAULT_PRIVATE_PROPERTIES,
     parseConfiguration,
     type Configuration
 } from '../../plugin/src/publishing/configuration.ts'
@@ -19,7 +18,6 @@ import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
 import { isNoteType, type NoteType } from '../../plugin/src/publishing/note-types.ts'
 import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/originals.ts'
 import type { ClassLists } from './content-class.ts'
-import { publicTextOf } from './private-properties.ts'
 
 // The content store as the build reads it (BUILD-01 of the spec). The build
 // never reads the vault: the content store holds the cleaned notes and the
@@ -28,10 +26,8 @@ import { publicTextOf } from './private-properties.ts'
 // configuration of the publishing tool, of which the build reads only the
 // noindex folders (`noindexFolders`, R103), the home topics (`homeTopics`,
 // R153), the note types of the content of other people
-// (`thirdPartyNoteTypes`, R179), the note types that are all rights reserved
-// (`allRightsReservedNoteTypes`, R182) and the private properties
-// (`privateProperties`, R218). The last file is the one of the home page
-// (`home.json`, R212), with its "start here" notes.
+// (`thirdPartyNoteTypes`, R179) and the note types that are all rights
+// reserved (`allRightsReservedNoteTypes`, R182).
 //
 // The variable CONTENT_STORE names the folder of a copy of the content store.
 // Without it the site has no note, which is the state of the public CI: the
@@ -607,39 +603,9 @@ export async function readStoredCanvas(vaultPath: string): Promise<string> {
     return await readFile(join(store, 'canvases', vaultPath), 'utf8')
 }
 
-/** The public text of a cleaned note. */
-export interface PublicNote {
-    readonly text: string
-    /** True when private properties left the text: the lists of the manifest can still hold what they link to. */
-    readonly hadPrivate: boolean
-}
-
-/**
- * The public text of the cleaned note of a published note (issue 6, R217):
- * without its private properties, which only the content store and the vault
- * hold. It is the one read of a cleaned note, so no output can get them.
- *
- * @param vaultPath the vault path of the note
- * @param privateProperties the names of the private properties
- * (`readPrivateProperties()`), read one time for all the notes
- * @throws PrivatePropertiesError when a private property cannot be taken out:
- * the page of the note is left out (`NoteProperties`)
- */
-export async function readPublicNote(
-    vaultPath: string,
-    privateProperties: readonly string[]
-): Promise<PublicNote> {
-    const stored = await readFile(join(notesFolder(), vaultPath), 'utf8')
-    const text = publicTextOf(stored, privateProperties)
-    return { text, hadPrivate: text !== stored }
-}
-
-/** The text of the cleaned note of a published note, without its private properties (`readPublicNote()`). */
-export async function readCleanedNote(
-    vaultPath: string,
-    privateProperties: readonly string[]
-): Promise<string> {
-    return (await readPublicNote(vaultPath, privateProperties)).text
+/** The text of the cleaned note of a published note, as the content store holds it. */
+export async function readCleanedNote(vaultPath: string): Promise<string> {
+    return await readFile(join(notesFolder(), vaultPath), 'utf8')
 }
 
 /**
@@ -742,60 +708,6 @@ export async function readHomeTopics(
     return (await readConfiguration(store))?.homeTopics ?? []
 }
 
-/** The file of the home page in the content store (R212): written by the author, read only by the build. */
-const HOME_FILE = 'home.json'
-
-/**
- * The "start here" notes of the home page (R212, issue 297): the list
- * `startHere` of `home.json` of the content store, the vault paths of notes in
- * their order. It is no guard, so it is not in the configuration: the
- * publishing tool never reads the file. An empty list when the build has no
- * content store, or the store has no such file: the home page then has no
- * such block.
- *
- * @throws when the file is wrong: the build stops, and the message names no
- *   note, as a build log can be public
- */
-export async function readStartHere(
-    store: string | undefined = contentStoreFolder()
-): Promise<readonly string[]> {
-    if (store === undefined) {
-        return []
-    }
-    let text: string
-    try {
-        text = await readFile(join(store, HOME_FILE), 'utf8')
-    } catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-            return []
-        }
-        throw new Error(`${HOME_FILE} of the content store cannot be read`, { cause: error })
-    }
-    let value: unknown
-    try {
-        value = JSON.parse(text)
-    } catch {
-        throw new Error(`${HOME_FILE} is not JSON`)
-    }
-    const list: unknown =
-        typeof value === 'object' && value !== null && 'startHere' in value
-            ? value.startHere
-            : undefined
-    if (
-        !Array.isArray(list) ||
-        !list.every((path: unknown): path is string => typeof path === 'string')
-    ) {
-        throw new Error(`${HOME_FILE}: "startHere" must be a list of notes`)
-    }
-    if (!list.every((path) => path.endsWith('.md'))) {
-        throw new Error(`${HOME_FILE}: an entry of "startHere" is not the vault path of a note`)
-    }
-    if (new Set(list).size !== list.length) {
-        throw new Error(`${HOME_FILE}: "startHere" names a note two times`)
-    }
-    return list
-}
-
 /**
  * The lists of the content classes in the configuration of the content store
  * (R179, R182): the note types of the content of other people and the note
@@ -813,19 +725,4 @@ export async function readClassLists(
         thirdParty: configuration?.thirdPartyNoteTypes ?? [],
         allRightsReserved: configuration?.allRightsReservedNoteTypes ?? []
     }
-}
-
-/**
- * The names of the private properties in the configuration of the content
- * store (R217, R218): no output of the site shows one of them, or its value.
- * They are the ones of the start (`DEFAULT_PRIVATE_PROPERTIES`) when the
- * build has no content store, or the store has no `configuration.json` or no
- * list: only an empty list that the author made hides nothing.
- *
- * @throws when the file cannot be read as a configuration: the build stops
- */
-export async function readPrivateProperties(
-    store: string | undefined = contentStoreFolder()
-): Promise<readonly string[]> {
-    return (await readConfiguration(store))?.privateProperties ?? DEFAULT_PRIVATE_PROPERTIES
 }

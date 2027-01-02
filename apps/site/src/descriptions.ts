@@ -119,8 +119,7 @@ function linkTexts(text: string): string {
     return shownOf(tree).replace(/\s+/gu, ' ').trim()
 }
 
-/** The texts of a property, a text or a list, each as a reader sees it, without the empty ones. */
-export function textsOf(value: unknown): string[] {
+function textsOf(value: unknown): string[] {
     const list = Array.isArray(value) ? value : [value]
     return list
         .filter(
@@ -131,14 +130,9 @@ export function textsOf(value: unknown): string[] {
 }
 
 /** The year of a property that holds a date, a year or a text that starts with one. */
-export function yearOf(value: unknown): string | undefined {
-    return /^(\d{4})(?:$|[-T ])/u.exec(textsOf(value)[0] ?? '')?.[1]
-}
-
-/** The year of the work: the first property of a year that has one. */
-function yearOfWork(properties: DescriptionInput['properties']): string | undefined {
+function yearOf(properties: DescriptionInput['properties']): string | undefined {
     for (const key of YEAR_KEYS) {
-        const year = yearOf(properties[key])
+        const year = /^(\d{4})(?:$|[-T ])/u.exec(textsOf(properties[key])[0] ?? '')?.[1]
         if (year !== undefined) {
             return year
         }
@@ -162,7 +156,7 @@ function factsOf(input: DescriptionInput): string | undefined {
     const status = textsOf(input.properties['status'])[0]
     const parts = [
         input.typeLabel,
-        yearOfWork(input.properties),
+        yearOf(input.properties),
         creatorsOf(input.properties),
         rating === undefined ? undefined : `rated ${rating} by Sébastien`,
         status === undefined ? undefined : smallLetters(status)
@@ -220,13 +214,12 @@ const LOOKAHEAD = 16
 const TRAILING = /[\s\p{Pd},;:.!?…»”"'(（「『“‘、。，；：‎‏‪-‮⁦-⁩]+$/u
 
 /** A letter of a script written without spaces: its words end where a dictionary says. */
-export const NO_SPACES =
+const NO_SPACES =
     /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u
 
 /**
  * The rule of every description of a note (IDX-05, issue 95, R96): a text of
- * `limit` characters or fewer ({@link DESCRIPTION_LENGTH} for the description
- * of a page, more for "In short", R213) stays whole; a longer one is
+ * {@link DESCRIPTION_LENGTH} characters or fewer stays whole; a longer one is
  * cut to the last word end that leaves room for the end mark `…`. The last
  * word end before a space wins, unless a later word end of the dictionary of
  * the system follows it in a script written without spaces (Chinese,
@@ -237,12 +230,12 @@ export const NO_SPACES =
  * emoji, flag or accent loses a part. It cuts the text that a reader sees,
  * before the page escapes it, so never inside an entity.
  */
-export function cutDescription(text: string, limit = DESCRIPTION_LENGTH): string {
+export function cutDescription(text: string): string {
     const characters = graphemesOf(text)
-    if (characters.length <= limit) {
+    if (characters.length <= DESCRIPTION_LENGTH) {
         return text
     }
-    const room = limit - 1
+    const room = DESCRIPTION_LENGTH - 1
     let kept = ''
     let size = 0
     let beforeSpace = ''
@@ -264,28 +257,19 @@ export function cutDescription(text: string, limit = DESCRIPTION_LENGTH): string
     const later = NO_SPACES.test(atWordEnd.slice(beforeSpace.length)) ? [atWordEnd] : []
     const shown = [...later, beforeSpace, atWordEnd]
         .map((part) => part.replace(TRAILING, ''))
-        .find((part) => graphemesOf(part).length > limit / 2)
+        .find((part) => graphemesOf(part).length > DESCRIPTION_LENGTH / 2)
     return `${shown ?? whole}…`
 }
 
 /**
- * The description that a note writes in its `description` property, whole, as
- * a reader sees it: with the text of its links and no markup; `undefined` when
- * it writes none.
- */
-export function wholeDescription(properties: DescriptionInput['properties']): string | undefined {
-    const property = properties['description']
-    const written = typeof property === 'string' ? linkTexts(property) : ''
-    return written === '' ? undefined : written
-}
-
-/**
- * The description that a note writes, cut as a page description is. A note
- * card shows it (CARD-03).
+ * The description that a note writes in its `description` property, with
+ * the text of its links, cut as a page description is; `undefined` when it
+ * writes none. A note card shows it (CARD-03).
  */
 export function writtenDescription(properties: DescriptionInput['properties']): string | undefined {
-    const written = wholeDescription(properties)
-    return written === undefined ? undefined : cutDescription(written)
+    const property = properties['description']
+    const written = typeof property === 'string' ? linkTexts(property) : ''
+    return written === '' ? undefined : cutDescription(written)
 }
 
 /** The description of a note page (IDX-05). */

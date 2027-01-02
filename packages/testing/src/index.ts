@@ -72,4 +72,3 @@ export {
 export { PINNED_ANALYTICS_SCRIPT, TEST_ANALYTICS } from './analytics.ts'
 export { launchChrome } from './browser.ts'
 export { jsonCanvasFindings } from './json-canvas.ts'
-export { expectLinear } from './speed.ts'

@@ -579,11 +579,6 @@
     unicode-bidi: isolate;
 }
 
-/* A long name of the author breaks in a dialog: it has no space to break at. */
-.modal-content .vault-publish-name {
-    overflow-wrap: anywhere;
-}
-
 /* The output of the deploy (issue 32): on demand, with its long lines kept. */
 .vault-publish-output {
     max-height: 24em;
@@ -802,15 +797,6 @@
 
 .vault-publish-pattern-preview .vault-publish-card-row {
     justify-content: space-between;
-}
-
-/* What the card of the hidden properties says at its field (R218): a long name of the author breaks, and no line shows with nothing to say. */
-.vault-publish-property-note {
-    overflow-wrap: anywhere;
-}
-
-.vault-publish-property-note:empty {
-    margin-block: 0;
 }
 
 /* "This publication" (issue 231): one row per ticked note, then the step that runs. */

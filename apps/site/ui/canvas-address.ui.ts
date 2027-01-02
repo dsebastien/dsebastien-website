@@ -193,15 +193,15 @@ test.describe('the address follows the selection (issue 177)', () => {
         await page.keyboard.press('Escape')
         await expect.poll(() => new URL(page.url()).hash).toBe('')
         await page.keyboard.press('0')
-        await card('card-photo').click()
-        await expect.poll(() => new URL(page.url()).hash).toBe('#card-photo')
+        await card('card-label').click()
+        await expect.poll(() => new URL(page.url()).hash).toBe('#card-label')
         const flown = (await shown(page)).viewBox
         // No step of the history: Back leaves the page.
         await page.goBack({ waitUntil: 'load' })
         expect(new URL(page.url()).pathname).toBe('/')
         // Forward comes back to the address of the selected card, on that card.
         await page.goForward({ waitUntil: 'load' })
-        expect(new URL(page.url()).hash).toBe('#card-photo')
+        expect(new URL(page.url()).hash).toBe('#card-label')
         await showBoard(page)
         await live(page)
         await expect.poll(async () => (await shown(page)).viewBox).toBe(flown)

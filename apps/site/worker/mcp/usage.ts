@@ -63,8 +63,7 @@ function toolOf(method: string, params: Readonly<Record<string, unknown>>): stri
 /**
  * The name that a client gives itself: in each request of the current
  * revision, and only in `initialize` for an older one. It is a text of a
- * stranger: it keeps the letters, the digits and the signs of a name only, so
- * nothing that a terminal, a table, a formula or a page obeys.
+ * stranger: short, on one line, with no sign that a terminal or a table obeys.
  */
 function clientOf(method: string, params: Readonly<Record<string, unknown>>): string {
     const info =
@@ -72,7 +71,7 @@ function clientOf(method: string, params: Readonly<Record<string, unknown>>): st
         (method === 'initialize' ? params['clientInfo'] : undefined)
     const name = fieldsOf(info)?.['name']
     if (typeof name !== 'string') return ''
-    const clean = name.replace(/[^\p{L}\p{Nd} ._/()-]/gu, '').trim()
+    const clean = name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim()
     return Array.from(clean).slice(0, CLIENT_LENGTH).join('')
 }
 

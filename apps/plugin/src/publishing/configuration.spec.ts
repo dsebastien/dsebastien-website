@@ -1,15 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import { STATE_PROPERTY } from './clean.ts'
-import {
-    ConfigurationError,
-    isNeededProperty,
-    isPropertyName,
-    NEEDED_PROPERTIES,
-    parseConfiguration
-} from './configuration.ts'
-import { IGNORE_PROPERTY } from './guards.ts'
-import { GHOST_POST_PROPERTY, NEWS_IGNORE_PROPERTY, POST_URL_PROPERTY } from './originals.ts'
+import { ConfigurationError, parseConfiguration } from './configuration.ts'
 
 // The configuration of the content store (GATE-04, R103). The Rust
 // implementation reads the same cases (`cli/src/configuration.rs`), so both
@@ -31,7 +22,6 @@ interface Cases {
         excludedNoteTypes?: string[]
         thirdPartyNoteTypes?: string[]
         allRightsReservedNoteTypes?: string[]
-        privateProperties?: string[]
         error?: string
         kind?: string
     }[]
@@ -40,29 +30,6 @@ interface Cases {
 // The file is test data of this repository. The cast is the boundary: a wrong
 // shape fails the tests that read it.
 const cases = (await Bun.file(CASES).json()) as Cases
-
-describe('a character that does not show, in the name of a private property', () => {
-    // From the first to the last code point of each run (`cli/src/configuration.rs` has the same list).
-    const RUNS = [
-        [0x00ad, 0x00ad],
-        [0x061c, 0x061c],
-        [0x180e, 0x180e],
-        [0x200b, 0x200f],
-        [0x202a, 0x202e],
-        [0x2060, 0x206f],
-        [0xfeff, 0xfeff]
-    ] as const
-
-    test('is refused at the start and at the end: such an entry looks right and hides nothing', () => {
-        for (const [first, last] of RUNS) {
-            for (let code = first; code <= last; code += 1) {
-                const letter = String.fromCodePoint(code)
-                expect(isPropertyName(`lent_to${letter}`), code.toString(16)).toBe(false)
-                expect(isPropertyName(`${letter}lent_to`), code.toString(16)).toBe(false)
-            }
-        }
-    })
-})
 
 describe('the configuration of the content store', () => {
     test.each(cases.cases.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
@@ -98,9 +65,7 @@ describe('the configuration of the content store', () => {
             // No key: an empty list, and every note is the text of the author (R179).
             thirdPartyNoteTypes: entry.thirdPartyNoteTypes ?? [],
             // No key: an empty list, and no note is all rights reserved (R182).
-            allRightsReservedNoteTypes: entry.allRightsReservedNoteTypes ?? [],
-            // No key: the start value, never an empty list (R218).
-            privateProperties: entry.privateProperties ?? ['lent_to', 'pledged_via']
+            allRightsReservedNoteTypes: entry.allRightsReservedNoteTypes ?? []
         })
     })
 
@@ -144,42 +109,6 @@ describe('the configuration of the content store', () => {
                     )
             )
         ).toBe(true)
-    })
-
-    test('the shared file has valid and refused texts of the private properties (R218)', () => {
-        const valid = cases.cases.filter((entry) => entry.privateProperties !== undefined)
-        expect(valid.length).toBe(6)
-        // An empty list is a choice of the author; no key is the start value.
-        expect(valid.filter((entry) => entry.privateProperties?.length === 0).length).toBe(1)
-        const refused = cases.cases.filter((entry) => entry.text?.includes('privateProperties'))
-        expect(refused.filter((entry) => entry.error !== undefined).length).toBeGreaterThan(30)
-        // The build prints the kind: it holds no name of the list.
-        for (const { kind } of refused) {
-            expect(kind ?? '').not.toMatch(/"(?!publicProperties)/u)
-        }
-    })
-
-    test('every property that the site needs has a refused text (R218)', () => {
-        const refused = cases.cases.flatMap((entry) =>
-            entry.error?.includes('the site needs the property') === true
-                ? (JSON.parse(entry.text ?? '') as { privateProperties: string[] })
-                      .privateProperties
-                : []
-        )
-        for (const name of NEEDED_PROPERTIES) {
-            expect(refused).toContain(name)
-            expect(isNeededProperty(name)).toBe(true)
-        }
-        // The names that the publishing logic reads are among them.
-        for (const name of [
-            STATE_PROPERTY,
-            IGNORE_PROPERTY,
-            POST_URL_PROPERTY,
-            GHOST_POST_PROPERTY,
-            NEWS_IGNORE_PROPERTY
-        ]) {
-            expect(NEEDED_PROPERTIES).toContain(name)
-        }
     })
 
     test('the shared file has valid and refused texts of the home topics (R153)', () => {

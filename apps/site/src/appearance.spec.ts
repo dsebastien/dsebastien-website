@@ -3,9 +3,11 @@ import { Window } from 'happy-dom'
 import { DESIGN_KEY } from './designs.ts'
 import { MODE_KEY, modeSwitchScript } from './mode.ts'
 
-// The Appearance button of the header and its panel, with the theme and the
-// mode (DES-10, MODE-01, issue 138, R219). A choice shows on the page, is
-// stored and is marked. A DOM test: the markup holds the attributes of the
+// The controls of the theme and the mode in the header (DES-10, MODE-01,
+// issue 138): the select and the mode button of a tablet and a desktop, and
+// the Appearance panel of a phone. One script runs them all: a choice in one
+// control shows on the page, is stored under the same key, and shows in
+// every other control. A DOM test: the markup holds the attributes of the
 // header, and the script runs as the page runs it.
 
 const HEADER = `
@@ -25,6 +27,10 @@ const HEADER = `
                 </fieldset>
             </div>
         </div>
+        <select aria-label="Theme" class="invisible" data-design-switch>
+            <option value="aurora">Aurora</option><option value="signal">Signal</option>
+        </select>
+        <button type="button" class="invisible" data-mode-switch aria-label="Switch the mode">M</button>
         <a href="/-/search" data-search-link>Search</a>
     </header>
     <main><p id="text">Text</p></main>`
@@ -77,21 +83,26 @@ afterEach(async () => {
     await window.happyDOM.close()
 })
 
-describe('the theme and the mode of the panel', () => {
-    test('the button shows with its script, and the panel marks the current choices', () => {
+describe('the controls of the theme and the mode show with their script', () => {
+    test('every control shows, with the current choice marked', () => {
         load({ [DESIGN_KEY]: 'signal' }, 'light')
-        // It kept its place, invisible, until the script ran (R57).
+        // They kept their place, invisible, until the script ran (R57).
         expect(one('[data-appearance]').classList.contains('invisible')).toBe(false)
+        expect(one('[data-design-switch]').classList.contains('invisible')).toBe(false)
+        expect(one('[data-mode-switch]').classList.contains('invisible')).toBe(false)
         expect(one('[data-appearance-panel]').hidden).toBe(true)
+        expect((one('[data-design-switch]') as HTMLSelectElement).value).toBe('signal')
         expect(checked()).toEqual(['signal', 'light'])
     })
+})
 
-    test('a theme shows, is stored and is marked', () => {
+describe('one choice, every control', () => {
+    test('a theme of the panel shows, is stored and shows in the select', () => {
         load()
         choice('signal').click()
         expect(document.documentElement.dataset['design']).toBe('signal')
         expect(window.localStorage.getItem(DESIGN_KEY)).toBe('signal')
-        expect(checked()).toEqual(['signal', 'dark'])
+        expect((one('[data-design-switch]') as HTMLSelectElement).value).toBe('signal')
 
         choice('aurora').click()
         // The default theme is the page with no attribute (DES-10).
@@ -99,11 +110,26 @@ describe('the theme and the mode of the panel', () => {
         expect(window.localStorage.getItem(DESIGN_KEY)).toBe('aurora')
     })
 
-    test('a mode shows, is stored and is marked, also while the panel is closed', () => {
+    test('a theme of the select shows in the panel', () => {
         load()
-        // The command of the palette clicks the choice of the closed panel.
+        const select = one('[data-design-switch]') as HTMLSelectElement
+        select.value = 'signal'
+        select.dispatchEvent(new window.Event('change') as unknown as Event)
+        expect(document.documentElement.dataset['design']).toBe('signal')
+        expect(checked()).toEqual(['signal', 'dark'])
+    })
+
+    test('a mode of the panel shows, is stored and names the next mode on the button', () => {
+        load()
         choice('light').click()
-        expect(one('[data-appearance-panel]').hidden).toBe(true)
+        expect(document.documentElement.dataset['theme']).toBe('light')
+        expect(window.localStorage.getItem(MODE_KEY)).toBe('light')
+        expect(one('[data-mode-switch]').getAttribute('aria-label')).toBe('Switch to the dark mode')
+    })
+
+    test('the mode button shows its mode in the panel', () => {
+        load()
+        one('[data-mode-switch]').click()
         expect(document.documentElement.dataset['theme']).toBe('light')
         expect(window.localStorage.getItem(MODE_KEY)).toBe('light')
         expect(checked()).toEqual(['aurora', 'light'])
@@ -175,13 +201,12 @@ describe('the Appearance panel (issue 138)', () => {
         expect(document.activeElement).toBe(search)
     })
 
-    // R219: the button shows at every width, so a wider screen keeps its panel.
-    test('a screen that becomes wide keeps it open', () => {
+    test('a screen that becomes as wide as the small breakpoint closes it', () => {
         load()
         const button = one('[data-appearance-button]')
         button.click()
         window.happyDOM.setViewport({ width: 1024 })
-        expect(one('[data-appearance-panel]').hidden).toBe(false)
-        expect(button.getAttribute('aria-expanded')).toBe('true')
+        expect(one('[data-appearance-panel]').hidden).toBe(true)
+        expect(button.getAttribute('aria-expanded')).toBe('false')
     })
 })

@@ -6,7 +6,6 @@ import {
     MEMBERS,
     HOME_FAMILY_NOTES,
     NOTES,
-    TOPIC_MAP,
     ORIGIN,
     SIGNUP_SENT,
     barBecomes,
@@ -30,7 +29,7 @@ const site = useBrowserSite()
 
 test('the site builds', () => {
     expect(site.exitCode).toBe(0)
-    expect(site.paths.size).toBe([...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP].length)
+    expect(site.paths.size).toBe(NOTES.length + HOME_FAMILY_NOTES.length)
 })
 
 describe('the newsletter bar in a browser', () => {

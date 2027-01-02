@@ -5,7 +5,6 @@ import { pageFileOf, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
 import * as pagefind from 'pagefind'
 import { eachInPool } from '../../../plugin/src/publishing/pool.ts'
-import { partOfBuild } from '../part/part.ts'
 import { capFragments } from './fragment-cap.ts'
 import { indexedHtml } from './index-text.ts'
 import { FULL_TEXT_BASE } from './paths.ts'
@@ -48,11 +47,7 @@ export async function writeFullTextIndex(output: string): Promise<number> {
     ) as ResolverMap
     const folder = join(output, ...FULL_TEXT_FOLDER.split('/'))
     await rm(folder, { recursive: true, force: true })
-    // A part has an index of its own, in its language, with its addresses (prototype of issue 309).
-    const part = partOfBuild()
-    const { index, errors } = await pagefind.createIndex({
-        forceLanguage: part?.language ?? 'en'
-    })
+    const { index, errors } = await pagefind.createIndex({ forceLanguage: 'en' })
     try {
         if (index === undefined) {
             throw new Error(`the full-text index cannot start: ${errors.join('; ')}`)
@@ -69,11 +64,7 @@ export async function writeFullTextIndex(output: string): Promise<number> {
                 const read = lastRead.then(async () => await readFile(join(output, file), 'utf8'))
                 lastRead = read.catch(() => undefined)
                 const content = indexedHtml(await read)
-                const added = await index.addHTMLFile({
-                    url: `${part?.prefix ?? ''}${path}`,
-                    content
-                })
-                return { file, added }
+                return { file, added: await index.addHTMLFile({ url: path, content }) }
             },
             ({ file, added }) => {
                 if (added.errors.length > 0) {

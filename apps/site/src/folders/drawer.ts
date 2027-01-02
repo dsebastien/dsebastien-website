@@ -26,12 +26,6 @@ import { createResizeHandle, type ResizeMeasure } from './resize.ts'
 // style sheet), so nothing moves when the drawer shows. A pinned drawer has a handle on its right
 // edge that resizes it (issue 292, R186, `resize.ts`); the overlay has none.
 //
-// The menu button of a phone opens the same drawer as the menu of the site
-// (issue 301, R219): the pages of the site come first, then the folders. The
-// HTML of the page holds these pages in the popover of the button
-// (`SiteMenu.astro`), for a reader with no script; the drawer takes the element
-// over, with its listeners. Every other control opens the folders alone.
-//
 // On a phone (below the small breakpoint) the overlay fills the screen (issue
 // 253, `drawer.css`), and Back closes it: its opening adds an entry to the
 // history, which Close and Escape remove, so the history keeps no dead entry;
@@ -119,10 +113,11 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         note === undefined ? undefined : { folder: source?.dataset['foldersFolder'] ?? '', note }
 
     const dialog = element(document, 'dialog', 'folders-drawer')
+    dialog.setAttribute('aria-label', 'Folders')
     const panel = element(document, 'div', 'folders-panel')
     panel.id = 'folders-drawer-panel'
     const bar = element(document, 'div', 'folders-bar')
-    const title = element(document, 'h2', 'folders-title')
+    const title = element(document, 'h2', 'folders-title', 'Folders')
     const reveal = element(document, 'button', 'button-quiet folders-reveal')
     reveal.type = 'button'
     reveal.setAttribute('data-folders-reveal', '')
@@ -141,6 +136,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const close = element(document, 'button', 'button-quiet folders-close', 'Close')
     close.type = 'button'
     close.setAttribute('data-folders-close', '')
+    close.setAttribute('aria-label', 'Close the folders')
     bar.append(title, reveal, pin, close)
     const body = element(document, 'div', 'folders-body')
     const ready = element(document, 'div', 'folders-ready')
@@ -170,24 +166,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     nav.setAttribute('aria-label', 'Browse the folders')
     // The filter stays above the rows, which scroll to the note of the page (review of issue 253).
     nav.append(ready, body, foot)
-    /** The menu of the site: the pages of the popover, then the name of the folders. */
-    const pages = element(document, 'div', 'folders-menu')
-    const head = element(document, 'div', 'folders-head')
-    head.append(element(document, 'h3', 'section-title', 'Folders'))
-    pages.append(head)
-    panel.append(bar, pages, nav)
-    /** Shows the pages of the site above the folders, or the folders alone. */
-    const asMenu = (on: boolean): void => {
-        const listed = document.querySelector('[data-site-menu] > [data-site-pages]')
-        if (on && listed !== null) pages.prepend(listed)
-        pages.hidden = !on
-        dialog.toggleAttribute('data-menu', on)
-        title.textContent = on ? 'Menu' : 'Folders'
-        dialog.setAttribute('aria-label', title.textContent)
-        close.setAttribute('aria-label', on ? 'Close the menu' : 'Close the folders')
-        if (on) head.append(reveal)
-        else pin.before(reveal)
-    }
+    panel.append(bar, nav)
     const resizer = createResizeHandle(document, {
         storage: stored,
         ...(options.measure === undefined ? {} : { measure: options.measure })
@@ -195,7 +174,6 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     resizer.element.setAttribute('aria-controls', panel.id)
     resizer.element.hidden = true
     dialog.append(panel, resizer.element)
-    asMenu(false)
 
     /** The folder list is loaded, or loading: a failed load is tried again at the next showing. */
     let mounted = false
@@ -298,7 +276,6 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             if (tracked) entry?.closed()
             tracked = false
         }
-        asMenu(false)
         dialog.setAttribute('data-pinned', '')
         dialog.setAttribute('open', '')
         markPin()
@@ -394,7 +371,6 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
                 return
             }
             if (dialog.open) return
-            asMenu(from?.hasAttribute('data-folders-menu') === true)
             mount()
             opener = from
             overlay = true

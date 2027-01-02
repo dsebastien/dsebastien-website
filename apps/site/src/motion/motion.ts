@@ -203,6 +203,27 @@ function changeOf(window: Window & typeof globalThis, event: Event): Change | un
     const root = window.document.documentElement
     const target = event.target
     if (!(target instanceof window.Element)) return undefined
+    if (event.type === 'click') {
+        const button = target.closest('button[data-mode-switch]')
+        if (!(button instanceof window.HTMLButtonElement)) return undefined
+        return {
+            at: button,
+            run: () => {
+                button.click()
+            }
+        }
+    }
+    if (target instanceof window.HTMLSelectElement && target.matches('[data-design-switch]')) {
+        const wanted = target.value
+        target.value = root.dataset['design'] ?? 'aurora'
+        return {
+            at: target,
+            run: () => {
+                target.value = wanted
+                target.dispatchEvent(new window.Event('change', { bubbles: true }))
+            }
+        }
+    }
     if (
         target instanceof window.HTMLInputElement &&
         target.matches('[data-mode-choice], [data-design-choice]')
@@ -220,11 +241,8 @@ function changeOf(window: Window & typeof globalThis, event: Event): Change | un
         )) {
             other.checked = other.value === current
         }
-        const label = target.closest('label') ?? target
-        const button = window.document.querySelector('[data-appearance-button]')
         return {
-            // The palette clicks a choice of the closed panel, which has no place: its button has.
-            at: target.closest('[hidden]') === null ? label : (button ?? label),
+            at: target.closest('label') ?? target,
             run: () => {
                 target.checked = true
                 target.dispatchEvent(new window.Event('change', { bubbles: true }))
@@ -254,6 +272,7 @@ function watchChanges(window: Window & typeof globalThis): void {
         const change = changeOf(window, event)
         if (change === undefined) return
         event.stopImmediatePropagation()
+        if (event.type === 'click') event.preventDefault()
         const box = change.at.getBoundingClientRect()
         const x = box.left + box.width / 2
         const y = box.top + box.height / 2
@@ -302,6 +321,7 @@ function watchChanges(window: Window & typeof globalThis): void {
         )
         transition.finished.then(done, done)
     }
+    document.addEventListener('click', onEvent, true)
     document.addEventListener('change', onEvent, true)
 }
 

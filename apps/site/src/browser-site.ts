@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect } from 'bun:test'
-import { readdir, rm } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Page, Route } from 'playwright-core'
@@ -73,54 +73,10 @@ export const HOME_FAMILY_NOTES = [
 /**
  * The topics of the home page that the author chose in the settings of the
  * publication center (R153), in their order: a tag with its nested tags, a
- * tag written in another letter case than its notes, a tag with no
- * published note, which the home page leaves out, a tag whose words are the
- * name of a map of content (`TOPIC_MAP`), and a tag whose words are the name
- * of a note that is no map (the first of `NOTES`).
+ * tag written in another letter case than its notes, and a tag with no
+ * published note, which the home page leaves out.
  */
-export const HOME_TOPICS = [
-    'type/book',
-    'Topic/Water',
-    'garden/nowhere',
-    'topic',
-    'reading_list',
-    'drip_irrigation'
-]
-
-/**
- * A map of content with the name of a topic (R219): the copy of the vault
- * gives it the tag, and the suffix that the maps have in this site, so its
- * tile says "Reading list".
- */
-const READING_LIST = '40 Writing/Reading list.md'
-const MAP_SUFFIX = ' (Map)'
-export const TOPIC_MAP = `40 Writing/Reading list${MAP_SUFFIX}.md`
-
-/** Gives two notes of the vault the tags of `HOME_TOPICS`, and its maps the suffix. Returns the file of the note types. */
-async function prepareTopics(vault: string, folder: string): Promise<string> {
-    const tagged = async (from: string, to: string, tag: string): Promise<void> => {
-        const text = await Bun.file(join(vault, from)).text()
-        await rm(join(vault, from))
-        await Bun.write(join(vault, to), text.replace('tags:\n', `tags:\n  - ${tag}\n`))
-    }
-    await tagged(READING_LIST, TOPIC_MAP, 'reading_list')
-    await tagged(NOTES[0] ?? '', NOTES[0] ?? '', 'drip_irrigation')
-    const types = (await Bun.file(FIXTURE_NOTE_TYPES).json()) as {
-        noteTypes: { name: string }[]
-        notes: Record<string, string>
-    }
-    const file = join(folder, 'note-types.json')
-    await Bun.write(
-        file,
-        JSON.stringify({
-            noteTypes: types.noteTypes.map((type) =>
-                type.name === 'maps-of-content' ? { ...type, suffix: MAP_SUFFIX } : type
-            ),
-            notes: { ...types.notes, [TOPIC_MAP]: 'maps-of-content' }
-        })
-    )
-    return file
-}
+export const HOME_TOPICS = ['type/book', 'Topic/Water', 'garden/nowhere', 'topic']
 
 /** The built site in Chrome, for the tests of one spec file. */
 export interface BrowserSite {
@@ -159,17 +115,16 @@ async function buildBrowserSite(folder: string): Promise<number> {
     try {
         const vault = await copyFixtureVault(stores)
         await writeBudgetSample(vault)
-        const noteTypes = await prepareTopics(vault, stores.root)
         const contentStore = await makeContentStoreCopy(stores)
         const device = nodeDevice({
-            noteTypes: fileNoteTypes(noteTypes),
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
             vault,
             contentStore,
             attachmentStorage: stores.attachmentStorage
         })
         // The canvas by its path: the queue lists no canvas (issue 164).
         const planned = await plan(device, {
-            include: [...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP, FOLDER_NOTE_CANVASES.inFolder]
+            include: [...NOTES, ...HOME_FAMILY_NOTES, FOLDER_NOTE_CANVASES.inFolder]
         })
         await publish(device, planned.id, {
             time: '2031-04-01T08:00:00Z',
@@ -229,7 +184,7 @@ export function useBrowserSite(): BrowserSite {
             // A page with no ad names no vault path: the canonical path of a note of the list tells.
             site.paths.set(
                 vaultPath ??
-                    [...NOTES, ...HOME_FAMILY_NOTES, TOPIC_MAP].find(
+                    [...NOTES, ...HOME_FAMILY_NOTES].find(
                         (note) => canonicalPath(note) === canonical
                     ) ??
                     BUDGET_SAMPLE.long,

@@ -45,8 +45,6 @@ async function openBoard(
     await page.locator(PICTURE).scrollIntoViewIfNeeded()
     if (isDesktop(info)) await page.locator(PICTURE).hover()
     await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
-    // The pointer lights what is under it at once (issue 306): off the board, nothing is lit.
-    if (isDesktop(info)) await page.mouse.move(1, 1)
 }
 
 /** The cards of the board by their titles: lit or dimmed, and the edges lit and dimmed. */
@@ -70,7 +68,7 @@ async function litState(page: Page): Promise<Lit> {
             )
         }
         const edges = [...(picture?.querySelectorAll('[data-canvas-edge]') ?? [])].map(
-            (edge) => edge.closest('[data-cv-ends]')?.getAttribute('stroke-opacity') === '.2'
+            (edge) => edge.parentElement?.getAttribute('stroke-opacity') === '.2'
         )
         return {
             lit: cards.filter((card) => !dimmed(card)).map(title),
@@ -184,29 +182,27 @@ test.describe('a selected card is lit with its edges and its neighbors (issue 17
         await expect(card(page, 'North corner')).toHaveAccessibleDescription('')
     })
 
-    test('a card with no connection changes nothing; an edge to a withheld card lights with its card and the chip (issue 306)', async ({
+    test('a card with no edge lights alone; an edge to a withheld card lights with its card, and the chip stays as it is', async ({
         page
     }, info) => {
         await openBoard(page, info)
         const chip = async (): Promise<string> =>
             page.evaluate(() => {
-                const part = document.querySelector('[data-cv-chip]')
-                return part?.getAttribute('fill-opacity') === '.2' ? 'dimmed' : 'lit'
+                const rect = document.querySelector('[data-canvas-chip]')
+                return rect === null
+                    ? 'none'
+                    : [...rect.attributes].map((one) => `${one.name}=${one.value}`).join(' ')
             })
-        await press(page, info, 'Compost')
-        await expect.poll(chip).toBe('dimmed')
-        await page.locator(PICTURE).focus()
-        await page.keyboard.press('0')
+        const plain = await chip()
         await press(page, info, 'North corner')
-        await expect.poll(async () => (await litState(page)).dim).toEqual([])
-        expect((await litState(page)).edges.dim).toBe(0)
-        expect(await chip()).toBe('lit')
+        await expect.poll(async () => (await litState(page)).lit).toEqual(['North corner'])
+        expect((await litState(page)).edges.lit).toBe(0)
         await page.locator(PICTURE).focus()
         await page.keyboard.press('0')
         await press(page, info, 'garden-plan')
         await expect.poll(async () => (await litState(page)).lit).toHaveLength(1)
         expect((await litState(page)).edges.lit).toBe(1)
-        expect(await chip()).toBe('lit')
+        expect(await chip()).toBe(plain)
     })
 
     test('a pointer over a card lights it only on a screen with a hover; there is no hover listener elsewhere (R95)', async ({
@@ -241,10 +237,8 @@ test.describe('a selected card is lit with its edges and its neighbors (issue 17
             expect(listeners).toBeUndefined()
             return
         }
-        await card(page, 'garden-plan').hover()
-        await expect
-            .poll(async () => (await litState(page)).lit)
-            .toEqual([expect.stringMatching(/garden/u)])
+        await card(page, 'North corner').hover()
+        await expect.poll(async () => (await litState(page)).lit).toEqual(['North corner'])
         // Off the board, the selection shows again: none here.
         await page.mouse.move(1, 1)
         await expect.poll(async () => (await litState(page)).dim).toEqual([])
@@ -254,10 +248,8 @@ test.describe('a selected card is lit with its edges and its neighbors (issue 17
         page
     }, info) => {
         await openBoard(page, info)
-        await press(page, info, 'garden-plan')
-        await expect
-            .poll(async () => (await litState(page)).lit)
-            .toEqual([expect.stringMatching(/garden/u)])
+        await press(page, info, 'North corner')
+        await expect.poll(async () => (await litState(page)).lit).toEqual(['North corner'])
         // The whole canvas (`0` keeps the selection), with the text of every card, set by hand.
         // The pointer leaves the board and its bar first, on every screen: over a card it would
         // light that card, and the tap of a phone leaves it in WebKit, where the hover of a button
@@ -406,10 +398,7 @@ test.describe('a selected card is lit with its edges and its neighbors (issue 17
                     }
                     const edges = [
                         ...(picture?.querySelectorAll('[data-canvas-edge]') ?? [])
-                    ].filter(
-                        (edge) =>
-                            edge.closest('[data-cv-ends]')?.getAttribute('stroke-opacity') !== '.2'
-                    )
+                    ].filter((edge) => edge.parentElement?.getAttribute('stroke-opacity') === '1')
                     edges.forEach((edge, index) => {
                         if (own(edge)) return
                         result[`edge ${String(index + 1)}`] = ratio(
@@ -526,11 +515,11 @@ test('a selection does not change the picture of the canvas, and stays on the bo
     await openPictures(page, info, 'dark')
     await openChoices(page)
     const before = (await downloaded(page, 'Download SVG')).bytes.toString('utf8')
-    // The photo has one edge, to a withheld card: every other card and edge is dimmed.
+    // `North corner` has no edge: every other card and every edge is dimmed.
     await page.locator(PICTURE).scrollIntoViewIfNeeded()
     await page.locator(PICTURE).hover()
     await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
-    await card(page, 'garden-plan').focus()
+    await card(page, 'North corner').focus()
     await page.mouse.move(1, 1)
     await expect.poll(async () => (await litState(page)).dim.length).toBeGreaterThan(0)
     const dim = (await litState(page)).dim.length

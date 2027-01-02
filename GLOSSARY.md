@@ -214,7 +214,7 @@ A vault folder of the list `noindexFolders` of the configuration of the content 
 _Avoid_: hidden folder, excluded folder
 
 **Home topics**:
-The tags of the list `homeTopics` of the configuration of the content store (R153), in their order: the topics that the home page shows, each in words (the name of the published map of content with the same words, else the tag, R219) with its number of published notes and a link to its tag page. The author sets them in the Settings tab of the publication center. A tag is written as the vault writes it, without `#`. It is not a guard. The edits `topic` (add at the end), `untopic` (remove) and `raise` (move one place up) change the list. With no list, the home page shows its automatic topics, the maps of content that most notes link to.
+The tags of the list `homeTopics` of the configuration of the content store (R153), in their order: the topics that the home page shows, each with its number of published notes and a link to its tag page. The author sets them in the Settings tab of the publication center. A tag is written as the vault writes it, without `#`. It is not a guard. The edits `topic` (add at the end), `untopic` (remove) and `raise` (move one place up) change the list. With no list, the home page shows its automatic topics, the maps of content that most notes link to.
 _Avoid_: featured tags, pinned topics, home tags
 
 **Content class**:
@@ -356,40 +356,17 @@ _Avoid_: layout, display mode (the mode is dark or light)
 The path prefix under which every generated page lives, so that a generated page can never collide with a note.
 
 **Backlink**:
-A published note that links to a note. The page of the note names it, with the sentence around its link, or with its note type when the link stands alone.
+A published note that links to a note. The page of the note names it, with the sentence around its link.
 
 **Related note**:
 A published note that the page of a note names after its text, so that the reader can go on: a note that links to it or that it links to, a note with a rare tag in common, or a note linked from the same notes or that links to the same notes. Each says why it is there.
 _Avoid_: similar note, recommendation
-
-**Part of**:
-The maps of content that hold a note: their text links to it. The page of the note names three of them at most, under its title.
-_Avoid_: parent, category
-
-**In short**:
-The description that the author wrote for a note, as the page of the note shows it under its title. It does not show when the title or the text already says it.
-_Avoid_: summary, abstract
-
-**Read next**:
-The one note that the page of a note offers right after its text: the next note of its collection, when it has one, else the strongest related note that is not a map of content or a folder note. When two related notes are as strong as each other, there is none.
-
-**Collection**:
-The published notes of one note type with the same maker, in the order of their dates, then of their titles: the movies of a director, the quotes of a person. A maker with one note has none.
-_Avoid_: series, set
-
-**Maker**:
-Who made the work of a note: the director of a movie, the designer of a board game, the developer of a video game, the studio of an anime, the author of a book, the person that a quote links to.
-_Avoid_: creator
 
 **Link index**:
 What the build knows about the links between the published notes: for a note, where its links lead, and its backlinks.
 
 **Properties panel**:
 The folding block of a note page that shows the properties of the note.
-
-**Private property**:
-A property of a note that is in no output of the site: not its name, not its value, not what it links to. The text of the note stays as it is: a table or a list in it can still show such a value. The vault and the content store keep it. The author sets the list in the configuration of the content store; it starts with `lent_to` and `pledged_via`. The card of the publication center that shows and changes the list has the plain title "Hidden properties".
-_Avoid_: hidden property outside that card (the property is not on the page and hidden, it is not there), ignore property (that one keeps the whole note from the site)
 
 **Outline**:
 The list of the headings of a note on its page, each one a link to its heading.
@@ -412,13 +389,6 @@ _Avoid_: overflow menu
 
 **Type hub**:
 The generated page that lists all published notes of one note type.
-
-**Most linked**:
-The twelve notes of a long type hub or tag page that the most published notes link to, at its start. Absent when their numbers of links do not tell them apart.
-_Avoid_: best notes, popular notes (popular is about visits)
-
-**First letters**:
-The bar of the letters A to Z, then "Other", of a long type hub or tag page: each letter leads to its first note.
 
 **Type label**:
 The name of a note type on the site: a singular one for the badge and the title of a note page, a plural one for its type hub.
@@ -530,15 +500,8 @@ A named set of visual values (colors, fonts, shapes). Each theme has a light and
 _Avoid_: mode (light and dark are modes of a theme)
 
 **Appearance panel**:
-The small panel that the Appearance button of the header opens, at every width, with the theme and the mode, and the item that installs the site when the browser can (R219).
+The small panel that the Appearance button of the header opens on a phone, with the theme and the mode. On a wider screen the header has the theme select and the mode button instead.
 _Avoid_: settings, theme menu
-
-**Random note**:
-A published note that the site picks by chance when a reader asks for one: a note with enough text to read, never one that search engines must not index, never a canvas, and never the page of the reader (R219).
-
-**Site menu**:
-The panel that the menu button of the header opens on a phone: the pages of the site (the maps of content, the note types, the tags, the recent notes, the page about the author), then the folder tree. On a wider screen the words of the header and the Folders button do its work (R219).
-_Avoid_: folder drawer (the folders alone), navigation drawer
 
 **Motion**:
 The animations of the site and of its graphs, for a reader who accepts motion: the moves between two pages, the parts that open, the change of the theme or the mode, and the camera of a graph. A reader who asks for less motion gets none.
@@ -549,7 +512,7 @@ The style sheet of the motion, which a page loads after its first picture, apart
 _Avoid_: second CSS file, animation CSS
 
 **Reader mode**:
-A state of a note page that keeps only the site header, the title, the dates, the text with its images, the outline and the related content ("Part of", "In short", the canvases of a folder note, "Read next", the related notes, the backlinks), in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
+A state of a note page that keeps only the site header, the title, the dates, the text with its images, the outline and the related content (the canvases of a folder note, the related notes, the backlinks), in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
 _Avoid_: focus mode, reading view
 
 **Agent**:

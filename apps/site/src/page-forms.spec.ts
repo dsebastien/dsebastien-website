@@ -63,14 +63,12 @@ describe('the Markdown form of the home page', () => {
                 typeHubs: hubs,
                 otherNotes: undefined,
                 recentLists: [RECENT],
-                library: libraryOf(hubs),
-                startHere: [{ path: '/10+Garden/Pond', title: 'Pond' }]
+                library: libraryOf(hubs)
             },
             ORIGIN
         )
         expect(text.startsWith(`# ${SITE_NAME}\n\n> `)).toBe(true)
         expect(text).toContain(`${ORIGIN}/llms.txt`)
-        expect(text).toContain(`## Start here\n\n- [Pond](${ORIGIN}/10+Garden/Pond)\n`)
         expect(text).toContain(`- [Movies](${ORIGIN}/-/types/movies): 2 notes\n`)
         expect(text).toContain(`- [Books](${ORIGIN}/-/types/books): 1 note\n`)
         expect(text).toContain(`- [Library](${ORIGIN}/-/library)`)
@@ -80,16 +78,9 @@ describe('the Markdown form of the home page', () => {
     test('has no library line when no hub is a media type', () => {
         const hubs = typeHubsOf([listed('Seed keeping', '30 Shelf', BOOK)])
         const text = homeForm(
-            {
-                typeHubs: hubs,
-                otherNotes: undefined,
-                recentLists: [],
-                library: libraryOf(hubs),
-                startHere: []
-            },
+            { typeHubs: hubs, otherNotes: undefined, recentLists: [], library: libraryOf(hubs) },
             ORIGIN
         )
         expect(text).not.toContain('/-/library')
-        expect(text).not.toContain('Start here')
     })
 })

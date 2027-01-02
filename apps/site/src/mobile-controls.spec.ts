@@ -69,37 +69,6 @@ describe('the mobile rules (issue 91)', () => {
         )
     }, 300_000)
 
-    // Issue 300 gave the line under a title one line (`.palette-option-line`),
-    // but the rule of the excerpt came after it and won. The description of the
-    // fixture note is short, so the test makes the line long in the step that
-    // measures it: the palette draws its rows again while the answers arrive.
-    test('a description in the palette takes one line', async () => {
-        await atOnce(
-            [...WIDTHS, 1280],
-            (width) => `${String(width)} px, dark`,
-            (width) =>
-                withPhone(width, 'dark', async (page) => {
-                    await visit(page, canonicalPath(WIDE))
-                    await page.locator('[data-palette]').first().tap()
-                    await page.getByRole('dialog').getByRole('combobox').fill('seeds of time')
-                    await page.locator('dialog .palette-option-line').first().waitFor()
-                    const line = await page.evaluate(() => {
-                        const element = document.querySelector('dialog .palette-option-line')
-                        if (element === null) throw new Error('no description in the palette')
-                        element.textContent = 'A long description of an invented note. '.repeat(8)
-                        return {
-                            text: element.scrollHeight,
-                            shown: element.getBoundingClientRect().height,
-                            height: parseFloat(getComputedStyle(element).lineHeight)
-                        }
-                    })
-                    expect(line.text).toBeGreaterThan(1.5 * line.height)
-                    expect(line.shown).toBeGreaterThan(0.5 * line.height)
-                    expect(line.shown).toBeLessThan(1.5 * line.height)
-                })
-        )
-    }, 120_000)
-
     // Story 8 (PAGE-04): on a screen without the left rail, a bar under the
     // header names the current section; a tap on it opens the outline.
     test('a long note shows the current section in a bar under the header', async () => {
@@ -294,13 +263,11 @@ describe('the mobile rules (issue 91)', () => {
     // rows of the results; they stay on one line with the site name, and
     // nothing goes past the edge. Issue 286: the whole name is on one line, in
     // each mode and each theme, beside a flower of 20 px where it has the room
-    // (from 360 px). With a mouse on a wide screen the controls are 36 px,
-    // the look of the mockups.
-    // Issue 301: the graph page had 16 px at the edges of its header in place of 4, and at 349 px
-    // neither rule of the site name applied: the name was cut in both cases. At 350 px the larger
-    // name had less room than its width in the second theme.
-    test('the header keeps its controls whole on one line from 320 to 390 px, also on the graph page', async () => {
-        for (const width of [320, 350, 359, 360, 390]) {
+    // (from 350 px). With a mouse on a wide screen the switch of the theme,
+    // the switch of the mode and the search link are 36 px, the look of the
+    // mockups.
+    test('the header keeps its controls whole on one line at 320, 360 and 390 px', async () => {
+        for (const width of [320, 360, 390]) {
             for (const mode of MODES) {
                 const context = await phone(width, mode)
                 try {
@@ -309,7 +276,6 @@ describe('the mobile rules (issue 91)', () => {
                         '/',
                         '/?design=signal',
                         canonicalPath(WIDE),
-                        GRAPH_PATH,
                         `${SEARCH_PATH}?q=garden`
                     ]) {
                         await visit(page, path)
@@ -346,15 +312,15 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 180_000)
 
-    // Issue 138 and R219: the header has no mode button; the command of the
-    // palette switches the mode through the closed Appearance panel.
-    test('the palette switches the mode, with the Appearance panel closed', async () => {
+    // Issue 138: on a phone the mode button is hidden, and the command of the
+    // palette that clicks it still switches the mode.
+    test('the palette switches the mode on a phone, where the mode button is hidden', async () => {
         const context = await phone(390, 'dark')
         try {
             const page = await context.newPage()
             await visit(page, '/')
             await page.locator('[data-appearance-button]').waitFor()
-            expect(await page.locator('[data-appearance-panel]').isVisible()).toBe(false)
+            expect(await page.locator('[data-mode-switch]').isVisible()).toBe(false)
             await page.locator('[data-search-link]').click()
             const field = page.locator('dialog[open] input')
             await field.waitFor()
@@ -386,10 +352,12 @@ describe('the mobile rules (issue 91)', () => {
         try {
             const page = await context.newPage()
             await visit(page, '/')
-            await page.locator('[data-appearance]:not(.invisible)').waitFor()
+            await page.locator('[data-design-switch]:not(.invisible)').waitFor()
+            await page.locator('[data-mode-switch]:not(.invisible)').waitFor()
             const header = await page.evaluate(HEADER_BOXES)
             expect(header.controls.map((control) => [control.name, control.height])).toEqual([
-                ['appearance', 36],
+                ['theme', 36],
+                ['mode', 36],
                 ['folders', 36],
                 ['graph', 36],
                 ['search', 36]
@@ -399,70 +367,10 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 60_000)
 
-    // R219: from 640 px the words "Maps" and "About" follow the site name, and one
-    // Appearance button holds the theme and the mode, with its panel under it.
-    test('from 640 px the header has "Maps" and "About", and the Appearance panel hangs from its button', async () => {
-        const { browser, server } = siteAndChrome()
-        await atOnce(
-            [640, 700, 768, 1280, 1920],
-            (width) => `${String(width)} px`,
-            async (width) => {
-                const touch = width < 1024
-                const context = await browser.newContext({
-                    viewport: { width, height: 800 },
-                    isMobile: touch,
-                    hasTouch: touch,
-                    colorScheme: 'light',
-                    baseURL: server.url
-                })
-                try {
-                    const page = await context.newPage()
-                    for (const path of ['/?design=signal', canonicalPath(WIDE), GRAPH_PATH]) {
-                        await visit(page, path)
-                        await page.locator('[data-appearance]:not(.invisible)').waitFor()
-                        const words = page.getByRole('navigation', { name: 'Site', exact: true })
-                        expect(await words.getByRole('link').allInnerTexts(), path).toEqual([
-                            'Maps',
-                            'About'
-                        ])
-                        const header = await page.evaluate(HEADER_BOXES)
-                        expect(header.name.cut, path).toBe(false)
-                        expect(header.name.lines, path).toBe(1)
-                        expect(header.pageWidth, path).toBeLessThanOrEqual(width)
-                        const row = await words.boundingBox()
-                        expect(row?.x ?? 0, path).toBeGreaterThanOrEqual(header.name.right)
-                        expect((row?.x ?? 0) + (row?.width ?? width), path).toBeLessThanOrEqual(
-                            header.controls[0]?.left ?? 0
-                        )
-                        for (const word of await words.getByRole('link').all()) {
-                            expect((await word.boundingBox())?.height ?? 0, path).toBe(
-                                touch ? 44 : 36
-                            )
-                        }
-                    }
-                    const button = page.locator('[data-appearance-button]')
-                    await button.click()
-                    const panel = page.locator('[data-appearance-panel]')
-                    await panel.waitFor({ state: 'visible' })
-                    await still(page)
-                    const [from, box] = [await button.boundingBox(), await panel.boundingBox()]
-                    if (from === null || box === null) throw new Error('no button or no panel')
-                    // Its right edge is the one of its button, and its top is under the header.
-                    expect(Math.abs(box.x + box.width - (from.x + from.width))).toBeLessThan(1)
-                    expect(box.y).toBeGreaterThanOrEqual(65)
-                    expect(box.y - (from.y + from.height)).toBeLessThan(32)
-                } finally {
-                    await context.close()
-                }
-            }
-        )
-    }, 120_000)
-
     // Issue 252: on a phone, the button at the far left of the header opens the
     // folder drawer on every page that has it; Escape and Close give the focus back.
-    // R219: it is the menu of the site: the pages first, then the folders.
-    test('the menu button of a phone opens the menu on a note, the home page and a list page', async () => {
-        for (const width of [320, 390]) {
+    test('the menu button of a phone opens the folder drawer on a note, the home page and a list page', async () => {
+        for (const width of [360, 390]) {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
@@ -470,7 +378,8 @@ describe('the mobile rules (issue 91)', () => {
                     const where = `${path} at ${String(width)} px`
                     await visit(page, path)
                     const button = page.locator('header [data-folders-menu]')
-                    expect(await button.getAttribute('aria-label'), where).toBe('Menu')
+                    expect(await button.getAttribute('aria-label'), where).toBe('Folders')
+                    expect(await button.getAttribute('href'), where).toBe('/-/folders')
                     const drawer = page.locator('dialog.folders-drawer')
                     for (const way of ['Escape', 'Close']) {
                         await button.tap()
@@ -484,25 +393,8 @@ describe('the mobile rules (issue 91)', () => {
                             ),
                             where
                         ).toBe(true)
-                        expect(await drawer.getByRole('heading').allTextContents(), where).toEqual([
-                            'Menu',
-                            'Folders'
-                        ])
-                        // The pages are above the folders, in two columns of 44 px rows.
-                        const pages = drawer.getByRole('navigation', { name: 'Site pages' })
-                        const links = await pages.getByRole('link').all()
-                        expect(links.length, where).toBeGreaterThan(4)
-                        for (const link of links) {
-                            expect((await link.boundingBox())?.height ?? 0, where).toBe(44)
-                        }
-                        // The tree scrolls in its own box, so its filter says where it starts.
-                        const tree = await drawer.getByRole('searchbox').boundingBox()
-                        const above = await pages.boundingBox()
-                        expect((above?.y ?? 0) + (above?.height ?? 999), where).toBeLessThan(
-                            tree?.y ?? 0
-                        )
                         if (way === 'Escape') await page.keyboard.press('Escape')
-                        else await drawer.getByRole('button', { name: 'Close the menu' }).tap()
+                        else await drawer.getByRole('button', { name: 'Close the folders' }).tap()
                         await drawer.waitFor({ state: 'hidden' })
                         expect(
                             await page.evaluate(() =>
@@ -518,87 +410,6 @@ describe('the mobile rules (issue 91)', () => {
             }
         }
     }, 120_000)
-
-    // R219: on a low screen (a phone held sideways, or with its keyboard open) the pages and the
-    // filter would leave the tree no room, so the whole panel scrolls under its title bar.
-    test('the menu scrolls as a whole on a low screen, and its tree stays within reach', async () => {
-        const context = await phone(568, 'dark')
-        try {
-            const page = await context.newPage()
-            await page.setViewportSize({ width: 568, height: 320 })
-            await visit(page, canonicalPath(GRAPH_NOTE))
-            await page.locator('header [data-folders-menu]').tap()
-            const drawer = page.locator('dialog.folders-drawer')
-            const current = drawer.locator('[aria-current="page"]')
-            await current.waitFor({ state: 'attached' })
-            await still(page)
-            expect(await check(page)).toEqual([])
-            const panel = drawer.locator('.folders-panel')
-            // The menu opens at its pages, not at the note of the tree.
-            expect(await panel.evaluate((element) => element.scrollTop)).toBe(0)
-            expect(await drawer.getByRole('link', { name: 'Note types' }).isVisible()).toBe(true)
-            await drawer.getByRole('button', { name: 'Reveal the current page' }).tap()
-            await page.waitForFunction(() => {
-                const row = document.querySelector('dialog.folders-drawer [aria-current="page"]')
-                const box = row?.getBoundingClientRect()
-                return box !== undefined && box.top >= 0 && box.bottom <= innerHeight
-            })
-            // Its title bar with Close stays at the top, over the rows that scroll under it.
-            expect(
-                await page.evaluate(() => {
-                    const close = document.querySelector('[data-folders-close]')
-                    const box = close?.getBoundingClientRect()
-                    if (box === undefined) return false
-                    const at = document.elementFromPoint(
-                        box.left + box.width / 2,
-                        box.top + box.height / 2
-                    )
-                    return box.top >= 0 && box.top < 16 && at === close
-                })
-            ).toBe(true)
-        } finally {
-            await context.close()
-        }
-    }, 60_000)
-
-    // With no script the button opens the popover of the HTML: the same pages, and the folders page.
-    test('with no script the menu button opens the pages of the site, and Close closes them', async () => {
-        const { browser, server } = siteAndChrome()
-        for (const [width, height] of [
-            [320, 740],
-            [568, 320]
-        ] as const) {
-            const context = await browser.newContext({
-                viewport: { width, height },
-                isMobile: true,
-                hasTouch: true,
-                javaScriptEnabled: false,
-                baseURL: server.url
-            })
-            try {
-                const page = await context.newPage()
-                await page.goto('/')
-                const menu = page.locator('[data-site-menu]')
-                expect(await menu.isVisible()).toBe(false)
-                await page.getByRole('button', { name: 'Menu', exact: true }).tap()
-                await menu.waitFor({ state: 'visible' })
-                expect(await menu.boundingBox()).toEqual({ x: 0, y: 0, width, height })
-                expect(await menu.getByRole('link').allInnerTexts()).toContain('Folders')
-                // The link to the folders page starts where the first column of the pages starts.
-                const left = async (name: string): Promise<number | undefined> =>
-                    (await menu.getByRole('link', { name, exact: true }).boundingBox())?.x
-                expect(await left('Folders')).toBe(await left('Tags'))
-                await screenshot(page, `${String(width)}-menu-no-script`, false)
-                await menu.getByRole('button', { name: 'Close' }).tap()
-                await menu.waitFor({ state: 'hidden' })
-                await page.getByRole('button', { name: 'Menu', exact: true }).tap()
-                await menu.getByRole('link', { name: 'Tags' }).tap()
-                await page.waitForURL((url) => url.pathname === '/-/tags')
-            } finally {
-                await context.close()
-            }
-        }
-    }, 60_000)
 
     // Issue 253: on a phone the properties, the outline, the local graph and the folder drawer
     // fill the screen, with a title bar and Close; the page under them does not scroll; Close,
@@ -651,13 +462,11 @@ describe('the mobile rules (issue 91)', () => {
                     expect((close?.x ?? 0) + (close?.width ?? 0), where).toBeGreaterThan(width - 24)
                     expect(close?.height ?? 0, where).toBeGreaterThanOrEqual(44)
                     if (drawer) {
-                        // The pages and the filter stay in place while the tree opens at the
-                        // note (review P5, R219), and the tree keeps half of the screen.
+                        // The filter stays at the top while the tree opens at the note (review P5).
                         await page.locator('dialog.folders-drawer [aria-current="page"]').waitFor()
                         const filter = await panel.getByRole('searchbox').boundingBox()
-                        expect(filter?.y ?? -1, where).toBeGreaterThan(200)
-                        expect(filter?.y ?? 999, where).toBeLessThan(SCREEN_HEIGHT / 2)
-                        await screenshot(page, `${String(width)}-menu-${name}`, false)
+                        expect(filter?.y ?? -1, where).toBeGreaterThanOrEqual(0)
+                        expect(filter?.y ?? 999, where).toBeLessThan(130)
                     }
                     // The page under the panel does not scroll.
                     await page.mouse.move(width / 2, SCREEN_HEIGHT / 2)
@@ -720,27 +529,6 @@ describe('the mobile rules (issue 91)', () => {
             }
         }
     }, 240_000)
-
-    // R219, R155: a random note opens in place of the entry of the menu, as a link of it does.
-    test('the random note of the menu leaves no entry of the menu behind', async () => {
-        const context = await phone(390, 'dark')
-        try {
-            const page = await context.newPage()
-            const path = canonicalPath(GRAPH_NOTE)
-            await visit(page, '/')
-            await visit(page, path)
-            await page.locator('header [data-folders-menu]').tap()
-            await page.locator('dialog.folders-drawer').getByText('Random note').tap()
-            await page.waitForURL((url) => url.pathname !== path)
-            expect(await page.locator('h1[data-note-title]').count()).toBe(1)
-            await page.goBack()
-            expect(new URL(page.url()).pathname).toBe(path)
-            await page.goBack()
-            expect(new URL(page.url()).pathname).toBe('/')
-        } finally {
-            await context.close()
-        }
-    }, 60_000)
 
     // Review P2 of issue 253: a reload on the entry of a sheet keeps that entry; the next opening
     // takes it, so Back closes the sheet and the Back after it leaves the note.
@@ -1071,52 +859,6 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 120_000)
 
-    // R219: a phone held sideways has the Appearance button and no other control of the theme and
-    // the mode. Its panel hangs from a header that stays in place, so the page cannot scroll to
-    // the end of it: on a low screen the panel scrolls itself.
-    test('every choice of the Appearance panel is within reach on a phone held sideways', async () => {
-        for (const [width, height] of [
-            [568, 320],
-            [740, 288],
-            [844, 300]
-        ] as const) {
-            const context = await phone(width, 'dark')
-            try {
-                const page = await context.newPage()
-                await page.setViewportSize({ width, height })
-                await visit(page, canonicalPath(WIDE))
-                const button = page.getByRole('button', { name: 'Appearance' })
-                await button.waitFor()
-                // The item that installs the site shows when the browser offers it (R118).
-                await page.evaluate(() => {
-                    document.querySelector('[data-install]')?.removeAttribute('hidden')
-                })
-                await button.tap()
-                await page.locator('[data-appearance-panel]').waitFor({ state: 'visible' })
-                await still(page)
-                const controls = page.locator(
-                    '[data-appearance-panel] :is(label, [data-install-button])'
-                )
-                const lost: string[] = []
-                for (const control of await controls.all()) {
-                    await control.scrollIntoViewIfNeeded()
-                    const hit = await control.evaluate((element) => {
-                        const box = element.getBoundingClientRect()
-                        const at = document.elementFromPoint(
-                            box.left + box.width / 2,
-                            box.top + box.height / 2
-                        )
-                        return box.bottom <= innerHeight && at !== null && element.contains(at)
-                    })
-                    if (!hit) lost.push((await control.innerText()).trim())
-                }
-                expect(lost, `${String(width)} x ${String(height)} px`).toEqual([])
-            } finally {
-                await context.close()
-            }
-        }
-    }, 60_000)
-
     test('the Appearance panel of a phone opens, chooses and closes', async () => {
         for (const width of [320, 390]) {
             const context = await phone(width, 'dark')
@@ -1261,9 +1003,9 @@ function checkPhoneHeader(
     expect(header.name.right, where).toBeLessThanOrEqual(header.controls[1]?.left ?? 0)
     expect(header.name.lines, where).toBe(1)
     expect(header.name.cut, where).toBe(false)
-    // The flower is 20 px on a phone, from 360 px; below, and in the reader mode, the name takes
+    // The flower is 20 px on a phone, from 350 px; below, and in the reader mode, the name takes
     // its room.
-    if (width < 360 || reader) {
+    if (width < 350 || reader) {
         expect(header.mark, where).toBeNull()
     } else {
         expect(header.mark?.width, where).toBe(20)
@@ -1308,6 +1050,8 @@ function HEADER_BOXES(): {
         // The toggle of the reader mode, in the header of a phone in the reader mode (issue 4).
         ['reader', '[data-reader-toggle="header"]'],
         ['appearance', '[data-appearance-button]'],
+        ['theme', '[data-design-switch]'],
+        ['mode', '[data-mode-switch]'],
         // The links to the folder tree (issue 205) and to the graph.
         ['folders', '[data-folders-link]'],
         ['graph', '[data-graph-link]'],
