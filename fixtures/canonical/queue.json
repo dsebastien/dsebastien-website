@@ -16968,7 +16968,11 @@
                 "French.md": "French\n",
                 "En route.md": "En route\n",
                 "Free/Note.md": "Free\n",
-                "Moves.md": "Moves\n"
+                "Moves.md": "Moves\n",
+                "EN/Board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "fr.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Moves as file.md": "Moves as a file\n",
+                "Moves as text.md": "Moves as a text\n"
             },
             "steps": [
                 {
@@ -16981,6 +16985,8 @@
                             "French.md",
                             "Languages/FR.md",
                             "Languages/en/Page.md",
+                            "Moves as file.md",
+                            "Moves as text.md",
                             "Moves.md"
                         ]
                     },
@@ -16997,6 +17003,8 @@
                             "French.md",
                             "Languages/FR.md",
                             "Languages/en/Page.md",
+                            "Moves as file.md",
+                            "Moves as text.md",
                             "Moves.md"
                         ],
                         "published": [
@@ -17005,6 +17013,8 @@
                             "French.md",
                             "Languages/FR.md",
                             "Languages/en/Page.md",
+                            "Moves as file.md",
+                            "Moves as text.md",
                             "Moves.md"
                         ],
                         "removed": [],
@@ -17051,22 +17061,49 @@
                     "says": "its first folder \"EN\" is a reserved root name of the site"
                 },
                 {
+                    "do": "plan",
+                    "why": "a canvas whose first folder is the name of a language of the site",
+                    "selection": {
+                        "include": ["EN/Board.canvas"]
+                    },
+                    "refused": true,
+                    "says": "its first folder \"EN\" is a reserved root name of the site"
+                },
+                {
+                    "do": "plan",
+                    "why": "a canvas at the root keeps its end in its address, so it takes no name of a language",
+                    "selection": {
+                        "include": ["fr.canvas"]
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": ["fr.canvas"],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
                     "do": "write",
-                    "why": "one note moves into a first folder with the name of a language of the site, another one into a deeper folder with that name",
+                    "why": "three notes move to a reserved name: a first folder and a file name of a language of the site, and a file name of a file of the site in a folder. Another note moves into a deeper folder with the name of a language",
                     "files": {
                         "Fr/Moves.md": "---\npublic_note: true\n---\nMoves\n",
+                        "En.md": "---\npublic_note: true\n---\nMoves as a file\n",
+                        "Notes/robots.txt.md": "---\npublic_note: true\n---\nMoves as a text\n",
                         "Languages/en/French.md": "---\npublic_note: true\n---\nFrench\n",
-                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Moves.md\",\"kind\":\"note\",\"time\":\"2031-10-02T08:00:00Z\",\"to\":\"Fr/Moves.md\"}\n{\"from\":\"French.md\",\"kind\":\"note\",\"time\":\"2031-10-02T09:00:00Z\",\"to\":\"Languages/en/French.md\"}\n"
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Moves.md\",\"kind\":\"note\",\"time\":\"2031-10-02T08:00:00Z\",\"to\":\"Fr/Moves.md\"}\n{\"from\":\"French.md\",\"kind\":\"note\",\"time\":\"2031-10-02T09:00:00Z\",\"to\":\"Languages/en/French.md\"}\n{\"from\":\"Moves as file.md\",\"kind\":\"note\",\"time\":\"2031-10-02T10:00:00Z\",\"to\":\"En.md\"}\n{\"from\":\"Moves as text.md\",\"kind\":\"note\",\"time\":\"2031-10-02T11:00:00Z\",\"to\":\"Notes/robots.txt.md\"}\n"
                     }
                 },
                 {
                     "do": "delete",
-                    "why": "the two notes left their old paths",
-                    "paths": ["Moves.md", "French.md"]
+                    "why": "the four notes left their old paths",
+                    "paths": ["Moves.md", "French.md", "Moves as file.md", "Moves as text.md"]
                 },
                 {
                     "do": "publish",
-                    "why": "only the move to the deeper folder happens. The note of the other move stays at its old path, so its file at the new path is no published note and loses the state property",
+                    "why": "only the move to the deeper folder happens. The other notes stay at their old paths, so their files at the new paths are no published notes and lose the state property",
                     "selection": {
                         "include": []
                     },
@@ -17076,13 +17113,13 @@
                         "attachmentsUploaded": [],
                         "failed": [],
                         "forcedRemoved": [],
-                        "propertyRemoved": ["Fr/Moves.md"],
+                        "propertyRemoved": ["En.md", "Fr/Moves.md", "Notes/robots.txt.md"],
                         "propertySet": [],
                         "published": [],
                         "removed": [],
                         "skipped": [],
                         "updated": [],
-                        "warnings": ["Moves.md"],
+                        "warnings": ["Moves as file.md", "Moves as text.md", "Moves.md"],
                         "moved": [
                             {
                                 "from": "French.md",
@@ -17091,6 +17128,14 @@
                         ]
                     },
                     "warningTexts": [
+                        {
+                            "path": "Moves as file.md",
+                            "message": "the rename journal moves the note to \"En.md\", whose name is a reserved root name of the site: it does not move"
+                        },
+                        {
+                            "path": "Moves as text.md",
+                            "message": "the rename journal moves the note to \"Notes/robots.txt.md\", whose name is a reserved root name of the site: it does not move"
+                        },
                         {
                             "path": "Moves.md",
                             "message": "the rename journal moves the note to \"Fr/Moves.md\", whose name is a reserved root name of the site: it does not move"
@@ -17111,6 +17156,21 @@
                     },
                     "refused": true,
                     "says": "its first folder \"Fr\" is a reserved root name of the site"
+                },
+                {
+                    "do": "plan",
+                    "why": "a pairing with such a file name stops the plan too",
+                    "selection": {
+                        "include": [],
+                        "pair": [
+                            {
+                                "from": "Moves as file.md",
+                                "to": "En.md"
+                            }
+                        ]
+                    },
+                    "refused": true,
+                    "says": "its file name \"En\" is a reserved root name of the site"
                 }
             ]
         },

@@ -303,7 +303,7 @@ All ideas for the website that are not part of the plan yet. None is committed. 
 149. [wild] Knowii Publish, hosted. The plugin plus hosting on his infrastructure for people who do not want a server. It competes with Obsidian Publish on speed and agent readiness.
 150. [wild] Garden network. Opt-in manifests give backlinks between gardens and one search across all sites built with the plugin. Server.
 151. [build] Mnemonic garden. Flash cards from definition notes (title as prompt, description as answer), with review in the page and an Anki deck per topic as a lead magnet. Static plus `localStorage`.
-152. [wild] French garden by machine. The build translates the permanent notes into French, with a label and language links. The search surface doubles in a market where he already sells French documentation.
+152. [wild] French garden by machine. The build translates the permanent notes into French, with a label and language links. The search surface doubles in a market where he already sells French documentation. Now a part of the plan, for every note and in both directions (issue 309, decision R220).
 153. [wild] Ask Sébastien twin. A persona built on his own quotes and notes, for paid community tiers. It is a light form of coaching. Server.
 154. [wild] Garden lens. A browser extension shows the related garden notes on any web page. Later it can do the same for the published garden of any plugin user.
 155. [wild] Card deck. A printed deck of 52 own quotes or concept cards with QR codes to the notes, or a small card game on knowledge management. It fits an author with 2,400 board games.
